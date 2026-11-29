@@ -34,12 +34,13 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
   const ids: string[] = []
   const users: string[] = []
   const planIds: string[] = []
+  const extraLabIds: string[] = []
   let db: PrismaClient
   let storageDir: string
 
   afterAll(async () => {
     if (db) {
-      const laboratoryId = { in: ids }
+      const laboratoryId = { in: [...ids, ...extraLabIds] }
       await db.subscription.deleteMany({ where: { laboratoryId } })
       await db.plan.deleteMany({ where: { id: { in: planIds } } })
       await db.reportEvent.deleteMany({ where: { laboratoryId } })
@@ -52,7 +53,7 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       await db.session.deleteMany({ where: { userId: { in: users } } })
       await db.laboratoryMembership.deleteMany({ where: { laboratoryId } })
       await db.user.deleteMany({ where: { id: { in: users } } })
-      await db.laboratory.deleteMany({ where: { id: { in: ids } } })
+      await db.laboratory.deleteMany({ where: { id: laboratoryId } })
       await db.$disconnect()
     }
     if (storageDir) await rm(storageDir, { recursive: true, force: true })
@@ -114,6 +115,83 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
         expect(response.statusCode).toBe(200)
         return { authorization: 'Bearer ' + response.json().accessToken }
       }))
+      const createUser = (headers: Record<string, string>, payload: object) =>
+        app.inject({ method: 'POST', url: '/users', headers, payload })
+      const missingLabEmail = randomUUID() + '@example.test'
+      const userInput = {
+        name: 'Novo usuário', email: missingLabEmail, role: 'ADMIN',
+        laboratoryId: ids[0], password,
+      }
+      expect((await createUser({}, userInput)).statusCode).toBe(401)
+      for (const headers of [admin, analyst]) {
+        expect((await createUser(headers, userInput)).statusCode).toBe(403)
+      }
+      const invalidRole = await createUser(platform, { ...userInput, role: 'SUPER_ADMIN' })
+      expect(invalidRole.statusCode).toBe(400)
+      expect(invalidRole.json().code).toBe('INVALID_LABORATORY_ROLE')
+      const invalidId = await createUser(platform, { ...userInput, laboratoryId: 'invalid' })
+      expect(invalidId.statusCode).toBe(400)
+      expect(invalidId.json().code).toBe('INVALID_LABORATORY_ID')
+      const missingLab = await createUser(platform, { ...userInput, laboratoryId: randomUUID() })
+      expect(missingLab.statusCode).toBe(404)
+      expect(missingLab.json().code).toBe('ACTIVE_LABORATORY_NOT_FOUND')
+      const inactiveLab = await db.laboratory.create({
+        data: { name: 'Laboratório inativo', slug: randomUUID(), active: false },
+      })
+      extraLabIds.push(inactiveLab.id)
+      const inactive = await createUser(platform, { ...userInput, laboratoryId: inactiveLab.id })
+      expect(inactive.statusCode).toBe(404)
+      expect(await db.user.findUnique({ where: { email: missingLabEmail } })).toBeNull()
+
+      for (const [role, laboratoryId, otherLaboratory] of [
+        ['ADMIN', ids[0], ids[1]],
+        ['ANALISTA', ids[1], ids[0]],
+      ]) {
+        const email = randomUUID() + '@example.test'
+        const payload = { ...userInput, role, laboratoryId, email: ' ' + email.toUpperCase() + ' ' }
+        const created = await createUser(platform, payload)
+        if (created.statusCode === 201) users.push(created.json().id)
+        expect(created.statusCode).toBe(201)
+        expect(created.json()).toEqual({ id: expect.any(String), name: userInput.name, email, role, laboratoryId })
+        const duplicate = await createUser(platform, { ...payload, email })
+        expect(duplicate.statusCode).toBe(409)
+        expect(duplicate.json().code).toBe('EMAIL_ALREADY_REGISTERED')
+        const session = await app.inject({ method: 'POST', url: '/sessions', headers: { origin }, payload: { email, password } })
+        expect(session.statusCode).toBe(200)
+        const headers = { authorization: 'Bearer ' + session.json().accessToken }
+        const profile = await app.inject({ url: '/users/me', headers })
+        expect(profile.statusCode).toBe(200)
+        expect(profile.json()).toMatchObject({ role, laboratoryId })
+        expect((await app.inject({ url: '/clients', headers })).statusCode).toBe(200)
+        expect((await app.inject({ url: '/users', headers })).statusCode).toBe(role === 'ADMIN' ? 200 : 403)
+        expect((await app.inject({ url: '/clients?laboratoryId=' + otherLaboratory, headers })).statusCode).toBe(403)
+        const listing = await app.inject({ url: '/users?laboratoryId=' + laboratoryId, headers: platform })
+        expect(listing.json().users).toEqual(expect.arrayContaining([expect.objectContaining({ email, role })]))
+
+        const id = created.json().id
+        const userPath = '/users/' + id
+        const updated = { name: 'Usuário atualizado', email, role: role === 'ADMIN' ? 'ANALISTA' : 'ADMIN', laboratoryId }
+        const edit = (headers: Record<string, string>, payload = updated) =>
+          app.inject({ method: 'PATCH', url: userPath, headers, payload })
+        const remove = (headers: Record<string, string>, scope = laboratoryId) =>
+          app.inject({ method: 'DELETE', url: userPath + '?laboratoryId=' + scope, headers })
+        for (const denied of [admin, analyst]) {
+          expect((await edit(denied)).statusCode).toBe(403)
+          expect((await remove(denied)).statusCode).toBe(403)
+        }
+        expect((await edit(platform, { ...updated, laboratoryId: otherLaboratory })).statusCode).toBe(404)
+        expect((await remove(platform, otherLaboratory)).statusCode).toBe(404)
+        const edited = await edit(platform)
+        expect(edited.statusCode).toBe(200)
+        expect(edited.json()).toEqual({ id, ...updated })
+        expect((await app.inject({ url: '/users/me', headers })).json()).toMatchObject({ name: updated.name, role: updated.role })
+
+        expect((await remove(platform)).statusCode).toBe(204)
+        expect((await app.inject({ url: '/users/me', headers })).statusCode).toBe(401)
+        const remaining = await app.inject({ url: '/users?laboratoryId=' + laboratoryId, headers: platform })
+        expect(remaining.json().users.map((member: { id: string }) => member.id)).not.toContain(id)
+        expect((await db.user.findUnique({ where: { id } }))?.active).toBe(false)
+      }
       if (credentials && testA1) {
         const statusPath = '/reports/a1/status'
         const cases = [

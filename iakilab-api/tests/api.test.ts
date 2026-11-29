@@ -30,6 +30,21 @@ beforeEach(async()=>{
 })
 afterEach(async()=>{await app.close()})
 describe('HTTP authentication and tenant enforcement',()=>{
+ it('issues one-hour access tokens at login and refresh', async () => {
+  const initial = await login()
+  expect(initial.statusCode).toBe(200)
+  const renewed = await app.inject({
+   method: 'POST',
+   url: '/sessions/refresh',
+   headers: { origin, cookie: cookieOf(initial) },
+  })
+  expect(renewed.statusCode).toBe(200)
+
+  for (const response of [initial, renewed]) {
+   const { iat, exp } = app.jwt.decode<{ iat: number; exp: number }>(response.json().accessToken)
+   expect(exp - iat).toBe(3600)
+  }
+ })
  it('returns access token only, sets secure HttpOnly cookie and returns frontend user shape',async()=>{const r=await login();expect(r.json().refreshToken).toBeUndefined();expect(r.headers['set-cookie']).toContain('HttpOnly');expect(r.headers['set-cookie']).toContain('Secure');expect(r.headers['set-cookie']).toContain('SameSite=None');const me=await app.inject({url:'/users/me',headers:{authorization:'Bearer '+r.json().accessToken}});expect(me.json()).toMatchObject({id:userA,role:'ADMIN',laboratoryId:labA});expect(me.json().passwordHash).toBeUndefined()})
  it('rejects wrong password and unknown email with the same error',async()=>{for(const email of ['a@example.test','missing@example.test']){const r=await app.inject({method:'POST',url:'/sessions',headers:{origin},payload:{email,password:'wrong'}});expect(r.statusCode).toBe(401);expect(r.json().code).toBe('INVALID_CREDENTIALS')}})
  it('exposes linked users only to the administrator of that laboratory',async()=>{const headers=await session();const response=await app.inject({url:'/users',headers});expect(response.statusCode).toBe(200);expect(response.json().users.map((u:{id:string})=>u.id)).toEqual([userA]);expect(response.body).not.toContain('passwordHash');expect((await app.inject({url:'/users?laboratoryId='+labB,headers})).statusCode).toBe(403);expect((await app.inject({url:'/users',headers:await session('b@example.test')})).statusCode).toBe(403)})

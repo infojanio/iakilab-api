@@ -4,7 +4,7 @@ import {loadConfig} from '../src/config.js'
 import {prisma} from '../src/lib/prisma.js'
 const { hash } = bcrypt
 loadConfig()
-const e=z.object({LABORATORY_SLUG:z.string().min(1),MEMBER_EMAIL:z.string().email().transform(s=>s.trim().toLowerCase()),MEMBER_NAME:z.string().min(2),MEMBER_ROLE:z.enum(['ADMIN','ANALISTA']),MEMBER_PASSWORD:z.string().min(12).max(72).refine(s=>Buffer.byteLength(s,'utf8')<=72)}).parse(process.env)
+const e=z.object({LABORATORY_SLUG:z.string().min(1),MEMBER_EMAIL:z.string().email().transform(s=>s.trim().toLowerCase()),MEMBER_NAME:z.string().min(2),MEMBER_ROLE:z.enum(['ADMIN','ANALISTA']),MEMBER_PASSWORD:z.string().min(6).max(72).refine(s=>Buffer.byteLength(s,'utf8')<=72)}).parse(process.env)
 try{
  await prisma.$transaction(async tx=>{
   const laboratory=await tx.laboratory.findUnique({where:{slug:e.LABORATORY_SLUG}})

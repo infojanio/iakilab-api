@@ -104,7 +104,7 @@ export async function buildApp(
     environment: 'homologation',
   }))
   await authRoutes(app, services.auth, config)
-  await usersRoutes(app, services.auth)
+  await usersRoutes(app, services.auth, services.platform?.users)
   await reportsRoutes(app, services.auth, services.reports, services.storage)
   if (services.issuance) await reportIssuanceRoutes(app, services.auth, services.issuance)
   if (services.laboratory) {

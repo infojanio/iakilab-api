@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs'
 import type {AuthRepository} from '../../repositories/auth-repository.js'
 import {AppError,forbidden,type Actor,type Session} from '../../domain.js'
 import {token,digest} from '../../lib/crypto.js'
-const { compare,hash } = bcrypt
+import {hashPassword} from '../../lib/password.js'
+const { compare } = bcrypt
 export interface RecoveryMailer { sendRecovery(email:string,token:string):Promise<void> }
 export class AuthService {
  constructor(private repo:AuthRepository,private dummyHash:string,private mailer?:RecoveryMailer){}
@@ -54,7 +55,7 @@ export class AuthService {
   const u=await this.repo.findUserByEmail(email)
   if(u?.active){const raw=token();await this.repo.createReset(u.id,digest(raw),new Date(Date.now()+15*60000));await this.mailer.sendRecovery(email,raw)}
  }
- async reset(raw:string,password:string){if(!await this.repo.consumeReset(digest(raw),await hash(password,12),new Date()))throw new AppError(400,'INVALID_RESET_TOKEN')}
+ async reset(raw:string,password:string){if(!await this.repo.consumeReset(digest(raw),await hashPassword(password),new Date()))throw new AppError(400,'INVALID_RESET_TOKEN')}
  async laboratoryProfile(actor:Actor,requested?:string){return this.repo.laboratory(await this.tenant(actor,requested))}
  async members(actor:Actor,requested?:string){if(actor.role==='ANALISTA')throw new AppError(403,'ROLE_NOT_ALLOWED');return this.repo.listMembers(await this.tenant(actor,requested))}
  async tenant(actor:Actor,requested?:string){

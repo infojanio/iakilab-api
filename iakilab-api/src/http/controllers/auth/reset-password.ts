@@ -1,5 +1,6 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
+import { newPassword } from './credentials.js'
 import { z } from 'zod'
 
 export function resetPassword(auth: AuthService) {
@@ -7,11 +8,7 @@ export function resetPassword(auth: AuthService) {
     const b = z
       .object({
         token: z.string().min(32).max(128),
-        newPassword: z
-          .string()
-          .min(12)
-          .max(72)
-          .refine((s) => Buffer.byteLength(s, 'utf8') <= 72),
+        newPassword,
       })
       .strict()
       .parse(req.body)

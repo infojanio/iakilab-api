@@ -39,7 +39,7 @@ export function sessionResponse(cookie: SessionCookie) {
         sid: result.actor.sessionId,
         type: 'access',
       },
-      { sign: { expiresIn: '15m' } },
+      { sign: { expiresIn: '1h' } },
     )
     reply.setCookie('iakilab_refresh', result.refreshToken, cookie)
     return { accessToken }

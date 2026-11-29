@@ -28,7 +28,7 @@ npm run db:generate
 node --env-file=.env --import tsx scripts/migrate-homolog.ts
 ```
 
-4. Defina `ADMIN_EMAIL`, `ADMIN_NAME` e `ADMIN_PASSWORD` no ambiente. A senha deve ter ao menos 12 caracteres e no máximo 72 bytes.
+4. Defina `ADMIN_EMAIL`, `ADMIN_NAME` e `ADMIN_PASSWORD` no ambiente. A senha deve ter ao menos 6 caracteres e no máximo 72 bytes.
 
 ```bash
 node --env-file=.env --import tsx scripts/bootstrap.ts
