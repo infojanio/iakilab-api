@@ -43,7 +43,9 @@ async function readResponse<T>(
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
       const rectification = /^\/reports\/[^/]+\/(rectifications|rectification-pdf)(?:\?|$)/.test(path)
-      const detail = issuance || draftImport || a1Configuration || sampleWorkflow || rectification ? await response.json().catch(() => null) : null
+      const managingUser = (path === '/users' && init.method === 'POST') ||
+        (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
+      const detail = managingUser || issuance || draftImport || a1Configuration || sampleWorkflow || rectification ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
@@ -59,8 +61,16 @@ async function readResponse<T>(
         ALREADY_SIGNED_ORIGINAL: 'Envie o PDF corrigido exportado sem assinatura digital.',
         INVALID_PDF: 'Não foi possível ler o PDF corrigido.',
       } as Record<string,string>)[detail?.code] : undefined
+      const userMessage = managingUser ? ({
+        EMAIL_ALREADY_REGISTERED: 'Este e-mail já está cadastrado.',
+        INVALID_LABORATORY_ROLE: 'Selecione o perfil ADMIN ou ANALISTA.',
+        INVALID_LABORATORY_ID: 'Selecione um laboratório válido.',
+        ACTIVE_LABORATORY_NOT_FOUND: 'O laboratório selecionado não está disponível.',
+        LABORATORY_USER_NOT_FOUND: 'Usuário não encontrado no laboratório selecionado.',
+        INVALID_REQUEST: 'Revise os dados do usuário.',
+      } as Record<string,string>)[detail?.code] : undefined
       const stalePdfUpload = rectification && detail?.code === 'REPORT_REVISION_OR_STAGE_CONFLICT'
-      const message = (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
+      const message = userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
         ? 'Já existe um laudo com esse número neste laboratório. Abra o laudo existente na lista ou informe outro número se este for um novo laudo.'
         : known ? issuance ? issuanceFailureMessage(detail.code) : signingErrors[detail.code] : undefined) ?? {
         401: path === '/sessions' ? 'E-mail ou senha inválidos.' : 'Sessão expirada. Entre novamente.',
