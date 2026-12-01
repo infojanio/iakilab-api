@@ -20,7 +20,7 @@ CREATE TABLE "CollectionStop" (
     "laboratoryId" UUID NOT NULL,
     "routeId" UUID NOT NULL,
     "sampleId" UUID NOT NULL,
-    "serviceOrderId" UUID NOT NULL,+
+    "serviceOrderId" UUID NOT NULL,
     "previousStopId" UUID,
     "position" INTEGER NOT NULL,
     "location" TEXT NOT NULL,
