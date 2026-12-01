@@ -1,5 +1,5 @@
 import type {Account,Membership,Session} from '../src/domain.js'
-import type {AuthRepository} from '../src/repositories/auth-repository.js'
+import type {AuthRepository} from '../src/repositories/prisma/Iprisma/auth-repository.js'
 export class MemoryAuth implements AuthRepository {
  users:Account[]=[];links:Membership[]=[];sessions=new Map<string,Session>();consumed=new Map<string,string>();resets:{userId:string;tokenHash:string;expiresAt:Date;usedAt:Date|null}[]=[]
  async listMembers(laboratoryId:string){return this.links.filter(m=>m.laboratoryId===laboratoryId).map(m=>{const u=this.users.find(u=>u.id===m.userId)!;return {id:u.id,name:u.name,email:u.email,role:m.role,active:u.active&&m.active}})}

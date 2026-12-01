@@ -1,14 +1,9 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
-import type { ReadReports } from '../../../use-cases/reports/read-reports.js'
-import type { PdfStorage } from '../../../lib/pdf-storage.js'
+import type { DownloadReportPdfUseCase } from '../../../use-cases/reports/download-report-pdf.js'
 import { z } from 'zod'
 
-export function downloadReportPdf(
-  auth: AuthService,
-  reports: ReadReports,
-  storage: PdfStorage,
-) {
+export function downloadReportPdf(auth: AuthService, useCase: DownloadReportPdfUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
     const q = z
@@ -19,14 +14,13 @@ export function downloadReportPdf(
       .strict()
       .parse(req.query)
     const lab = await auth.tenant(req.actor, q.laboratoryId)
-    const f = await reports.pdf(lab, id, q.variant)
-    const bytes = await storage.read(f.storageKey, f.sha256, f.byteLength)
+    const { fileId, bytes } = await useCase.execute(lab, id, q.variant)
     req.log.info({
       event: 'PDF_READ',
       userId: req.actor.user.id,
       laboratoryId: lab,
       reportId: id,
-      fileId: f.id,
+      fileId,
     })
     return reply
       .header('Cache-Control', 'private, no-store')

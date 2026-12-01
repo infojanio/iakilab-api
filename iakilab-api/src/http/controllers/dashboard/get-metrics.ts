@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify'
-import type { ReadDashboard } from '../../../use-cases/dashboard/read-dashboard.js'
+import type { GetMetricsUseCase } from '../../../use-cases/dashboard/get-metrics.js'
 import { scope } from '../request-scope.js'
 
-export function getMetrics(service: ReadDashboard) {
-  return (req: FastifyRequest) => service.metrics(scope(req))
+export function getMetrics(service: GetMetricsUseCase) {
+  return (req: FastifyRequest) => service.execute(scope(req))
 }

@@ -1,11 +1,9 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { ManageSamples } from '../../../use-cases/samples/manage-samples.js'
+import type { CreateSampleUseCase } from '../../../use-cases/samples/create-sample.js'
 import { scope } from '../request-scope.js'
-import { sample } from './schemas.js'
+import { createSampleInput } from './schemas.js'
 
-export function createSample(service: ManageSamples) {
+export function createSample(service: CreateSampleUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) =>
-    reply
-      .code(201)
-      .send(await service.createSample(scope(req), sample.parse(req.body)))
+    reply.code(201).send(await service.execute(scope(req), createSampleInput.parse(req.body)))
 }

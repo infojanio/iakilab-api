@@ -1,0 +1,50 @@
+import type { ServiceOrderRepository } from '../../repositories/prisma/Iprisma/service-order-repository.js'
+import { requireRecord } from '../laboratory/scope.js'
+import { serviceOrderNextStep } from './service-order-next-step.js'
+
+export async function serviceOrderDetail(
+  repository: Pick<ServiceOrderRepository, 'order'>,
+  laboratoryId: string,
+  id: string,
+) {
+  const order = requireRecord(await repository.order(laboratoryId, id))
+  const active = order.samples.filter((sample) => sample.active)
+  const pending = {
+    reception: active
+      .filter((sample) => sample.inspectionDecision === null)
+      .map((sample) => sample.id),
+    analysis: active
+      .filter(
+        (sample) =>
+          (sample.inspectionDecision === 'ACCEPTED' ||
+            sample.inspectionDecision === 'ACCEPTED_WITH_RESERVATION') &&
+          sample.analysisResult === null,
+      )
+      .map((sample) => sample.id),
+    recollection: active
+      .filter((sample) => sample.inspectionDecision === 'REJECTED' && !sample.recollectionResolvedAt)
+      .map((sample) => sample.id),
+    review: order.reports
+      .filter((report) => report.stage === 'AWAITING_VALIDATION')
+      .map((report) => report.id),
+  }
+  const { collectionStops, ...detail } = order
+  const fieldRoutes = order.samples.flatMap(sample=>sample.collectionBottles.map(bottle=>bottle.stop.route))
+  const routeProgress = ({stops,...route}: (typeof fieldRoutes)[number]) => ({...route,executionPending:stops.length>0})
+  const collectionRoutes = [...new Map([...collectionStops.map(row=>row.route),...fieldRoutes]
+    .map(route=>[route.id,route])).values()].sort((a,b)=>a.plannedDate.getTime()-b.plannedDate.getTime())
+    .map(routeProgress)
+  return {
+    ...detail,
+    collectionRoutes,
+    samples: order.samples.map(({collectionBottles,...sample})=>{
+      const stop=collectionBottles[0]?.stop
+      return {...sample,collectionOrigin:stop&&{...stop,route:routeProgress(stop.route)}}
+    }),
+    reports: order.reports.map(({ versions, ...report }) => ({
+      ...report, signatureVerified: versions[0]?.signatureStatus === 'VERIFIED',
+    })),
+    pending,
+    nextStep: serviceOrderNextStep(order),
+  }
+}

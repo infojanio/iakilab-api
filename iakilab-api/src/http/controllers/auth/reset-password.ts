@@ -1,9 +1,9 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { AuthService } from '../../../use-cases/auth/auth-service.js'
+import type { ResetPasswordUseCase } from '../../../use-cases/auth/reset-password.js'
 import { newPassword } from './credentials.js'
 import { z } from 'zod'
 
-export function resetPassword(auth: AuthService) {
+export function resetPassword(useCase: ResetPasswordUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const b = z
       .object({
@@ -12,7 +12,7 @@ export function resetPassword(auth: AuthService) {
       })
       .strict()
       .parse(req.body)
-    await auth.reset(b.token, b.newPassword)
+    await useCase.execute(b.token, b.newPassword)
     return reply.status(204).send()
   }
 }

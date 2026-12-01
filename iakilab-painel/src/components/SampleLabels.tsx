@@ -1,3 +1,4 @@
+import { formatBottleNumber } from '../services/collection-routes'
 import { useEffect, useState } from 'react'
 import { Printer } from 'lucide-react'
 import { Modal } from './common'
@@ -25,7 +26,18 @@ export function SampleLabels({ ids, laboratoryId, onClose }: {
   return () => { active = false }
  }, [ids, laboratoryId])
 
- return <Modal title={ids.length === 1 ? 'Etiqueta da amostra' : 'Etiquetas das amostras'} onClose={onClose}>
+ return <LabelPrint title={ids.length === 1 ? 'Etiqueta da amostra' : 'Etiquetas das amostras'}
+  error={error} labels={labels?.flatMap(label => label.bottles?.length
+   ? label.bottles.map(({ number, location }, index) => ({ ...label, id: label.id + ':' + index, bottleNumber: number, location }))
+   : [label])} onClose={onClose}/>
+}
+
+type PrintableLabel = SampleLabel & { location?: string; bottleNumber?: number }
+
+export function LabelPrint({title, labels, error, onClose}: {
+ title: string; labels?: PrintableLabel[]; error?: string; onClose: () => void
+}) {
+ return <Modal title={title} onClose={onClose}>
   {error && <p role="alert" className="error">{error}</p>}
   {!labels && !error && <p role="status">Carregando etiquetas…</p>}
   {labels && <>
@@ -34,11 +46,14 @@ export function SampleLabels({ ids, laboratoryId, onClose }: {
      <strong>{label.identification}</strong>
      {label.serviceOrderNumber && <p>OS: {label.serviceOrderNumber}</p>}
      {label.origin.trim() && <p>Origem: {label.origin}</p>}
+     {label.bottleNumber !== undefined && <p>
+      {label.location && label.location + ' · '}Frasco {formatBottleNumber(label.bottleNumber)}
+     </p>}
     </article>)}
    </div>
    <div className="modal-actions">
     <button className="button primary" onClick={() => window.print()}>
-     <Printer size={16}/>{ids.length === 1 ? 'Imprimir etiqueta' : 'Imprimir etiquetas'}
+     <Printer size={16}/>{labels.length === 1 ? 'Imprimir etiqueta' : 'Imprimir etiquetas'}
     </button>
    </div>
   </>}

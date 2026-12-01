@@ -1,16 +1,15 @@
 import type { FastifyRequest } from 'fastify'
-import type { ManageReportDrafts } from '../../../use-cases/reports/manage-report-drafts.js'
-import { reportDTO } from '../../../use-cases/reports/read-reports.js'
+import type { SubmitReportUseCase } from '../../../use-cases/reports/submit-report.js'
+import { reportDTO } from '../../../use-cases/reports/report-dto.js'
 import { identifier, scope } from '../request-scope.js'
 import { revision } from './schemas.js'
 
-export function submitReport(service: ManageReportDrafts) {
+export function submitReport(service: SubmitReportUseCase) {
   return async (req: FastifyRequest) => {
-    const updated = await service.transition(
+    const updated = await service.execute(
       scope(req),
       identifier(req),
       revision.parse(req.body).revision,
-      'submit',
     )
     return reportDTO({ ...updated, versions: [] })
   }

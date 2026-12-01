@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify'
-import type { ManageSubscriptions } from '../../../use-cases/subscriptions/manage-subscriptions.js'
+import type { ListSubscriptionsUseCase } from '../../../use-cases/subscriptions/list-subscriptions.js'
 
-export function listSubscriptions(service: ManageSubscriptions) {
-  return (req: FastifyRequest) => service.list(req.actor)
+export function listSubscriptions(service: ListSubscriptionsUseCase) {
+  return (req: FastifyRequest) => service.execute(req.actor)
 }

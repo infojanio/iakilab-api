@@ -1,13 +1,9 @@
 import type { FastifyRequest } from 'fastify'
-import type { ManagePlans } from '../../../use-cases/plans/manage-plans.js'
+import type { UpdatePlanUseCase } from '../../../use-cases/plans/update-plan.js'
 import { z } from 'zod'
 import { id, plan } from './schemas.js'
 
-export function updatePlan(service: ManagePlans) {
+export function updatePlan(service: UpdatePlanUseCase) {
   return (req: FastifyRequest) =>
-    service.savePlan(
-      req.actor,
-      plan.parse(req.body),
-      z.object({ id }).parse(req.params).id,
-    )
+    service.execute(req.actor, plan.parse(req.body), z.object({ id }).parse(req.params).id)
 }

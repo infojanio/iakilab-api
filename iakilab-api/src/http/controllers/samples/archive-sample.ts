@@ -1,10 +1,10 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { ManageSamples } from '../../../use-cases/samples/manage-samples.js'
+import type { ArchiveSampleUseCase } from '../../../use-cases/samples/archive-sample.js'
 import { identifier, scope } from '../request-scope.js'
 
-export function archiveSample(service: ManageSamples) {
+export function archiveSample(service: ArchiveSampleUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    await service.archiveSample(scope(req), identifier(req))
+    await service.execute(scope(req), identifier(req))
     return reply.code(204).send()
   }
 }

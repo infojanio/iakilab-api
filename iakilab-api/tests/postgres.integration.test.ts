@@ -4,18 +4,18 @@ import {randomUUID} from 'node:crypto'
 import {hash} from 'bcryptjs'
 import {PrismaAuthRepository} from '../src/repositories/prisma/prisma-auth-repository.js'
 import {PrismaReportsRepository} from '../src/repositories/prisma/prisma-reports-repository.js'
-import {AuthService} from '../src/use-cases/auth/auth-service.js'
+import { makeAuthServices } from '../src/use-cases/_factories/make-auth-services.js'
 import {digest} from '../src/lib/crypto.js'
 const enabled=process.env.RUN_POSTGRES_TESTS==='true'
 describe.skipIf(!enabled)('PostgreSQL integration (dedicated local iakilab_test only)',()=>{
- let db:PrismaClient,authRepo:PrismaAuthRepository,reports:PrismaReportsRepository,auth:AuthService
+ let db:PrismaClient,authRepo:PrismaAuthRepository,reports:PrismaReportsRepository,auth:ReturnType<typeof makeAuthServices>
  const labs=[randomUUID(),randomUUID()],users=[randomUUID(),randomUUID()],ids=[randomUUID(),randomUUID()],versions=[randomUUID(),randomUUID()]
  const now=new Date(),sha=digest('synthetic-only'),pass='synthetic-test-password'
  beforeAll(async()=>{
   const url=new URL(process.env.DATABASE_URL??'')
   if(!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||url.pathname!=='/iakilab_test')throw new Error('Integration tests require local iakilab_test')
   db=new PrismaClient();authRepo=new PrismaAuthRepository(db);reports=new PrismaReportsRepository(db)
-  const passwordHash=await hash(pass,4);auth=new AuthService(authRepo,passwordHash)
+  const passwordHash=await hash(pass,4);auth=makeAuthServices(authRepo,passwordHash)
   await db.$transaction(async tx=>{
    for(let i=0;i<2;i++){
     await tx.laboratory.create({data:{id:labs[i],slug:labs[i],name:'Synthetic '+i}})
@@ -53,14 +53,14 @@ describe.skipIf(!enabled)('PostgreSQL integration (dedicated local iakilab_test 
   await expect(db.reportVersion.create({data:{laboratoryId:labs[1],reportId:ids[1],number:4,snapshot:{},signatureStatus:'VERIFIED'}})).rejects.toThrow()
  })
  it('authenticates persisted accounts and enforces current memberships',async()=>{
-  const result=await auth.login(users[0]+'@example.test',pass)
-  await expect(auth.tenant(result.actor,labs[1])).rejects.toThrow('LABORATORY_ACCESS_DENIED')
+  const result=await auth.authenticate.execute(users[0]+'@example.test',pass)
+  await expect(auth.auth.tenant(result.actor,labs[1])).rejects.toThrow('LABORATORY_ACCESS_DENIED')
   await db.laboratoryMembership.update({where:{laboratoryId_userId:{laboratoryId:labs[0],userId:users[0]}},data:{active:false}})
-  await expect(auth.actor(result.actor.sessionId)).rejects.toThrow('LABORATORY_ACCESS_DENIED')
+  await expect(auth.auth.actor(result.actor.sessionId)).rejects.toThrow('LABORATORY_ACCESS_DENIED')
   await db.laboratoryMembership.update({where:{laboratoryId_userId:{laboratoryId:labs[0],userId:users[0]}},data:{active:true}})
  })
  it('atomically rotates a refresh token only once',async()=>{
-  const result=await auth.login(users[0]+'@example.test',pass)
+  const result=await auth.authenticate.execute(users[0]+'@example.test',pass)
   const attempts=await Promise.all([authRepo.rotateRefresh(result.actor.sessionId,digest(result.refreshToken),digest(randomUUID()),new Date()),authRepo.rotateRefresh(result.actor.sessionId,digest(result.refreshToken),digest(randomUUID()),new Date())])
   expect(attempts.filter(Boolean)).toHaveLength(1)
   expect(await authRepo.refreshSession(digest(result.refreshToken))).toBeNull()

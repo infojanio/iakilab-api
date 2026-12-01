@@ -1,5 +1,9 @@
+import { Link } from 'react-router-dom'
+import { formatBottleNumber } from '../services/collection-routes'
+import { FieldCorrections } from './FieldCorrections'
+import { fieldDateTime } from '../services/field-operations'
 import { useState, type FormEvent } from 'react'
-import { Panel } from './common'
+import { Panel, usePaths } from './common'
 import { samplesService } from '../services/resources'
 import type { InspectionDecision, SampleDTO } from '../types/report'
 
@@ -9,13 +13,20 @@ export const inspectionLabels: Record<InspectionDecision,string> = {
  REJECTED: 'Rejeitada',
 }
 
-export function SampleInspection({ sample, laboratoryId, onChange }: {
- sample: SampleDTO; laboratoryId?: string; onChange: (updated: SampleDTO) => void
+export function SampleInspection({ sample, laboratoryId, routeId, originOrder, onChange }: {
+ sample: SampleDTO; laboratoryId?: string; routeId?:string; originOrder?:string; onChange: (updated: SampleDTO) => void
 }) {
+ const {base}=usePaths()
  const [decision,setDecision]=useState<InspectionDecision|''>('')
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
 
+ const visits=sample.fieldVisits??[]
+ const boxes=visits.filter(visit=>visit.route.boxReceipt)
+ const [selectedRoute,setSelectedRoute]=useState(()=>boxes.find(visit=>visit.route.id===routeId)?.route.id||boxes[0]?.route.id||'')
+ const box=boxes.find(visit=>visit.route.id===selectedRoute)
+ const requiresBox=visits.some(visit=>visit.fieldRecord)
+ const read=(data:FormData,key:string)=>String(data.get(key)??'').trim()
  async function save(operation: () => Promise<SampleDTO>) {
   if(busy)return
   setBusy(true)
@@ -34,7 +45,11 @@ export function SampleInspection({ sample, laboratoryId, onChange }: {
    setError('Informe a condição, selecione a decisão e preencha o motivo quando exigido.')
    return
   }
-  void save(()=>samplesService.inspect(sample.id,laboratoryId,{decision,condition,reason}))
+  if(requiresBox&&!box){setError('Registre primeiro a chegada da caixa na rota.');return}
+  const arrival=box?{routeId:box.route.id,temperature:read(data,'temperature')||undefined,
+   storage:read(data,'storage')||undefined,discrepancy:read(data,'discrepancy')||undefined,
+   receivedBottles:data.getAll('bottles').map(Number)}:undefined
+  void save(()=>samplesService.inspect(sample.id,laboratoryId,{decision,condition,reason,arrival}))
  }
 
  function finish(event: FormEvent<HTMLFormElement>) {
@@ -45,6 +60,7 @@ export function SampleInspection({ sample, laboratoryId, onChange }: {
 
  return <>
   {error&&<p className="error" role="alert">{error}</p>}
+  <div id="inspecao" tabIndex={-1}>
   <Panel title="Inspeção no recebimento">
    {sample.inspectionDecision ? <dl>
     <dt>Decisão</dt><dd>{inspectionLabels[sample.inspectionDecision]}</dd>
@@ -52,11 +68,37 @@ export function SampleInspection({ sample, laboratoryId, onChange }: {
     <dt>Responsável</dt><dd>{sample.receivedByName}</dd>
     <dt>Condição de chegada</dt><dd>{sample.arrivalCondition}</dd>
     {sample.inspectionReason&&<><dt>Motivo</dt><dd>{sample.inspectionReason}</dd></>}
-    {sample.inspectionDecision==='REJECTED'&&<><dt>Próxima ação</dt><dd>Avaliar recoleta.</dd></>}
+    {sample.receptionData&&<>
+     <dt>Frascos recebidos</dt><dd>{sample.receptionData.receivedBottles.map(number=>formatBottleNumber(number)).join(', ')||'Nenhum'}</dd>
+     {sample.receptionData.temperature!==undefined&&<><dt>Temperatura da amostra na chegada</dt><dd>{sample.receptionData.temperature} °C</dd></>}
+     {sample.receptionData.storage&&<><dt>Armazenamento da amostra</dt><dd>{sample.receptionData.storage}</dd></>}
+     {sample.receptionData.discrepancy&&<><dt>Divergência na chegada</dt><dd>{sample.receptionData.discrepancy}</dd></>}
+    </>}
+    {sample.inspectionDecision==='REJECTED'&&<><dt>Recoleta</dt><dd>{sample.recollectionResolvedAt?'Resolvida':'Pendente'}</dd></>}
    </dl> : <>
-    <p>Sem inspeção registrada.</p>
-    <form onSubmit={receive} className="report-form">
+    <p>Confira a amostra que chegou ao laboratório, registre a condição e selecione a decisão de recebimento.</p>
+    {requiresBox&&!box ? <div>
+     <p>Registre a chegada da caixa para liberar a inspeção.</p>
+     {visits.filter(visit=>visit.fieldRecord).map((visit,index)=><p key={visit.route.id}>
+      <Link className={index===0?'button primary':'button'}
+       to={base+'/collection-routes/'+visit.route.id+(originOrder?'?'+new URLSearchParams({os:originOrder}):'')}
+       state={{inspectionSample:sample.id}}>Receber caixa · {visit.route.name||visit.location}</Link>
+     </p>)}
+    </div> : <form onSubmit={receive} className="report-form">
      <fieldset disabled={busy} className="form-grid">
+      {boxes.length>0&&<label className="field">Caixa do despacho<select value={selectedRoute} onChange={event=>setSelectedRoute(event.target.value)}>
+       {boxes.map(visit=><option key={visit.route.id} value={visit.route.id}>{visit.route.name||visit.location} · {fieldDateTime(visit.route.boxReceipt!.arrivedAt)}</option>)}
+      </select></label>}
+
+      {box&&<div key={box.route.id}>
+       <p>Frascos coletados na caixa</p>
+       {box.bottles.map(number=><label className="field" key={number}>
+        <span><input type="checkbox" name="bottles" value={number} defaultChecked/> {formatBottleNumber(number)}</span>
+       </label>)}
+       <label className="field">Temperatura específica da amostra na chegada (°C)<input name="temperature" inputMode="decimal"/></label>
+       <label className="field">Armazenamento da amostra (se diferente da caixa)<input name="storage" maxLength={500}/></label>
+       <label className="field">Falta, divergência ou condição dos frascos<textarea name="discrepancy" maxLength={500}/></label>
+      </div>}
       <label className="field">Condição de chegada<textarea name="condition" required maxLength={2000}/></label>
       <label className="field">Decisão<select required value={decision} onChange={event=>setDecision(event.target.value as InspectionDecision|'')}>
        <option value="">Selecione uma decisão</option>
@@ -64,11 +106,13 @@ export function SampleInspection({ sample, laboratoryId, onChange }: {
       </select></label>
       {decision&&<label className="field">Motivo{decision==='ACCEPTED' ? ' (opcional)' : ''}<textarea name="reason" required={decision!=='ACCEPTED'} maxLength={2000}/></label>}
      </fieldset>
-     <button className="button primary" disabled={busy}>Confirmar recebimento</button>
-    </form>
+     <button className="button primary" disabled={busy||(requiresBox&&!box)}>Confirmar recebimento</button>
+    </form>}
    </>}
+  {sample.inspectionDecision&&<FieldCorrections kind="INSPECTION" id={sample.id} lab={laboratoryId}/>}
   </Panel>
-  {sample.inspectionDecision && sample.inspectionDecision!=='REJECTED'&&<Panel title="Análise">
+  </div>
+  {sample.inspectionDecision && sample.inspectionDecision!=='REJECTED'&&<div id="analise" tabIndex={-1}><Panel title="Análise">
    {sample.inspectionReason&&<p>Observação da inspeção: {sample.inspectionReason}</p>}
    {sample.analysisResult ? <p>{sample.analysisResult}</p> : sample.analysisStartedAt ?
     <form onSubmit={finish} className="report-form">
@@ -76,6 +120,6 @@ export function SampleInspection({ sample, laboratoryId, onChange }: {
      <button className="button primary" disabled={busy}>Registrar resultado</button>
     </form> :
     <button className="button primary" disabled={busy} onClick={()=>void save(()=>samplesService.startAnalysis(sample.id,laboratoryId))}>Iniciar análise</button>}
-  </Panel>}
+  </Panel></div>}
  </>
 }

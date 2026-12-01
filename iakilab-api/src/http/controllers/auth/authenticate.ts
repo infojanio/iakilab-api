@@ -1,10 +1,10 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { AuthService } from '../../../use-cases/auth/auth-service.js'
+import type { AuthenticateUseCase } from '../../../use-cases/auth/authenticate.js'
 import type { SessionResponse } from './session-cookie.js'
 import { email } from './credentials.js'
 import { z } from 'zod'
 
-export function authenticate(auth: AuthService, send: SessionResponse) {
+export function authenticate(useCase: AuthenticateUseCase, send: SessionResponse) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const b = z
       .object({
@@ -18,6 +18,6 @@ export function authenticate(auth: AuthService, send: SessionResponse) {
       })
       .strict()
       .parse(req.body)
-    return send(reply, await auth.login(b.email, b.password, b.laboratoryId))
+    return send(reply, await useCase.execute(b.email, b.password, b.laboratoryId))
   }
 }

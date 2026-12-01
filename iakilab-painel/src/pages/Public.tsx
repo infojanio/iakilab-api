@@ -1,12 +1,132 @@
+import './login.css'
+import loginLogo from '../assets/iakilab-login.png'
 import {publicReportsService,type PublicReport} from '../services/resources'
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {Link,useLocation,useNavigate,useSearchParams} from 'react-router-dom'
-import {Eye,EyeOff,ArrowRight,ShieldCheck,FlaskConical,FileText,FileSearch,Search,LockKeyhole,ArrowUpRight,CheckCircle2,QrCode} from 'lucide-react'
+import {Eye,EyeOff,ArrowRight,ShieldCheck,FlaskConical,FileSearch,Search,ArrowUpRight,QrCode} from 'lucide-react'
 import {Brand,Badge,Notice} from '../components/common'
 import {useAuth} from '../context/AuthContext'
 import {authService} from '../services/auth'
 import {SECURE_API_ENABLED} from '../services/api'
-export function Login(){const {signIn,isLoading}=useAuth();const nav=useNavigate();const [show,setShow]=useState(false);const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [error,setError]=useState('');const [recover,setRecover]=useState(false);const [message,setMessage]=useState('');async function submit(e:React.FormEvent){e.preventDefault();setError('');setMessage('');if(!SECURE_API_ENABLED){setPassword('');setError(recover?'A recuperação de senha ainda não está conectada. Nenhum e-mail foi enviado.':'O login ainda não está conectado à API de autenticação. Nenhuma senha foi enviada ou armazenada.');return}try{if(recover){await authService.recover(email);setMessage('Se houver uma conta para este e-mail, você receberá as instruções.')}else{await signIn(email,password);setPassword('');nav('/app')}}catch(e){setError(e instanceof Error?e.message:'Não foi possível entrar.')}}return <div className="login-page"><aside className="login-visual"><Brand/><div className="login-copy"><Badge tone="glass">GESTÃO LABORATORIAL, EVOLUÍDA</Badge><h1>Mais clareza.<br/>Mais controle.<br/><em>Do início ao laudo.</em></h1><p>A inteligência que conecta amostras, pessoas e resultados. Tudo em um só lugar.</p><div className="login-feature"><span><FlaskConical size={20}/></span><div><strong>Cada amostra, uma história completa</strong><small>Organização e rastreabilidade em cada etapa.</small></div></div><div className="login-feature"><span><ShieldCheck size={20}/></span><div><strong>Confiança em cada documento</strong><small>Fluxos preparados para validação e assinatura.</small></div></div><div className="login-mini"><div><FileText size={21}/><span>LAUDO LM-2026-0148<strong>Organização que faz a diferença</strong></span><CheckCircle2 size={20}/></div><small>Ilustração da plataforma · dados demonstrativos</small></div></div><footer>IAkiLab © 2026 <span>Inteligência para o seu laboratório.</span></footer><div className="visual-ring ring-one"/><div className="visual-ring ring-two"/></aside><main className="login-main"><div className="login-top"><Link to="/consulta">Verificar um laudo<ArrowUpRight size={15}/></Link></div><div className="login-card"><span className="login-icon"><LockKeyhole size={24}/></span><div className="eyebrow">BEM-VINDO AO IAkiLab</div><h1>{recover?'Recupere seu acesso':'Seu laboratório começa aqui.'}</h1><p>{recover?'Informe o e-mail vinculado à sua conta.':'Entre com sua conta para acessar a plataforma.'}</p><form onSubmit={submit}><label className="field">E-mail<input required type="email" autoComplete="username" placeholder="voce@laboratorio.com.br" value={email} onChange={e=>setEmail(e.target.value)}/></label>{!recover&&<label className="field">Senha<div className="password-input"><input required minLength={6} type={show?'text':'password'} autoComplete="current-password" placeholder="Sua senha" value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" aria-label={show?'Ocultar senha':'Mostrar senha'} onClick={()=>setShow(!show)}>{show?<EyeOff size={18}/>:<Eye size={18}/>}</button></div></label>}{!recover&&<button type="button" className="forgot" onClick={()=>{setRecover(true);setError('')}}>Esqueceu sua senha?</button>}{error&&<div className="error" role="alert">{error}</div>}{message&&<div className="notice">{message}</div>}<button className="button primary login-submit" disabled={isLoading}>{isLoading?'Validando sessão…':recover?'Enviar instruções':'Entrar'}<ArrowRight size={17}/></button></form>{recover&&<button className="text-button" onClick={()=>{setRecover(false);setError('')}}>Voltar ao login</button>}<Notice><strong>Integração em desenvolvimento.</strong> Acesso real disponível após a conexão com a API de autenticação.</Notice><div className="login-demo"><span>Quer conhecer a experiência?</span><Link to="/demo/app">Explorar demonstração<ArrowUpRight size={16}/></Link></div></div><div className="login-bottom"><ShieldCheck size={15}/> Nenhum dado de produção é acessado na demonstração.</div></main></div>}
+export function Login() {
+ const { signIn, isLoading } = useAuth()
+ const navigate = useNavigate()
+ const { state } = useLocation()
+ const requestedPath = state?.returnTo
+ const returnTo = typeof requestedPath === 'string' && /^\/(app|platform)(?:[/?#]|$)/.test(requestedPath) && !requestedPath.includes('\\')
+  ? requestedPath : '/app'
+ const [showPassword, setShowPassword] = useState(false)
+ const [email, setEmail] = useState('')
+ const emailField = useRef<HTMLInputElement>(null)
+ const [password, setPassword] = useState('')
+ const [error, setError] = useState('')
+ const [recover, setRecover] = useState(false)
+ const [recovering, setRecovering] = useState(false)
+ const [message, setMessage] = useState('')
+ const pending = isLoading || recovering
+ const brand = <div className="login-brand">
+  <div><strong>IAkiLab</strong><small>INTELIGÊNCIA LABORATORIAL</small></div>
+ </div>
+
+ function changeMode(next: boolean) {
+  setRecover(next)
+  setError('')
+  setMessage('')
+  emailField.current?.focus()
+ }
+
+ async function submit(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault()
+  if (pending) return
+  setError('')
+  setMessage('')
+  if (!SECURE_API_ENABLED) {
+   setPassword('')
+   setError(recover ? 'A recuperação de senha está indisponível neste endereço.' : 'O acesso ao laboratório está indisponível neste endereço.')
+   return
+  }
+  if (recover) setRecovering(true)
+  try {
+   if (recover) {
+    await authService.recover(email)
+    setMessage('Se houver uma conta para este e-mail, você receberá as instruções.')
+   } else {
+    await signIn(email, password)
+    setPassword('')
+    navigate(returnTo, { replace: true })
+   }
+  } catch (reason) {
+   setError(reason instanceof Error ? reason.message : recover ? 'Não foi possível solicitar a recuperação.' : 'Não foi possível entrar.')
+  } finally {
+   if (recover) setRecovering(false)
+  }
+ }
+
+ return <div className="login-page">
+  <aside className="login-visual">
+   {brand}
+   <div className="login-copy">
+    <h2>Da amostra <em>ao laudo.</em></h2>
+    <p>Acompanhe as coletas, as amostras e os resultados do seu laboratório.</p>
+    <div className="login-feature">
+     <span><FlaskConical size={20} aria-hidden="true"/></span>
+     <div><strong>Amostras rastreáveis</strong><small>Consulte o histórico de cada etapa.</small></div>
+    </div>
+    <div className="login-feature">
+     <span><ShieldCheck size={20} aria-hidden="true"/></span>
+     <div><strong>Laudos com assinatura digital</strong><small>Confira a validação e a emissão dos documentos.</small></div>
+    </div>
+   </div>
+   <footer>IAkiLab © 2026</footer>
+   <div className="visual-ring ring-one" aria-hidden="true"/>
+   <div className="visual-ring ring-two" aria-hidden="true"/>
+  </aside>
+  <main className="login-main">
+   <header className="login-top">
+    <div className="login-mobile-brand">{brand}</div>
+    <Link to="/consulta">Verificar um laudo<ArrowUpRight size={16} aria-hidden="true"/></Link>
+   </header>
+   <div className="login-card">
+    <h1>{recover ? 'Recupere seu acesso' : 'Entrar'}</h1>
+    <p>{recover ? 'Informe o e-mail vinculado à sua conta.' : 'Acesse o painel do seu laboratório.'}</p>
+    <form onSubmit={submit} aria-busy={pending}>
+     {error && <div className="error" role="alert">{error}</div>}
+     <div className="field">
+      <label htmlFor="login-email">E-mail</label>
+      <input id="login-email" ref={emailField} required type="email" autoComplete="username"
+       placeholder="voce@laboratorio.com.br" value={email} onChange={event => setEmail(event.target.value)}/>
+     </div>
+     {!recover && <>
+      <div className="field">
+       <label htmlFor="login-password">Senha</label>
+       <div className="password-input">
+        <input id="login-password" required minLength={6} type={showPassword ? 'text' : 'password'}
+         autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)}/>
+        <button type="button" aria-controls="login-password" aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+         onClick={() => setShowPassword(value => !value)}>
+         {showPassword ? <EyeOff size={20} aria-hidden="true"/> : <Eye size={20} aria-hidden="true"/>}
+        </button>
+       </div>
+      </div>
+      <button type="button" className="forgot" disabled={pending} onClick={() => changeMode(true)}>Esqueceu sua senha?</button>
+     </>}
+     <button className="button primary login-submit" type="submit" disabled={pending}>
+      {isLoading ? 'Validando sessão…' : recovering ? 'Enviando instruções…' : recover ? 'Enviar instruções' : 'Entrar'}
+      <ArrowRight size={18} aria-hidden="true"/>
+     </button>
+    </form>
+    {message && <div className="notice" role="status">{message}</div>}
+    {recover && <button className="text-button login-back" disabled={pending} onClick={() => changeMode(false)}>Voltar ao login</button>}
+    {!SECURE_API_ENABLED && <Notice>O acesso ao laboratório está indisponível neste endereço.</Notice>}
+    <div className="login-demo">
+     <Link to="/demo/app">Explorar demonstração<ArrowUpRight size={16} aria-hidden="true"/></Link>
+     <p>A demonstração usa dados fictícios.</p>
+     <img className="login-demo-logo" src={loginLogo} width={1254} height={1254} alt="IAkiLab"/>
+    </div>
+   </div>
+  </main>
+ </div>
+}
 export function PublicConsult() {
  const [params]=useSearchParams()
  const {key}=useLocation()

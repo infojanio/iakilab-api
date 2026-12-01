@@ -1,3 +1,4 @@
+import { ordersService } from '../services/service-orders'
 import {useEffect,useRef,useState} from 'react'
 import {Link,useLocation,useParams,useSearchParams} from 'react-router-dom'
 import {Plus,ArrowUpRight,ChevronLeft,ChevronRight,FileText} from 'lucide-react'
@@ -23,6 +24,8 @@ function ReportDetailContent({id}:{id?:string}){
  const {demo,base}=usePaths()
  const {user}=useAuth()
  const location=useLocation()
+ const [params]=useSearchParams()
+ const intendedOrder=!demo?params.get('os'):null
  const [confirmIssue,setConfirmIssue]=useState(false)
  const [preview,setPreview]=useState(false)
  const [feedback,setFeedback]=useState<string>(location.state?.feedback||'')
@@ -63,10 +66,25 @@ function ReportDetailContent({id}:{id?:string}){
    if(action==='issue'){setLoading(true);setReload(value=>value+1)}
   }finally{saving.current=false;setPending(false)}
  }
+ async function attachToOrder() {
+  if(!intendedOrder||!report||!user||saving.current)return
+  saving.current=true
+  setPending(true)
+  setActionError('')
+  try {
+   await ordersService.attach(intendedOrder,'reports',report.id,user.laboratoryId)
+   setFeedback('Laudo vinculado à ordem de serviço.')
+   setReload(value=>value+1)
+  } catch(error) {
+   setActionError(error instanceof Error?error.message:'Não foi possível vincular o laudo à ordem de serviço.')
+  } finally { saving.current=false;setPending(false) }
+ }
 const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');useEffect(()=>{let active=true;setError('');setLoading(true);setReport(null);if(demo){setReport(demoReports.find(r=>r.id===id)||null);setLoading(false);return}reportsService.byId(id||'',user?.laboratoryId||'').then(r=>active&&setReport(r)).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));return()=>{active=false}},[demo,id,user?.laboratoryId,reload]);const pdf=demo?null:authorizedPdfUrl(report?.signedPdfUrl);const results=Array.isArray(report?.analysisResults)?report.analysisResults:[];
  const needsCorrectedPdf=Boolean(report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&!report.originalPdfUrl)
+ const needsOrderLink=Boolean(intendedOrder&&report&&!report.serviceOrderId)
+ const orderPath=(report?.serviceOrderId||intendedOrder)?base+'/service-orders/'+(report?.serviceOrderId||intendedOrder):undefined
  const canPreview = report?.status !== 'ASSINADO' && (report?.reportKind === 'WATER' || report?.reportKind === 'SOIL')
-return <><Link className="back-link" to={base+'/reports'}><ChevronLeft size={16}/>Voltar aos laudos</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
+return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
  {feedback&&<p role="status">{feedback}</p>}
  {!demo&&report&&(report.status==='ASSINADO'||report.rectifiesId)&&<ReportVersions key={report.id+':'+reload} reportId={report.id} laboratoryId={user?.laboratoryId||''} base={base}/>}
  {!demo&&report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&report.status==='RASCUNHO'&&report.revision&&
@@ -77,21 +95,24 @@ return <><Link className="back-link" to={base+'/reports'}><ChevronLeft size={16}
  {!actionError&&!demo&&report?.status==='VALIDADO'&&report.signatureStatus==='FAILED'&&
   <p className="error" role="alert">{issuanceFailureMessage(report.issuanceFailureCode || '')}</p>}
  {canIssue&&report?.status==='VALIDADO'&&<Panel title="Certificado A1 do laboratório">
-  <Link className="text-button" to={base+'/certificate-a1'}>Configurar certificado A1</Link>
+  {signerLoadError?<button className="button primary" onClick={()=>setReload(value=>value+1)}>Consultar certificado novamente</button>
+   : signer&&signer.status!=='VALID'&&signer.status!=='EXPIRING_SOON'&&
+    <Link className="button primary" to={base+'/certificate-a1'} state={{returnReportId:report.id}}>Regularizar certificado A1</Link>}
   <p role="status">{signer ? describeSigner(signer) : signerLoadError ? 'Não foi possível consultar o certificado.' : 'Consultando o certificado…'}</p>
   {signer&&'validFrom' in signer&&<p>Validade de {certificateDate(signer.validFrom)} a {certificateDate(signer.validUntil)}.</p>}
  </Panel>}
  {!demo&&!loading&&!error&&report?.revision&&user&&<div className="modal-actions">
   {canPreview&&<button className="button" onClick={()=>setPreview(true)}>Conferir modelo</button>}
+  {needsOrderLink&&<button className="button primary" disabled={pending} onClick={()=>void attachToOrder()}>Vincular laudo à OS</button>}
   {report.status==='RASCUNHO'&&<>
-   {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'}>Editar rascunho</Link>}
-   <button className="button primary" disabled={pending||needsCorrectedPdf} onClick={()=>void transition('submit')}>Enviar para revisão</button>
+   {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'+(intendedOrder?'?'+new URLSearchParams({os:intendedOrder}):'')}>Editar rascunho</Link>}
+   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
   </>}
   {report.status==='AGUARDANDO_VALIDACAO'&&user.role==='ADMIN'&&<>
    <button className="button" disabled={pending} onClick={()=>void transition('return')}>Devolver para ajustes</button>
    <button className="button primary" disabled={pending} onClick={()=>void transition('validate')}>Validar laudo</button>
   </>}
-  {report.status==='VALIDADO'&&user.role==='ADMIN'&&
+  {report.status==='VALIDADO'&&user.role==='ADMIN'&&signer&&(signer.status==='VALID'||signer.status==='EXPIRING_SOON')&&
    <button className="button primary" disabled={pending} onClick={()=>setConfirmIssue(true)}>
     {report.signatureStatus==='FAILED'?'Tentar emissão novamente':'Emitir e assinar'}
    </button>}

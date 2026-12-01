@@ -1,9 +1,9 @@
 import type { FastifyRequest } from 'fastify'
-import type { AuthService } from '../../../use-cases/auth/auth-service.js'
+import type { ListUsersUseCase } from '../../../use-cases/users/list-users.js'
 import { requestedLaboratory } from '../request-scope.js'
 
-export function listUsers(auth: AuthService) {
+export function listUsers(useCase: ListUsersUseCase) {
   return async (req: FastifyRequest) => ({
-    users: await auth.members(req.actor, requestedLaboratory(req.query)),
+    users: await useCase.execute(req.actor, requestedLaboratory(req.query)),
   })
 }

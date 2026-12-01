@@ -1,0 +1,179 @@
+.login-page {
+  --login-ink: #213736;
+  --login-muted: #405956;
+  --login-link: #075f59;
+  --login-border: #718b86;
+  --login-focus: #087f79;
+}
+
+.login-page .login-main {
+  min-width: 0;
+  min-height: 100svh;
+  background: #fcfdfd;
+  color: var(--login-ink);
+  padding: clamp(20px, 4vw, 48px);
+}
+
+.login-page .login-top {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.login-page .login-card {
+  max-width: 424px;
+  padding-block: clamp(32px, 8vh, 72px);
+}
+
+.login-page .login-card > h1 {
+  color: var(--login-ink);
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+
+.login-page .login-card > p {
+  color: var(--login-muted);
+  font-size: 16px;
+  line-height: 1.55;
+  margin: 10px 0 24px;
+}
+
+.login-page .login-card .field {
+  margin-bottom: 18px;
+  color: var(--login-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.login-page .login-card label { display: block; }
+
+.login-page .login-card .field input {
+  min-height: 48px;
+  color: var(--login-ink);
+  font-size: 16px;
+  font-weight: 450;
+  line-height: 1.5;
+}
+
+.login-page .login-card input::placeholder { color: var(--login-muted); opacity: 1; }
+
+.login-page .login-card .field > input,
+.login-page .password-input {
+  border-color: var(--login-border);
+  margin-top: 6px;
+}
+
+.login-page .password-input input { border-radius: 6px 0 0 6px; }
+.login-page .password-input button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--login-link);
+}
+
+.login-page .password-input:focus-within { outline: none; }
+
+.login-page :is(a, button, input):focus-visible,
+.login-page .password-input input:focus-visible {
+  outline: 2px solid var(--login-focus);
+  outline-offset: 3px;
+}
+.login-page .password-input :is(input, button):focus-visible { outline-offset: -3px; }
+
+.login-page :is(.login-top a, .forgot, .login-back, .login-demo a) {
+  color: var(--login-link);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.login-page .forgot { margin: -4px 0 18px auto; }
+.login-page .login-back { margin: 0 0 16px; }
+
+.login-page .login-submit {
+  min-height: 48px;
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.login-page .login-submit:disabled {
+  opacity: 1;
+  background: #3d6965;
+  border-color: #3d6965;
+  color: #fff;
+}
+
+.login-page .login-card .error,
+.login-page .login-card .notice {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.login-page .login-card .error { color: #862b20; }
+.login-page .login-card .notice { color: #234c43; background: #eef6f1; }
+
+.login-page .login-demo { padding-top: 16px; }
+.login-page .login-demo a { margin-top: 0; }
+.login-page .login-demo p { margin: 6px 0 0; color: var(--login-muted); font-size: 14px; line-height: 1.5; }
+
+.login-page .login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  z-index: 2;
+}
+
+.login-page .login-demo-logo {
+  display: block;
+  width: 56px;
+  height: auto;
+  margin: 16px auto 0;
+}
+
+.login-page .login-brand strong,
+.login-page .login-brand small {
+  display: block;
+}
+
+.login-page .login-brand strong { font-size: 24px; }
+.login-page .login-brand small { font-size: 13px; }
+.login-page .login-mobile-brand { display: none; }
+
+.login-page .login-visual { color: #e0f2ea; }
+.login-page .login-copy h2 {
+  font-size: clamp(32px, 4vw, 52px);
+  line-height: 1.12;
+  letter-spacing: -.035em;
+  margin: 0 0 18px;
+}
+
+.login-page .login-copy em,
+.login-page .login-feature > span,
+.login-page .login-visual footer { color: #b5dfcd; }
+
+.login-page .login-copy > p,
+.login-page .login-feature strong,
+.login-page .login-feature small {
+  color: #e0f2ea;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.login-page .login-copy > p { font-size: 16px; }
+.login-page .login-feature > span { flex-shrink: 0; }
+.login-page .login-feature small { margin-top: 3px; }
+.login-page .login-visual footer { font-size: 14px; line-height: 1.5; }
+
+@media (max-width: 760px) {
+  .login-page .login-top { justify-content: space-between; }
+  .login-page .login-mobile-brand { display: block; }
+  .login-page .login-card { margin-block: 0 auto; }
+}

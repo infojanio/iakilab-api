@@ -5,3 +5,7 @@ export type Session = {id:string;userId:string;laboratoryId:string|null;currentR
 export type Actor = {sessionId:string;user:Account;laboratoryId:string|null;role:Role;laboratoryName?:string}
 export class AppError extends Error { constructor(public status:number,public code:string){super(code)} }
 export const forbidden = () => new AppError(403,'LABORATORY_ACCESS_DENIED')
+
+export class DispatchBlocked extends AppError {
+ constructor(public reasons: string[]) { super(409, 'COLLECTION_PREPARATION_BLOCKED') }
+}

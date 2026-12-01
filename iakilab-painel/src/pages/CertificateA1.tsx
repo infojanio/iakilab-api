@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { Heading, Notice, Panel, usePaths } from '../components/common'
 import { useAuth } from '../context/AuthContext'
 import { reportsService } from '../services/reports'
@@ -8,6 +8,8 @@ import { describeSigner, type SignerStatus } from '../services/report-signing'
 export default function CertificateA1() {
   const { demo, base } = usePaths()
   const { user } = useAuth()
+  const {state}=useLocation()
+  const returnReportId: unknown=state?.returnReportId
   const laboratoryId = user?.laboratoryId || ''
   const allowed = !demo && user?.role === 'ADMIN'
   const [status, setStatus] = useState<SignerStatus>()
@@ -61,6 +63,7 @@ export default function CertificateA1() {
   if (!allowed) return <Navigate to={base || '/app'} replace />
   return (
     <>
+      {typeof returnReportId==='string'&&<Link className="back-link" to={base+'/reports/'+encodeURIComponent(returnReportId)}>Voltar ao laudo</Link>}
       <Heading
         title="Certificado A1"
         description="Configure o certificado usado para emitir os laudos deste laboratório."

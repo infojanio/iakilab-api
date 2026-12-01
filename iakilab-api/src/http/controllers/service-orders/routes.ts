@@ -1,24 +1,43 @@
 import type { FastifyInstance } from 'fastify'
-import { z } from 'zod'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
-import type { ManageServiceOrders } from '../../../use-cases/service-orders/manage-service-orders.js'
+import type { makeLaboratoryUseCases } from '../../../use-cases/_factories/make-laboratory-use-cases.js'
 import { verifyJWT } from '../../middlewares/verify-jwt.js'
-import { identifier, scope } from '../request-scope.js'
 
-const create = z.object({ number: z.string().trim().min(1).max(200) }).strict()
-const attachment = z.object({ id: z.string().uuid() }).strict()
+import { listServiceOrders } from './list-service-orders.js'
+import { createServiceOrder } from './create-service-order.js'
+import { getServiceOrder } from './get-service-order.js'
+import { completeServiceOrderVisit } from './complete-service-order-visit.js'
+import { attachSampleToServiceOrder } from './attach-sample-to-service-order.js'
+import { detachSampleFromServiceOrder } from './detach-sample-from-service-order.js'
+import { attachReportToServiceOrder } from './attach-report-to-service-order.js'
 
-export async function serviceOrderRoutes(app: FastifyInstance, auth: AuthService, service: ManageServiceOrders) {
+export async function serviceOrderRoutes(
+  app: FastifyInstance,
+  auth: AuthService,
+  operations: NonNullable<ReturnType<typeof makeLaboratoryUseCases>['orders']>,
+) {
   const secure = { preHandler: verifyJWT(auth) }
-  app.get('/service-orders', secure, req => service.list(scope(req)))
-  app.post('/service-orders', secure, async (req, reply) => {
-    const order = await service.create(scope(req), create.parse(req.body).number)
-    return reply.code(201).send(order)
-  })
-  app.get('/service-orders/:id', secure, req => service.detail(scope(req), identifier(req)))
-  app.post('/service-orders/:id/visit/complete', secure, req => service.completeVisit(scope(req), identifier(req)))
-  app.post('/service-orders/:id/samples', secure, req =>
-    service.attach(scope(req), identifier(req), 'sample', attachment.parse(req.body).id))
-  app.post('/service-orders/:id/reports', secure, req =>
-    service.attach(scope(req), identifier(req), 'report', attachment.parse(req.body).id))
+  app.get('/service-orders', secure, listServiceOrders(operations.listServiceOrders))
+  app.post('/service-orders', secure, createServiceOrder(operations.createServiceOrder))
+  app.get('/service-orders/:id', secure, getServiceOrder(operations.getServiceOrder))
+  app.post(
+    '/service-orders/:id/visit/complete',
+    secure,
+    completeServiceOrderVisit(operations.completeServiceOrderVisit),
+  )
+  app.post(
+    '/service-orders/:id/samples',
+    secure,
+    attachSampleToServiceOrder(operations.attachSampleToServiceOrder),
+  )
+  app.delete(
+    '/service-orders/:id/samples/:sampleId',
+    secure,
+    detachSampleFromServiceOrder(operations.detachSampleFromServiceOrder),
+  )
+  app.post(
+    '/service-orders/:id/reports',
+    secure,
+    attachReportToServiceOrder(operations.attachReportToServiceOrder),
+  )
 }

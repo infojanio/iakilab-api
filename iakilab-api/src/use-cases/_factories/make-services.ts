@@ -1,3 +1,11 @@
+import { makeCollectionPreparationUseCase } from './make-collection-preparation-use-case.js'
+import { PrismaCollectionPreparationRepository } from '../../repositories/prisma/prisma-collection-preparation-repository.js'
+import { PrismaFieldOperationsRepository } from '../../repositories/prisma/prisma-field-operations-repository.js'
+import { makeFieldOperationsUseCase } from './make-field-operations-use-case.js'
+import { PrismaCollectionPlanningRepository } from '../../repositories/prisma/prisma-collection-planning-repository.js'
+import { makeCollectionPlanningUseCase } from './make-collection-planning-use-case.js'
+import { PrismaCollectionRoutesRepository } from '../../repositories/prisma/prisma-collection-routes-repository.js'
+import { makeCollectionRoutesUseCase } from './make-collection-routes-use-case.js'
 import { PrismaServiceOrderRepository } from '../../repositories/prisma/prisma-service-order-repository.js'
 import { join } from 'node:path'
 import { A1CredentialStore } from '../../lib/a1-credential-store.js'
@@ -8,34 +16,66 @@ import bcrypt from 'bcryptjs'
 import { prisma } from '../../lib/prisma.js'
 import { PrismaAuthRepository } from '../../repositories/prisma/prisma-auth-repository.js'
 import { PrismaReportsRepository } from '../../repositories/prisma/prisma-reports-repository.js'
-import { AuthService } from '../auth/auth-service.js'
-import { ReadReports } from '../reports/read-reports.js'
+import { makeAuthServices } from './make-auth-services.js'
+import { makeReportReadingUseCases } from './make-report-reading-use-cases.js'
 import { LocalPdfStorage } from '../../lib/pdf-storage.js'
 
-import { PrismaLaboratoryRepository } from '../../repositories/prisma/prisma-laboratory-repository.js'
-import { PrismaPlatformRepository } from '../../repositories/prisma/prisma-platform-repository.js'
+import { PrismaClientsRepository } from '../../repositories/prisma/prisma-clients-repository.js'
+import { PrismaSamplesRepository } from '../../repositories/prisma/prisma-samples-repository.js'
+import { PrismaDashboardRepository } from '../../repositories/prisma/prisma-dashboard-repository.js'
+import { PrismaReportDraftsRepository } from '../../repositories/prisma/prisma-report-drafts-repository.js'
+import { PrismaUsersRepository } from '../../repositories/prisma/prisma-users-repository.js'
+import { PrismaLaboratoriesRepository } from '../../repositories/prisma/prisma-laboratories-repository.js'
+import { PrismaPlansRepository } from '../../repositories/prisma/prisma-plans-repository.js'
+import { PrismaSubscriptionsRepository } from '../../repositories/prisma/prisma-subscriptions-repository.js'
 import { makePlatformUseCases } from './make-platform-use-cases.js'
 import { makeLaboratoryUseCases } from './make-laboratory-use-cases.js'
 const { hash } = bcrypt
 
 export async function makeServices(config: Config) {
-  const auth = new AuthService(
+  const authentication = makeAuthServices(
     new PrismaAuthRepository(prisma),
     await hash('dummy-password-never-used-to-login', 12),
   )
+  const { auth } = authentication
   const reports = new PrismaReportsRepository(prisma)
   const storage = new LocalPdfStorage(config.storageRoot)
   const a1 = config.a1Management
-  const credentials = a1 && new A1CredentialStore(join(config.storageRoot, '.a1'), a1.key, a1.python, a1.publicOrigin)
+  const credentials =
+    a1 && new A1CredentialStore(join(config.storageRoot, '.a1'), a1.key, a1.python, a1.publicOrigin)
   return {
-    auth,
-    reports: new ReadReports(reports),
-    storage,
-    issuance: makeReportIssuanceUseCases(auth, reports, new PrismaReportIssuanceRepository(prisma), storage, config.a1ByLaboratory, config.a1ConfigurationInvalid, credentials, config.reportRectificationEnabled),
-    platform: makePlatformUseCases(new PrismaPlatformRepository(prisma)),
+    authentication,
+    collectionPreparation: makeCollectionPreparationUseCase(auth, new PrismaCollectionPreparationRepository(prisma), storage),
+    fieldOperations: makeFieldOperationsUseCase(auth,new PrismaFieldOperationsRepository(prisma)),
+    collectionPlanning: makeCollectionPlanningUseCase(auth,new PrismaCollectionPlanningRepository(prisma)),
+    collections: makeCollectionRoutesUseCase(auth, new PrismaCollectionRoutesRepository(prisma)),
+    reports: makeReportReadingUseCases(reports, storage),
+    issuance: makeReportIssuanceUseCases(
+      auth,
+      authentication.getLaboratoryProfile,
+      reports,
+      new PrismaReportIssuanceRepository(prisma),
+      storage,
+      config.a1ByLaboratory,
+      config.a1ConfigurationInvalid,
+      credentials,
+      config.reportRectificationEnabled,
+    ),
+    platform: makePlatformUseCases({
+      users: new PrismaUsersRepository(prisma),
+      laboratories: new PrismaLaboratoriesRepository(prisma),
+      plans: new PrismaPlansRepository(prisma),
+      subscriptions: new PrismaSubscriptionsRepository(prisma),
+    }),
     laboratory: makeLaboratoryUseCases(
       auth,
-      new PrismaLaboratoryRepository(prisma),
+      authentication.getLaboratoryProfile,
+      {
+        clients: new PrismaClientsRepository(prisma),
+        samples: new PrismaSamplesRepository(prisma),
+        dashboard: new PrismaDashboardRepository(prisma),
+        drafts: new PrismaReportDraftsRepository(prisma),
+      },
       reports,
       storage,
       new PrismaServiceOrderRepository(prisma),

@@ -11,5 +11,14 @@ export const sample = z
       .transform((value) => new Date(value)),
     status: required,
     analyses: z.array(required).max(100),
+    collectionPoint: required.nullable().optional(),
+    property: required.nullable().optional(),
+    plot: required.nullable().optional(),
+    depth: required.nullable().optional(),
   })
   .strict()
+
+export const createSampleInput = z.union([
+  sample,
+  sample.omit({ origin: true, status: true }).extend({ serviceOrderId: z.string().uuid() }),
+])

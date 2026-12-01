@@ -1,0 +1,71 @@
+.collection-form { display: grid; gap: 1rem; margin: 0; min-width: 0; }
+.collection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .75rem; }
+.collection-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: .5rem; }
+.collection-actions > .field { flex: 1 1 12rem; min-width: 0; }
+.collection-points { margin: 0; padding-left: 1.75rem; }
+.collection-points > li { padding: .75rem 0; border-bottom: 1px solid var(--border); }
+.collection-points > li > * { margin: 0 0 .5rem; }
+.collection-points > li > strong, .collection-points > li > span, .collection-points > li > a { display: block; }
+.collection-locality { padding: .75rem; margin: .5rem 0; border: 1px solid var(--border); border-radius: .75rem; }
+.collection-samples { padding-left: 1.25rem; }
+.collection-samples li { margin-bottom: .75rem; }
+.collection-sheet { border: 1px solid var(--border); margin-bottom: 1rem; padding: 1rem; overflow-wrap: anywhere; }
+@media print {
+  body:has(.collection-sheet-print) { overflow: visible !important; background: white !important; }
+  body:has(.collection-sheet-print) :is(.sidebar,.nav-scrim),
+  body:has(.collection-sheet-print) .main > :not(.content),
+  body:has(.collection-sheet-print) .content > :not(.modal-backdrop:has(.collection-sheet-print)),
+  body:has(.collection-sheet-print) .modal > :not(.collection-sheet-print) { display: none !important; }
+  body:has(.collection-sheet-print) :is(.app-shell,.main,.content,.modal-backdrop,.modal) {
+    display: block !important; position: static !important; margin: 0 !important; padding: 0 !important;
+    width: 100% !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
+    overflow: visible !important; background: none !important; box-shadow: none !important; border: 0 !important;
+  }
+}
+
+.collection-sheet { font-size: .75rem; line-height: 1.2; }
+.collection-sheet header { margin-bottom: .5rem; }
+.collection-sheet h2 { font-size: 1.1em; margin: .25rem 0; }
+.collection-sheet table { width: 100%; border-collapse: collapse; margin: 0; font: inherit; }
+.collection-sheet th, .collection-sheet td { text-align: left; border: 1px solid #777; padding: .25em .45em; white-space: normal; }
+.collection-sheet th { background: #e2e2e2; color: #111; font-size: inherit; letter-spacing: normal; }
+.collection-sheet td { height: 1.6em; }
+.collection-sheet .collection-sheet-notes { height: 6em; vertical-align: top; white-space: pre-wrap; }
+.collection-sheet table + table, .collection-sheet-analyses + table { margin-top: .35em; }
+.collection-sheet-analyses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .4em; }
+.collection-sheet-analyses table + table { margin-top: 0; }
+.collection-sheet-analyses th:first-child { width: 48%; }
+.collection-sheet footer { text-align: right; margin-top: .35em; }
+@media screen and (max-width: 600px) {
+  .collection-sheet-analyses { grid-template-columns: 1fr; }
+  .collection-sheet-values { table-layout: fixed; font-size: .7rem; }
+}
+@page collection-sheet { size: A4 landscape; margin: 10mm; }
+@media print {
+  .collection-sheet-print .collection-sheet {
+    page: collection-sheet;
+    break-before: page;
+    break-inside: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: #111;
+    background: white;
+    font: 8pt/1.15 Arial, sans-serif;
+    print-color-adjust: exact;
+  }
+  .collection-sheet-print > :first-child > .collection-sheet:first-child { break-before: auto; }
+  .collection-sheet-print .collection-sheet tr { break-inside: avoid; }
+  .collection-sheet-print .collection-sheet-analyses { font-size: 7.5pt; }
+}
+@media print {
+  .collection-sheet-print .collection-sheet-analyses :is(td, th) { padding-block: .12em; }
+  .collection-sheet-print .collection-sheet-analyses td { height: 1.3em; }
+}
+
+.preparation-record { margin: .65rem 0; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: .5rem; }
+.preparation-record summary { cursor: pointer; font-weight: 600; }
+.preparation-choice { display: block; margin-block: .35rem; }
+.preparation-row { align-items: end; margin-bottom: .5rem; }
+.collection-form fieldset { min-width: 0; border: 1px solid var(--border); border-radius: .5rem; }
+.collection-form legend { font-weight: 600; }

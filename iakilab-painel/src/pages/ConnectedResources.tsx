@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Printer } from 'lucide-react'
 import {
   Heading,
@@ -9,6 +9,8 @@ import {
   SearchBox,
   usePaths,
 } from '../components/common'
+import { SampleForm } from '../components/SampleForm'
+import { samplesService } from '../services/resources'
 import { SampleLabels } from '../components/SampleLabels'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, request } from '../services/api'
@@ -46,13 +48,7 @@ const configs: Record<
   samples: {
     title: 'Amostras',
     columns: ['Identificação', 'Tipo', 'Origem', 'Coleta', 'Situação'],
-    fields: [
-      { key: 'identification', label: 'Identificação' },
-      { key: 'type', label: 'Tipo' },
-      { key: 'origin', label: 'Origem' },
-      { key: 'collectedAt', label: 'Data da coleta', type: 'date' },
-      { key: 'analyses', label: 'Análises (uma por linha)', optional: true },
-    ],
+    fields: [],
   },
   laboratories: {
     title: 'Laboratórios',
@@ -106,6 +102,8 @@ function ResourceTable({ resource }: { resource: Resource }) {
   const { user } = useAuth()
   const { base } = usePaths()
   const isSamples = resource === 'samples'
+  const [params, setParams] = useSearchParams()
+  const queue = params.get('fila') || ''
   const scoped = resource === 'clients' || resource === 'samples'
   const scope =
     scoped && user?.laboratoryId
@@ -228,13 +226,6 @@ function ResourceTable({ resource }: { resource: Resource }) {
     )
     if (resource === 'laboratories' && !payload.document)
       delete payload.document
-    if (resource === 'samples') {
-      payload.analyses = String(payload.analyses)
-        .split('\n')
-        .map((value) => value.trim())
-        .filter(Boolean)
-      if (editor === 'new') payload.status = 'Aguardando recebimento'
-    }
     if (resource === 'plans') {
       for (const key of ['users', 'reports', 'storageGB'])
         payload[key] = Number(payload[key])
@@ -273,14 +264,16 @@ function ResourceTable({ resource }: { resource: Resource }) {
       resource === 'samples') &&
     canCreate
   const search = sampleCode.trim().toLowerCase()
-  const visibleRows =
-    isSamples && search
-      ? rows.filter(
-          (row) =>
-            'collectedAt' in row &&
-            row.identification.toLowerCase().includes(search),
-        )
-      : rows
+  const visibleRows = isSamples ? rows.filter(row => {
+    if (!('collectedAt' in row) || (search && !row.identification.toLowerCase().includes(search))) return false
+    switch (queue) {
+      case 'recebimento': return Boolean(row.collectedAt && !row.inspectionDecision)
+      case 'analise': return Boolean(row.analysisStartedAt && row.analysisResult == null &&
+        (row.inspectionDecision === 'ACCEPTED' || row.inspectionDecision === 'ACCEPTED_WITH_RESERVATION'))
+      case 'recoleta': return row.inspectionDecision === 'REJECTED' && !row.recollectionResolvedAt
+      default: return true
+    }
+  }) : rows
   return (
     <>
       <Heading
@@ -303,6 +296,19 @@ function ResourceTable({ resource }: { resource: Resource }) {
               onChange={setSampleCode}
               placeholder="Pesquisar pelo código da amostra"
             />
+            <label className="field">Fila
+              <select value={['recebimento','analise','recoleta'].includes(queue) ? queue : ''} onChange={event => {
+                const next = new URLSearchParams(params)
+                if (event.target.value) next.set('fila', event.target.value)
+                else next.delete('fila')
+                setParams(next)
+              }}>
+                <option value="">Todas as amostras</option>
+                <option value="recebimento">Aguardando recebimento</option>
+                <option value="analise">Em análise</option>
+                <option value="recoleta">Recoletas pendentes</option>
+              </select>
+            </label>
             <button
               className="button"
               disabled={
@@ -336,8 +342,8 @@ function ResourceTable({ resource }: { resource: Resource }) {
         ) : visibleRows.length === 0 ? (
           <Empty
             description={
-              isSamples && search
-                ? 'Nenhuma amostra corresponde ao código informado.'
+              isSamples && (search || queue)
+                ? 'Nenhuma amostra corresponde aos filtros.'
                 : undefined
             }
           />
@@ -413,7 +419,19 @@ function ResourceTable({ resource }: { resource: Resource }) {
           onClose={() => setPrintIds(undefined)}
         />
       )}
-      {editor && (
+      {isSamples && editor && (
+        <SampleForm
+          sample={editor !== 'new' && 'collectedAt' in editor ? editor : undefined}
+          onClose={() => setEditor(null)}
+          onSave={async (fields) => {
+            if (editor === 'new') await samplesService.create(fields, user?.laboratoryId)
+            else await samplesService.update(editor.id, fields, user?.laboratoryId)
+            setSuccess('Registro salvo.')
+            setRefresh((value) => value + 1)
+          }}
+        />
+      )}
+      {!isSamples && editor && (
         <Modal
           title={editor === 'new' ? 'Novo cadastro' : 'Editar cadastro'}
           onClose={() => {
@@ -457,8 +475,6 @@ function ResourceTable({ resource }: { resource: Resource }) {
                               </option>
                             ))}
                         </select>
-                      ) : field.key === 'analyses' ? (
-                        <textarea name={field.key} defaultValue={initial} />
                       ) : (
                         <input
                           name={field.key}

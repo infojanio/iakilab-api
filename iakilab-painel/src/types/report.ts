@@ -1,3 +1,4 @@
+import type { Arrival, FieldVisit } from '../services/field-operations'
 import type {ReportKind, StructuredReportDraftDTO} from './report-draft'
 export type ReportStatus = 'RASCUNHO' | 'AGUARDANDO_VALIDACAO' | 'VALIDADO' | 'ASSINADO'
 export type AnalysisResult = { parameter: string; result: string; unit: string; reference: string }
@@ -21,6 +22,15 @@ export type ClientDTO = {id:string; laboratoryId:string; name:string; document:s
 export type InspectionDecision = 'ACCEPTED' | 'ACCEPTED_WITH_RESERVATION' | 'REJECTED'
 export type SampleDTO = {
  id:string; laboratoryId:string; identification:string; type:string; origin:string; collectedAt:string; status:string; analyses:string[]
+ fieldCollection?:boolean
+ fieldBottles?:number[]
+ fieldVisits?:FieldVisit[]
+ receptionData?:Arrival|null
+ recollectionResolvedAt?:string|null
+ recollectionHistory?:{id:string;identification:string;inspectionDecision?:InspectionDecision|null;inspectionReason?:string|null;routeId?:string|null}[]
+ externalIdentification?:string|null
+ collectionOrigin?:{locality:string|null;location:string;route:{id:string;name:string|null}}
+ collectionPoint?:string|null; property?:string|null; plot?:string|null; depth?:string|null
  active?:boolean; serviceOrderId?:string|null; inspectionDecision?:InspectionDecision|null; receivedAt?:string|null
  receivedByName?:string|null; arrivalCondition?:string|null; inspectionReason?:string|null
  analysisStartedAt?:string|null; analysisResult?:string|null

@@ -186,3 +186,48 @@ test('PDF import explains duplicate identification without replacing the conflic
     globalThis.fetch = previousFetch
   }
 })
+
+test('An expired access token is renewed once and a temporary renewal failure keeps the session', async () => {
+  const enabled = await moduleOf('src/services/api.ts', {
+    VITE_API_URL: 'https://api.example.test', VITE_SECURE_API_ENABLED: 'true',
+  })
+  const previous = globalThis.fetch
+  const headers = []
+  let renewals = 0
+  try {
+    enabled.setAccessToken('old')
+    globalThis.fetch = async (_url, options) => {
+      const bearer = options.headers.get('authorization')
+      headers.push(bearer)
+      return bearer === 'Bearer new' ? Response.json({ ok: true }) : new Response('{}', { status: 401 })
+    }
+    enabled.setSessionRenewal(async () => {
+      renewals++
+      throw new enabled.ApiError('Aguarde', 429)
+    })
+    await assert.rejects(enabled.request('/reports'), { status: 429 })
+    enabled.setSessionRenewal(async () => { renewals++; enabled.setAccessToken('new') })
+    assert.deepEqual(await enabled.request('/reports'), { ok: true })
+    assert.deepEqual(headers, ['Bearer old', 'Bearer old', 'Bearer new'])
+    assert.equal(renewals, 2)
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
+test('A pending request is never replayed after the authenticated account changes', async () => {
+  const enabled = await moduleOf('src/services/api.ts', {
+    VITE_API_URL: 'https://api.example.test', VITE_SECURE_API_ENABLED: 'true',
+  })
+  const previous = globalThis.fetch
+  let calls = 0
+  try {
+    enabled.setAccessToken('old', true)
+    enabled.setSessionRenewal(async () => { enabled.setAccessToken('new-account', true) })
+    globalThis.fetch = async () => { calls++; return new Response('{}', { status: 401 }) }
+    await assert.rejects(enabled.request('/reports/drafts', { method: 'POST' }), { status: 401 })
+    assert.equal(calls, 1)
+  } finally {
+    globalThis.fetch = previous
+  }
+})

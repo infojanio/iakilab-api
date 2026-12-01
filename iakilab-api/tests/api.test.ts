@@ -3,14 +3,15 @@ import {hash} from 'bcryptjs'
 import {randomUUID} from 'node:crypto'
 import type {FastifyInstance} from 'fastify'
 import {buildApp} from '../src/app.js'
-import {AuthService} from '../src/use-cases/auth/auth-service.js'
-import {ReadReports,reportDTO} from '../src/use-cases/reports/read-reports.js'
-import type {ReportRecord} from '../src/repositories/reports-repository.js'
+import { makeAuthServices } from '../src/use-cases/_factories/make-auth-services.js'
+import { makeReportReadingUseCases } from '../src/use-cases/_factories/make-report-reading-use-cases.js'
+import { reportDTO } from '../src/use-cases/reports/report-dto.js'
+import type {ReportRecord} from '../src/repositories/prisma/Iprisma/reports-repository.js'
 import {MemoryAuth} from './memory-auth.js'
 import {digest} from '../src/lib/crypto.js'
 const labA=randomUUID(),labB=randomUUID(),userA=randomUUID(),userB=randomUUID(),reportA=randomUUID(),reportB=randomUUID()
 const origin='http://localhost:5173',password='testing-only-password'
-let app:FastifyInstance,repo:MemoryAuth,auth:AuthService,rows:ReportRecord[],fileReads:number,deliveries:{email:string;token:string}[]
+let app:FastifyInstance,repo:MemoryAuth,auth:ReturnType<typeof makeAuthServices>,rows:ReportRecord[],fileReads:number,deliveries:{email:string;token:string}[]
 let passwordHash=await hash(password,4)
 function row(id:string,lab:string):ReportRecord{
  const now=new Date(),versionId=randomUUID(),sha=digest('%PDF-synthetic-test-only')
@@ -23,10 +24,10 @@ beforeEach(async()=>{
  repo=new MemoryAuth();deliveries=[];fileReads=0
  repo.users=[{id:userA,name:'A',email:'a@example.test',passwordHash,globalRole:'USER',active:true},{id:userB,name:'B',email:'b@example.test',passwordHash,globalRole:'USER',active:true}]
  repo.links=[{laboratoryId:labA,userId:userA,role:'ADMIN',active:true,laboratory:{id:labA,name:'A',active:true}},{laboratoryId:labB,userId:userB,role:'ANALISTA',active:true,laboratory:{id:labB,name:'B',active:true}}]
- auth=new AuthService(repo,passwordHash,{async sendRecovery(email,token){deliveries.push({email,token})}})
+ auth=makeAuthServices(repo,passwordHash,{async sendRecovery(email,token){deliveries.push({email,token})}})
  rows=[row(reportA,labA),row(reportB,labB)]
- const reports=new ReadReports({async list(lab,f){const all=rows.filter(r=>r.laboratoryId===lab&&(!f.search||r.customerName.includes(f.search)));return {rows:all.slice((f.page-1)*f.perPage,f.page*f.perPage),total:all.length}},async find(lab,id){return rows.find(r=>r.laboratoryId===lab&&r.id===id)??null}})
- app=await buildApp({jwtSecret:'test-only-'+ 'x'.repeat(60),origins:[origin],cookieSecure:true,storageRoot:'/unused'},{auth,reports,storage:{async read(){fileReads++;return Buffer.from('%PDF-synthetic-test-only')}}})
+ const reports=makeReportReadingUseCases({async list(lab,f){const all=rows.filter(r=>r.laboratoryId===lab&&(!f.search||r.customerName.includes(f.search)));return {rows:all.slice((f.page-1)*f.perPage,f.page*f.perPage),total:all.length}},async find(lab,id){return rows.find(r=>r.laboratoryId===lab&&r.id===id)??null}}, {async read(){fileReads++;return Buffer.from('%PDF-synthetic-test-only')}})
+ app=await buildApp({jwtSecret:'test-only-'+ 'x'.repeat(60),origins:[origin],cookieSecure:true,storageRoot:'/unused'},{authentication:auth,reports})
 })
 afterEach(async()=>{await app.close()})
 describe('HTTP authentication and tenant enforcement',()=>{
@@ -66,6 +67,16 @@ describe('HTTP authentication and tenant enforcement',()=>{
  it('does not accept refresh cookie alone as PDF authorization',async()=>{const r=await login();expect((await app.inject({url:'/pdf/'+reportA,headers:{cookie:cookieOf(r)}})).statusCode).toBe(401)})
  it('does not accept a refresh token as bearer access token',async()=>{const r=await login();const raw=decodeURIComponent(cookieOf(r).split('=')[1]);expect((await app.inject({url:'/reports',headers:{authorization:'Bearer '+raw}})).statusCode).toBe(401)})
  it('expires sessions server-side independent of JWT expiration',async()=>{const headers=await session();for(const s of repo.sessions.values())s.expiresAt=new Date(0);expect((await app.inject({url:'/reports',headers})).statusCode).toBe(401)})
+ it('allows repeated session renewals beyond the login attempt limit', async () => {
+  let response = await login()
+  for (let count = 0; count < 12; count++) {
+   response = await app.inject({ method: 'POST', url: '/sessions/refresh', headers: { origin, cookie: cookieOf(response) } })
+   expect(response.statusCode).toBe(200)
+  }
+  expect((await app.inject({
+   method: 'POST', url: '/sessions/refresh', headers: { origin: 'https://foreign.example.test', cookie: cookieOf(response) },
+  })).statusCode).toBe(403)
+ })
  it('limits login attempts',async()=>{let r;for(let i=0;i<11;i++)r=await app.inject({method:'POST',url:'/sessions',headers:{origin},payload:{email:'missing@example.test',password:'wrong'}});expect(r!.statusCode).toBe(429)})
 })
 describe('PDF and signature invariants',()=>{
@@ -76,5 +87,5 @@ describe('PDF and signature invariants',()=>{
 })
 describe('password recovery',()=>{
  it('returns a generic response and sends reset tokens only through the delivery adapter',async()=>{for(const email of ['a@example.test','unknown@example.test']){const r=await app.inject({method:'POST',url:'/password/forgot',headers:{origin},payload:{email}});expect(r.statusCode).toBe(202);expect(r.json().token).toBeUndefined()}expect(deliveries).toHaveLength(1);expect(repo.resets[0].tokenHash).not.toBe(deliveries[0].token)})
- it('consumes reset once and revokes all existing sessions',async()=>{const headers=await session();await auth.recover('a@example.test');const raw=deliveries[0].token;await auth.reset(raw,'new-test-password-strong');await expect(auth.reset(raw,'another-password-strong')).rejects.toThrow('INVALID_RESET_TOKEN');expect((await app.inject({url:'/users/me',headers})).statusCode).toBe(401);expect((await login()).statusCode).toBe(401)})
+ it('consumes reset once and revokes all existing sessions',async()=>{const headers=await session();await auth.forgotPassword.execute('a@example.test');const raw=deliveries[0].token;await auth.resetPassword.execute(raw,'new-test-password-strong');await expect(auth.resetPassword.execute(raw,'another-password-strong')).rejects.toThrow('INVALID_RESET_TOKEN');expect((await app.inject({url:'/users/me',headers})).statusCode).toBe(401);expect((await login()).statusCode).toBe(401)})
 })

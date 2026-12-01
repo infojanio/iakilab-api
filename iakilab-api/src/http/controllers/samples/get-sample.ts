@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify'
-import type { ManageSamples } from '../../../use-cases/samples/manage-samples.js'
+import type { GetSampleUseCase } from '../../../use-cases/samples/get-sample.js'
 import { identifier, scope } from '../request-scope.js'
 
-export function getSample(service: ManageSamples) {
-  return (req: FastifyRequest) => service.sample(scope(req), identifier(req))
+export function getSample(service: GetSampleUseCase) {
+  return (req: FastifyRequest) => service.execute(scope(req), identifier(req))
 }

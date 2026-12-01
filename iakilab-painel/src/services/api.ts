@@ -4,18 +4,25 @@ export const API_URL = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$
 export const SECURE_API_ENABLED = import.meta.env.VITE_SECURE_API_ENABLED === 'true' && Boolean(API_URL)
 
 let accessToken: string | null = null
-export const setAccessToken = (token: string | null) => { accessToken = token }
+let sessionGeneration = 0
+export const setAccessToken = (token: string | null, newSession = false) => {
+  if (!token || newSession) sessionGeneration++
+  accessToken = token
+}
 export const notAvailable = (): never => { throw new Error('Integração em desenvolvimento. Nenhum dado foi enviado ou salvo.') }
 
+let renewAccessToken: (() => Promise<void>) | undefined
+export const setSessionRenewal = (renew?: () => Promise<void>) => { renewAccessToken = renew }
+
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message) }
+  constructor(message: string, public status: number, public retryAt?: number) { super(message) }
 }
 
 async function readResponse<T>(
   path: string,
   init: RequestInit,
   decode: (response: Response) => Promise<T>,
-  {authenticated = true, timeoutMs = 15000} = {},
+  {authenticated = true, timeoutMs = 15000, retrySession = true, sessionToken = undefined as string | undefined} = {},
 ): Promise<T> {
   if (!SECURE_API_ENABLED) return notAvailable()
   const controller = new AbortController()
@@ -27,14 +34,20 @@ async function readResponse<T>(
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  const tokenAtRequest = authenticated ? accessToken : null
+  const generationAtRequest = sessionGeneration
+  const tokenAtRequest = authenticated ? sessionToken ?? accessToken : null
   if (tokenAtRequest) headers.set('Authorization', 'Bearer ' + tokenAtRequest)
   try {
     const response = await fetch(API_URL + path, {
       ...init, headers, signal: controller.signal, credentials: authenticated ? 'include' : 'omit', redirect: 'error',
     })
     if (!response.ok) {
-      if (authenticated && response.status === 401 && accessToken === tokenAtRequest && path !== '/sessions') {
+      const canRenew = !/^\/(sessions|password)(?:\/|$)/.test(path) && path !== '/users/me'
+      if (response.status === 401 && tokenAtRequest && canRenew && retrySession && renewAccessToken && generationAtRequest === sessionGeneration) {
+        if (accessToken === tokenAtRequest) await renewAccessToken()
+        if (accessToken && generationAtRequest === sessionGeneration) return readResponse(path, init, decode, { authenticated, timeoutMs, retrySession: false })
+      }
+      if (response.status === 401 && tokenAtRequest && accessToken === tokenAtRequest && canRenew && generationAtRequest === sessionGeneration) {
         setAccessToken(null)
         window.dispatchEvent(new Event('iakilab:unauthorized'))
       }
@@ -43,12 +56,15 @@ async function readResponse<T>(
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
       const rectification = /^\/reports\/[^/]+\/(rectifications|rectification-pdf)(?:\?|$)/.test(path)
+      const collectionRoute = path.startsWith('/collection-routes')
       const managingUser = (path === '/users' && init.method === 'POST') ||
         (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
-      const detail = managingUser || issuance || draftImport || a1Configuration || sampleWorkflow || rectification ? await response.json().catch(() => null) : null
+      const detail = managingUser || issuance || draftImport || a1Configuration || sampleWorkflow || rectification || collectionRoute ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
+        FIELD_BOX_RECEIPT_REQUIRED: 'Registre a chegada da caixa e selecione-a antes da inspeção.',
+        FIELD_RECEIVED_BOTTLES_INVALID: 'Confira os frascos. Se houver falta, informe a divergência e registre ressalva ou rejeição.',
         SAMPLE_ALREADY_INSPECTED: 'A inspeção já foi registrada. Confira o histórico da amostra.',
         SAMPLE_REJECTED: 'A amostra foi rejeitada e está disponível para avaliação de recoleta.',
         SAMPLE_INSPECTION_REQUIRED: 'Registre a inspeção antes de iniciar a análise.',
@@ -69,16 +85,48 @@ async function readResponse<T>(
         LABORATORY_USER_NOT_FOUND: 'Usuário não encontrado no laboratório selecionado.',
         INVALID_REQUEST: 'Revise os dados do usuário.',
       } as Record<string,string>)[detail?.code] : undefined
+      const collectionMessage = collectionRoute ? ({
+        COLLECTION_PREPARATION_BLOCKED: detail?.message || 'Regularize as pendências antes da saída.',
+        PREPARATION_INVALID_BOTTLE: 'As associações incluem um frasco que não pertence mais à rota. Confira o planejamento.',
+        PREPARATION_REFERENCE_NOT_FOUND: 'Um aparelho, evento ou lote selecionado está indisponível neste laboratório.',
+        PREPARATION_INVALID_ADJUSTMENT: 'Selecione um ajuste anterior deste aparelho.',
+        PREPARATION_FUTURE_EVENT: 'Informe uma data e hora de evento já ocorrido.',
+        INVALID_PDF: 'Selecione um arquivo PDF válido.',
+        PDF_REQUIRED: 'Selecione a evidência em formato PDF.',
+        PAYLOAD_TOO_LARGE: 'O arquivo excede o limite do envio.',
+        FIELD_RECORD_REQUIRED: 'Preencha a ficha de campo antes de salvar.',
+        FIELD_MEASUREMENT_REQUIRED: 'Preencha as medições obrigatórias para o ponto e as amostras coletadas.',
+        FIELD_MEASUREMENT_INVALID: 'Confira os parâmetros, valores e horários conforme o perfil de coleta.',
+        FIELD_BOX_RECEIPT_UNAVAILABLE: 'A caixa já foi recebida ou a rota ainda não tem frascos coletados.',
+        FIELD_RECOLLECTION_UNAVAILABLE: 'A amostra já tem substituta programada ou não está rejeitada.',
+        COLLECTION_SAMPLE_UNAVAILABLE: 'Uma das amostras está indisponível. Confira as amostras da OS e reabra o planejamento.',
+        FIELD_SAMPLE_NUMBERS_EXHAUSTED: 'O laboratório atingiu o limite de números de amostra de quatro dígitos.',
+        COLLECTION_ROUTE_NOT_EDITABLE: 'A rota já saiu para campo. Atualize o detalhe.',
+        COLLECTION_ROUTE_ALREADY_DISPATCHED: 'A saída já foi registrada. Atualize o detalhe.',
+        COLLECTION_STOP_NOT_EXECUTABLE: 'A execução já foi registrada ou a saída da rota ainda está pendente.',
+        COLLECTION_STOP_NOT_RESCHEDULABLE: 'O ponto já foi remarcado ou precisa de um registro de coleta parcial ou não realizada.',
+        COLLECTION_INVALID_COLLECTOR: 'Selecione um coletador ativo deste laboratório.',
+        COLLECTION_INVALID_BOTTLES: 'Confira os frascos. A execução parcial exige uma parte dos frascos previstos.',
+        COLLECTION_ORDER_LINK_CONFLICT: 'Uma das amostras está indisponível ou vinculada a outra OS. Nenhuma alteração foi salva.',
+        COLLECTION_EXECUTION_PENDING: 'A rota já foi concluída ou ainda tem pontos sem execução.',
+        COLLECTION_INVALID_STOP_ORDER: 'A ordem informada precisa incluir todos os pontos desta rota.',
+        DUPLICATE_RECORD: path.includes('/preparation/') ? 'O código já está cadastrado ou o evento já foi corrigido.' : 'O planejamento foi atualizado por outra sessão. Atualize a página.',
+        INVALID_REQUEST: 'Revise os dados preenchidos.',
+      } as Record<string,string>)[detail?.code] : undefined
       const stalePdfUpload = rectification && detail?.code === 'REPORT_REVISION_OR_STAGE_CONFLICT'
-      const message = userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
+      const message = collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
         ? 'Já existe um laudo com esse número neste laboratório. Abra o laudo existente na lista ou informe outro número se este for um novo laudo.'
         : known ? issuance ? issuanceFailureMessage(detail.code) : signingErrors[detail.code] : undefined) ?? {
         401: path === '/sessions' ? 'E-mail ou senha inválidos.' : 'Sessão expirada. Entre novamente.',
         403: 'Acesso não autorizado.',
         404: 'Registro não encontrado.',
         409: 'O documento ainda não está disponível.',
+        429: 'Muitas solicitações. Aguarde um momento e tente novamente.',
       }[response.status] ?? `Não foi possível concluir a consulta (HTTP ${response.status}).`
-      throw new ApiError(message, response.status)
+      const retryAfter = response.headers.get('Retry-After')
+      const retryAt = retryAfter && /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000
+        : retryAfter ? Date.parse(retryAfter) : undefined
+      throw new ApiError(message, response.status, Number.isFinite(retryAt) ? retryAt : undefined)
     }
     return await decode(response)
   } catch (error) {
@@ -90,7 +138,7 @@ async function readResponse<T>(
   }
 }
 
-export function request<T>(path: string, init: RequestInit = {}, options?: {authenticated?:boolean;timeoutMs?:number}): Promise<T> {
+export function request<T>(path: string, init: RequestInit = {}, options?: {authenticated?:boolean;timeoutMs?:number;sessionToken?:string}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
   return readResponse(path, { ...init, headers }, async response => (

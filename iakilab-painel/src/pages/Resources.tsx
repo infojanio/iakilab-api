@@ -1,3 +1,4 @@
+import {useAuth} from '../context/AuthContext'
 import {ConnectedMembers,ConnectedResources} from './ConnectedResources'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -27,4 +28,26 @@ export function PlatformDashboard(){
   </div></Panel></>
  return <><Heading eyebrow="ADMINISTRAÇÃO IAkiLab" title="Dashboard da plataforma" description="Uma visão centralizada da operação comercial do seu SaaS." action={<Badge tone="demo">DEMONSTRAÇÃO</Badge>}/><div className="platform-metrics">{[[Building2,'Laboratórios','3'],[CreditCard,'Assinaturas ativas','2'],[Layers3,'Planos disponíveis','3'],[Users,'Usuários','8']].map(([Icon,label,value])=>{const I=Icon as typeof Building2;return <Panel key={label as string}><span className="metric-icon teal"><I size={21}/></span><p>{label as string}</p><strong className="big-number">{value as string}</strong><small className="cell-sub">Indicador demonstrativo</small></Panel>})}</div><div className="detail-grid"><Panel title="Sua operação, em um só lugar" subtitle="Explore a estrutura de gestão SaaS"><div className="platform-links">{[['laboratories','Laboratórios','Cadastro, responsáveis e situação'],['plans','Planos','Preços, limites e funcionalidades'],['subscriptions','Assinaturas','Vencimentos, situação e renovação']].map(([url,title,desc])=><Link to={'/demo/platform/'+url} key={url}><span><strong>{title}</strong><small>{desc}</small></span><ArrowUpRight size={18}/></Link>)}</div></Panel><Panel title="Preparado para crescer"><div className="panel-note"><SlidersHorizontal size={28}/><h3>A gestão comercial é o próximo passo.</h3><p>A estrutura dos serviços permite adaptar autenticação, planos e assinaturas do backend IAkí. Os contratos deverão ser validados antes da conexão.</p><Badge tone="demo">INTEGRAÇÃO PENDENTE</Badge></div></Panel></div></>}
 export function Validation(){const {base,demo}=usePaths();return <><Heading eyebrow="CONTROLE DE QUALIDADE" title="Validação" description="Conferência técnica e assinatura com rastreabilidade."/><div className="workflow">{['Rascunho','Aguardando validação','Validado','Assinado'].map((s,i)=><div key={s}><span>{i+1}</span>{s}</div>)}</div><Panel title="Fila de conferência"><div className="empty"><LockKeyhole size={30}/><h3>{demo?'Fila de demonstração':'Laudos aguardando validação'}</h3><p>Abra um laudo da fila para conferir a revisão e acessar as ações disponíveis.</p><Link className="button" to={base+'/reports?status=AGUARDANDO_VALIDACAO'}>Explorar laudos</Link></div></Panel></>}
-export function Settings(){const {platform}=usePaths();return <><Heading eyebrow="PREFERÊNCIAS" title="Configurações" description="Contexto do laboratório, equipe e estado das integrações."/><div className="detail-grid"><Panel title={platform?'Plataforma IAkiLab':'Laboratório selecionado'}><dl><dt>Nome</dt><dd>{platform?'IAkiLab':'LabMoura · demonstração'}</dd><dt>Ambiente</dt><dd>Fase 1 · demonstração</dd><dt>Persistência</dt><dd>Sem registros laboratoriais locais</dd><dt>Multi-tenant</dt><dd>laboratoryId preparado nos contratos</dd><dt>Certificado A1</dt><dd>Gerenciado exclusivamente no backend</dd></dl></Panel><Panel title="Integrações e disponibilidade"><div className="integration-list">{[['Login e sessão JWT','Aguardando API'],['Leitura de laudos','Adaptador preparado'],['Salvar rascunhos','Desabilitado'],['Validação e assinatura','Desabilitado'],['Consulta pública segura','Aguardando API'],['Planos e assinaturas','Em desenvolvimento']].map(([name,status])=><div key={name}><span>{name}</span><Badge>{status}</Badge></div>)}</div></Panel></div><Notice>O backend é responsável por autorizar cada operação e isolar os dados por laboratório. A troca de contexto visual não concede acesso a outro tenant.</Notice></>}
+export function Settings(){
+ const {platform, demo, base}=usePaths()
+ const {user}=useAuth()
+ if(!demo)return <>
+  <Heading title="Configurações" description={platform?'Conta e administração da plataforma.':'Conta, laboratório e equipe.'}/>
+  <div className="detail-grid">
+   <Panel title={platform?'Plataforma IAkiLab':'Laboratório selecionado'}>
+    <dl>
+     <dt>Nome</dt><dd>{platform?'IAkiLab':user?.laboratoryName||'Não informado'}</dd>
+     <dt>Conta</dt><dd>{user?.name} · {user?.email}</dd>
+     <dt>Perfil</dt><dd>{user?.role==='SUPER_ADMIN'?'Administrador da plataforma':user?.role==='ADMIN'?'Administrador do laboratório':'Analista'}</dd>
+    </dl>
+   </Panel>
+   <Panel title="Administração">
+    <div className="platform-links">
+     <Link to={base+'/users'}>{platform?'Usuários da plataforma':'Equipe do laboratório'}<ArrowUpRight size={16}/></Link>
+     {platform?<Link to={base+'/laboratories'}>Laboratórios<ArrowUpRight size={16}/></Link>
+      :user?.role==='ADMIN'&&<Link to={base+'/certificate-a1'}>Consultar situação do certificado A1<ArrowUpRight size={16}/></Link>}
+    </div>
+   </Panel>
+  </div>
+ </>
+ return <><Heading eyebrow="PREFERÊNCIAS" title="Configurações" description="Contexto do laboratório, equipe e estado das integrações."/><div className="detail-grid"><Panel title={platform?'Plataforma IAkiLab':'Laboratório selecionado'}><dl><dt>Nome</dt><dd>{platform?'IAkiLab':'LabMoura · demonstração'}</dd><dt>Ambiente</dt><dd>Fase 1 · demonstração</dd><dt>Persistência</dt><dd>Sem registros laboratoriais locais</dd><dt>Multi-tenant</dt><dd>laboratoryId preparado nos contratos</dd><dt>Certificado A1</dt><dd>Gerenciado exclusivamente no backend</dd></dl></Panel><Panel title="Integrações e disponibilidade"><div className="integration-list">{[['Login e sessão JWT','Aguardando API'],['Leitura de laudos','Adaptador preparado'],['Salvar rascunhos','Desabilitado'],['Validação e assinatura','Desabilitado'],['Consulta pública segura','Aguardando API'],['Planos e assinaturas','Em desenvolvimento']].map(([name,status])=><div key={name}><span>{name}</span><Badge>{status}</Badge></div>)}</div></Panel></div><Notice>O backend é responsável por autorizar cada operação e isolar os dados por laboratório. A troca de contexto visual não concede acesso a outro tenant.</Notice></>}

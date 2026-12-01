@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import PDFKit from 'pdfkit'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import QRCode from 'qrcode'
-import type { ReportRecord } from '../repositories/reports-repository.js'
+import type { ReportRecord } from '../repositories/prisma/Iprisma/reports-repository.js'
 import { hasPdfSignature } from './pdf-signature-fields.js'
 import { AppError } from '../domain.js'
 
@@ -35,10 +35,7 @@ function date(input: unknown) {
   return iso ? iso[3] + '/' + iso[2] + '/' + iso[1] : text
 }
 
-async function renderStructured(
-  report: ReportLayout,
-  laboratoryName: string,
-): Promise<Buffer> {
+async function renderStructured(report: ReportLayout, laboratoryName: string): Promise<Buffer> {
   const draft = object(report.draftData)
   const document = new PDFKit({
     size: 'A4',
@@ -60,15 +57,18 @@ async function renderStructured(
       const left = margin + 94
       const identityWidth = width - 94
       document.image(resolve('assets/brands/labmoura.jpeg'), margin, y, { fit: [84, 42] })
-      document.fillColor(teal).fontSize(10).text(
-        'LAB MOURA ANÁLISE DE ÁGUA, EFLUENTES E CONSULTORIA AMBIENTAL LTDA',
-        left, y, { width: identityWidth },
-      )
+      document
+        .fillColor(teal)
+        .fontSize(10)
+        .text('LAB MOURA ANÁLISE DE ÁGUA, EFLUENTES E CONSULTORIA AMBIENTAL LTDA', left, y, {
+          width: identityWidth,
+        })
       for (const line of [
         'Rua Antônio Moura, nº 42 · Povoado Coité · Porto Franco – MA',
         'CEP 65970-000 · CNPJ 07.650.440/0001-33 · (62) 99329-4573',
         'albani@labmoura.com.br · www.labmoura.com.br',
-      ]) document.fillColor(ink).fontSize(8).text(line, left, document.y, { width: identityWidth })
+      ])
+        document.fillColor(ink).fontSize(8).text(line, left, document.y, { width: identityWidth })
       document.x = margin
       document.y = Math.max(document.y, y + 48)
       document.moveDown(0.55)
@@ -79,10 +79,7 @@ async function renderStructured(
   }
 
   function paragraph(text: string, size = 9) {
-    document
-      .fillColor(ink)
-      .fontSize(size)
-      .text(text, margin, document.y, { width })
+    document.fillColor(ink).fontSize(size).text(text, margin, document.y, { width })
   }
 
   function ensure(height: number) {
@@ -92,16 +89,12 @@ async function renderStructured(
   function heading(text: string) {
     ensure(55)
     document.moveDown(0.55)
-    document
-      .fillColor(teal)
-      .fontSize(12)
-      .text(text, margin, document.y, { width })
+    document.fillColor(teal).fontSize(12).text(text, margin, document.y, { width })
     document.moveDown(0.35)
   }
 
   function fields(rows: [string, unknown][]) {
-    for (const [label, content] of rows)
-      paragraph(label + ': ' + shown(content))
+    for (const [label, content] of rows) paragraph(label + ': ' + shown(content))
   }
 
   function table(headers: string[], proportions: number[], rows: string[][]) {
@@ -112,8 +105,7 @@ async function renderStructured(
       document.heightOfString(text || ' ', {
         width: widths[column] - 2 * padding,
       })
-    const height = (cells: string[]) =>
-      Math.ceil(Math.max(...cells.map(measure))) + 2 * padding
+    const height = (cells: string[]) => Math.ceil(Math.max(...cells.map(measure))) + 2 * padding
 
     function draw(cells: string[], rowHeight: number, label: boolean) {
       const y = document.y
@@ -152,17 +144,14 @@ async function renderStructured(
           let high = cell.length
           while (low < high) {
             const middle = Math.ceil((low + high) / 2)
-            if (measure(cell.slice(0, middle), column) <= available)
-              low = middle
+            if (measure(cell.slice(0, middle), column) <= available) low = middle
             else high = middle - 1
           }
           const boundary = cell.lastIndexOf(' ', low)
           return cell.slice(0, boundary > low / 2 ? boundary : low)
         })
         draw(cells, height(cells), false)
-        remaining = remaining.map((cell, column) =>
-          cell.slice(cells[column].length).trimStart(),
-        )
+        remaining = remaining.map((cell, column) => cell.slice(cells[column].length).trimStart())
         if (remaining.some(Boolean)) {
           document.addPage()
           document.fontSize(8)
@@ -196,12 +185,7 @@ async function renderStructured(
         ['Envio dos resultados', date(draft.resultSentDate)],
       ])
       if (!group.length) continue
-      heading(
-        'Grupo de amostras ' +
-          (first / 3 + 1) +
-          ' de ' +
-          Math.ceil(samples.length / 3),
-      )
+      heading('Grupo de amostras ' + (first / 3 + 1) + ' de ' + Math.ceil(samples.length / 3))
       group.forEach((sample, index) =>
         fields([
           ['Amostra ' + (first + index + 1), sample.identification],
@@ -209,9 +193,7 @@ async function renderStructured(
           ['Profundidade', sample.depth],
         ]),
       )
-      const definitions = new Map(
-        parameters.map((parameter) => [value(parameter.id), parameter]),
-      )
+      const definitions = new Map(parameters.map((parameter) => [value(parameter.id), parameter]))
       const results = group.map((sample) => object(sample.results))
       for (const result of results) {
         for (const id of Object.keys(result)) {
@@ -219,11 +201,7 @@ async function renderStructured(
         }
       }
       table(
-        [
-          'Parâmetro',
-          'Unidade',
-          ...group.map((_, i) => 'Amostra ' + (first + i + 1)),
-        ],
+        ['Parâmetro', 'Unidade', ...group.map((_, i) => 'Amostra ' + (first + i + 1))],
         [0.31, 0.15, ...group.map(() => 0.54 / group.length)],
         [...definitions].map(([id, parameter]) => [
           shown(parameter.parameter, id),
@@ -241,10 +219,7 @@ async function renderStructured(
       ['Endereço', draft.address],
       ['Município', draft.municipality],
       ['Solicitante', draft.requester],
-      [
-        'Contato',
-        [draft.phone, draft.email].map(value).filter(Boolean).join(' · '),
-      ],
+      ['Contato', [draft.phone, draft.email].map(value).filter(Boolean).join(' · ')],
     ])
     heading('2. Informações de amostragem')
     fields([
@@ -253,22 +228,15 @@ async function renderStructured(
       ['Município da coleta', draft.sampleMunicipality],
       [
         'Data / hora da coleta',
-        [date(draft.collectionDate), value(draft.collectionTime)]
-          .filter(Boolean)
-          .join(' · '),
+        [date(draft.collectionDate), value(draft.collectionTime)].filter(Boolean).join(' · '),
       ],
       [
         'Latitude / longitude',
-        [draft.latitude, draft.longitude]
-          .map(value)
-          .filter(Boolean)
-          .join(' / '),
+        [draft.latitude, draft.longitude].map(value).filter(Boolean).join(' / '),
       ],
       [
         'Recebimento',
-        [date(draft.entryDate), value(draft.arrivalTime)]
-          .filter(Boolean)
-          .join(' · '),
+        [date(draft.entryDate), value(draft.arrivalTime)].filter(Boolean).join(' · '),
       ],
       ['Coletor', draft.collectionAgent],
       ['Chuva durante a coleta', draft.rainCondition],
@@ -283,14 +251,7 @@ async function renderStructured(
         return
       }
       table(
-        [
-          'Parâmetro',
-          'Resultado',
-          'Data do ensaio',
-          'Unidade',
-          'Referência / VMP',
-          'Método',
-        ],
+        ['Parâmetro', 'Resultado', 'Data do ensaio', 'Unidade', 'Referência / VMP', 'Método'],
         [0.22, 0.13, 0.13, 0.12, 0.18, 0.22],
         rows.map((row) => [
           shown(row.parameter),
@@ -311,8 +272,7 @@ async function renderStructured(
       results.filter((row) => row.group === 'BACTERIOLOGICAL'),
     )
     const other = results.filter(
-      (row) =>
-        row.group !== 'PHYSICOCHEMICAL' && row.group !== 'BACTERIOLOGICAL',
+      (row) => row.group !== 'PHYSICOCHEMICAL' && row.group !== 'BACTERIOLOGICAL',
     )
     if (other.length) waterTable('Outros ensaios', other)
   }
@@ -338,7 +298,11 @@ export async function renderReportPreview(report: ReportLayout, laboratoryName: 
   const font = await pdf.embedFont(StandardFonts.HelveticaBold)
   for (const page of pdf.getPages()) {
     page.drawText('PRÉVIA PARA CONFERÊNCIA · SEM EMISSÃO OU ASSINATURA', {
-      x: margin, y: page.getHeight() - 25, size: 8, font, color: rgb(0.4, 0.25, 0.1),
+      x: margin,
+      y: page.getHeight() - 25,
+      size: 8,
+      font,
+      color: rgb(0.4, 0.25, 0.1),
     })
   }
   return Buffer.from(await pdf.save())
@@ -363,9 +327,7 @@ export async function renderReportPdf(
   // Verification gets its own page so an imported report never has text covered by a QR.
   const page = pdf.addPage([595.28, 841.89])
   const font = await pdf.embedFont(StandardFonts.Helvetica)
-  const image = await pdf.embedPng(
-    await QRCode.toBuffer(verificationUrl.href, { width: 320 }),
-  )
+  const image = await pdf.embedPng(await QRCode.toBuffer(verificationUrl.href, { width: 320 }))
   page.drawText('Verificação do laudo', {
     x: 48,
     y: 770,
@@ -373,10 +335,12 @@ export async function renderReportPdf(
     font,
     color: rgb(0.05, 0.25, 0.25),
   })
-  page.drawText(
-    'Aponte a câmera para o QR Code ou informe o código no portal.',
-    { x: 48, y: 730, size: 11, font },
-  )
+  page.drawText('Aponte a câmera para o QR Code ou informe o código no portal.', {
+    x: 48,
+    y: 730,
+    size: 11,
+    font,
+  })
   page.drawImage(image, { x: 48, y: 470, width: 226, height: 226 })
   page.drawText(verificationUrl.searchParams.get('code')!, {
     x: 48,

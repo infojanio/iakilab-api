@@ -41,15 +41,28 @@ enum InspectionDecision {
   REJECTED
 }
 
+enum SampleOrigin {
+  OWN_COLLECTION
+  EXTERNAL_DELIVERY
+}
+
 model ServiceOrder {
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   number String
   createdAt DateTime @default(now())
   visitCompletedAt DateTime?
+  clientId String? @db.Uuid
+  internalUnit String?
+  requestedService String?
+  sampleOrigin SampleOrigin?
+  deliveryDueDate DateTime? @db.Date
+  client Client? @relation(fields: [laboratoryId, clientId], references: [laboratoryId, id], onDelete: Restrict)
+  @@index([laboratoryId, clientId])
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
   samples Sample[]
   reports Report[]
+  collectionStops CollectionStop[]
   @@unique([laboratoryId, id])
   @@unique([laboratoryId, number])
 }
@@ -70,6 +83,13 @@ model Laboratory {
   clients Client[]
   samples Sample[]
   serviceOrders ServiceOrder[]
+  collectionRoutes CollectionRoute[]
+  collectionPlans CollectionPlan[]
+  fieldProfiles FieldProfile[]
+  fieldCorrections FieldCorrection[]
+  fieldDevices FieldDevice[]
+  bottlePrepLots BottlePrepLot[]
+  dispatchRules DispatchRule[]
   reportEvents ReportEvent[]
 }
 model User {
@@ -232,6 +252,7 @@ model Client {
   active Boolean @default(true)
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
   @@unique([laboratoryId, id])
+  serviceOrders ServiceOrder[]
   @@index([laboratoryId, active, name])
 }
 model Sample {
@@ -240,7 +261,12 @@ model Sample {
   identification String
   type String
   origin String
-  collectedAt DateTime
+  collectionPoint String?
+  property String?
+  plot String?
+  depth String?
+  collectedAt DateTime?
+  externalIdentification String?
   status String
   analyses String[]
   serviceOrderId String? @db.Uuid
@@ -251,11 +277,19 @@ model Sample {
   receivedByName String?
   arrivalCondition String?
   inspectionReason String?
+  receptionData Json?
+  recollectionOfId String? @db.Uuid
+  recollectionResolvedAt DateTime?
+  recollectionOf Sample? @relation("SampleRecollection", fields: [laboratoryId, recollectionOfId], references: [laboratoryId, id], onDelete: Restrict)
+  replacement Sample? @relation("SampleRecollection")
   analysisStartedAt DateTime?
   analysisResult String?
   active Boolean @default(true)
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  collectionStops CollectionStop[]
+  collectionBottles CollectionBottle[]
   @@unique([laboratoryId, id])
+  @@unique([laboratoryId, recollectionOfId])
   @@unique([laboratoryId, identification])
   @@index([laboratoryId, active, collectedAt])
   @@index([laboratoryId, serviceOrderId])
@@ -271,4 +305,177 @@ model ReportEvent {
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
   report Report @relation(fields: [laboratoryId, reportId], references: [laboratoryId, id], onDelete: Restrict)
   @@unique([laboratoryId, reportId, revision])
+}
+
+enum CollectionOutcome {
+  COLLECTED
+  PARTIAL
+  NOT_COLLECTED
+}
+
+model CollectionRoute {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  plannedDate DateTime @db.Date
+  name String?
+  collectorId String? @db.Uuid
+  completedAt DateTime?
+  planId String? @db.Uuid
+  occurrenceDate DateTime? @db.Date
+  plan CollectionPlan? @relation(fields: [laboratoryId, planId], references: [laboratoryId, id], onDelete: Restrict)
+  collector String
+  dispatchedAt DateTime?
+  dispatchedBy String?
+  dispatchItems Json?
+  preparation Json?
+  dispatchEvidence Json?
+  boxReceipt Json?
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  stops CollectionStop[]
+  @@unique([laboratoryId, id])
+  @@index([laboratoryId, plannedDate])
+  @@unique([laboratoryId, planId, occurrenceDate])
+}
+
+model CollectionStop {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  routeId String @db.Uuid
+  sampleId String? @db.Uuid
+  serviceOrderId String? @db.Uuid
+  previousStopId String? @db.Uuid
+  position Int
+  location String
+  sampleCode String
+  orderNumber String?
+  locality String?
+  collectionType String?
+  referencePoint String?
+  pointCode String?
+  interestedParty String?
+  protocol String?
+  fieldRecord Json?
+  recollectionRecord Json?
+  collectedAt DateTime?
+  observations String?
+  plannedBottles CollectionBottle[]
+  sheet String
+  bottles Int
+  outcome CollectionOutcome?
+  reason String?
+  executedAt DateTime?
+  executedBy String?
+  route CollectionRoute @relation(fields: [laboratoryId, routeId], references: [laboratoryId, id], onDelete: Restrict)
+  sample Sample? @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
+  serviceOrder ServiceOrder? @relation(fields: [laboratoryId, serviceOrderId], references: [laboratoryId, id], onDelete: Restrict)
+  previousStop CollectionStop? @relation("RescheduledStop", fields: [laboratoryId, previousStopId], references: [laboratoryId, id], onDelete: Restrict)
+  nextStop CollectionStop? @relation("RescheduledStop")
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, previousStopId])
+  @@index([laboratoryId, routeId])
+  @@index([laboratoryId, sampleId])
+}
+
+model CollectionPlan {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  name String
+  collectorId String @db.Uuid
+  recurrence String
+  day Int
+  points Json
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  routes CollectionRoute[]
+  @@unique([laboratoryId, id])
+}
+
+model CollectionBottle {
+  laboratoryId String @db.Uuid
+  stopId String @db.Uuid
+  sampleId String @db.Uuid
+  number Int
+  collected Boolean @default(false)
+  stop CollectionStop @relation(fields: [laboratoryId, stopId], references: [laboratoryId, id], onDelete: Restrict)
+  sample Sample @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
+  @@id([laboratoryId, stopId, sampleId, number])
+  @@index([laboratoryId, sampleId])
+}
+
+model FieldProfile {
+  laboratoryId String @db.Uuid
+  collectionType String
+  parameters Json
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  @@id([laboratoryId, collectionType])
+}
+
+model FieldCorrection {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  targetId String @db.Uuid
+  kind String
+  reason String
+  description String
+  authorId String @db.Uuid
+  authorName String
+  recordedAt DateTime @default(now())
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  @@index([laboratoryId, targetId, kind, recordedAt])
+}
+
+model FieldDevice {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  code String
+  name String
+  type String
+  serial String?
+  active Boolean @default(true)
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  events FieldDeviceEvent[]
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, code])
+}
+
+model FieldDeviceEvent {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  deviceId String @db.Uuid
+  kind String
+  occurredAt DateTime
+  recordedAt DateTime @default(now())
+  record Json
+  evidence Json?
+  supersedesId String? @db.Uuid
+  device FieldDevice @relation(fields: [laboratoryId, deviceId], references: [laboratoryId, id], onDelete: Restrict)
+  @@unique([laboratoryId, supersedesId])
+  @@index([laboratoryId, deviceId, occurredAt])
+}
+
+model BottlePrepLot {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  code String
+  bottleType String
+  quantity Int
+  used Int @default(0)
+  preparedAt DateTime
+  expiresAt DateTime?
+  available Boolean @default(true)
+  record Json
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, code])
+}
+
+model DispatchRule {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  condition String
+  action String
+  deviceType String?
+  collectionType String?
+  intervalHours Int?
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  @@index([laboratoryId])
 }

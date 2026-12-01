@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify'
-import type { ManageClients } from '../../../use-cases/clients/manage-clients.js'
+import type { GetClientUseCase } from '../../../use-cases/clients/get-client.js'
 import { identifier, scope } from '../request-scope.js'
 
-export function getClient(service: ManageClients) {
-  return (req: FastifyRequest) => service.client(scope(req), identifier(req))
+export function getClient(service: GetClientUseCase) {
+  return (req: FastifyRequest) => service.execute(scope(req), identifier(req))
 }

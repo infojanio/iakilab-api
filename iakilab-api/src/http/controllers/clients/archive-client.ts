@@ -1,10 +1,10 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { ManageClients } from '../../../use-cases/clients/manage-clients.js'
+import type { ArchiveClientUseCase } from '../../../use-cases/clients/archive-client.js'
 import { identifier, scope } from '../request-scope.js'
 
-export function archiveClient(service: ManageClients) {
+export function archiveClient(service: ArchiveClientUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    await service.archiveClient(scope(req), identifier(req))
+    await service.execute(scope(req), identifier(req))
     return reply.code(204).send()
   }
 }

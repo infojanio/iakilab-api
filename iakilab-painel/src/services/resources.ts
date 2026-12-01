@@ -1,11 +1,26 @@
+import type { Arrival } from './field-operations'
 import {API_URL,request,notAvailable} from './api'
 import type {ClientDTO,SampleDTO,InspectionDecision,LaboratoryDTO,PlanDTO,SubscriptionDTO} from '../types/report'
 function futureResource<T>(path:string){return {list:(laboratoryId?:string)=>request<T[]>(`${path}${laboratoryId?'?laboratoryId='+encodeURIComponent(laboratoryId):''}`),byId:(id:string,laboratoryId?:string)=>request<T>(`${path}/${encodeURIComponent(id)}${laboratoryId?'?laboratoryId='+encodeURIComponent(laboratoryId):''}`),create:async(_data:Partial<T>)=>notAvailable(),update:async(_id:string,_data:Partial<T>)=>notAvailable()}}
 export const clientsService=futureResource<ClientDTO>('/clients')
-export type SampleLabel = Pick<SampleDTO, 'id' | 'identification' | 'origin'> & { serviceOrderNumber?: string }
+export type SampleLabel = Pick<SampleDTO, 'id' | 'identification' | 'origin'> & { serviceOrderNumber?: string; bottles?: { number: number; location: string }[] }
+export type SampleFields = Pick<SampleDTO, 'identification' | 'type' | 'collectedAt' | 'analyses'
+ | 'collectionPoint' | 'property' | 'plot' | 'depth'> & { origin?: string }
+
 export const samplesService = {
  ...futureResource<SampleDTO>('/samples'),
- inspect(id: string, laboratoryId: string | undefined, inspection: {decision:InspectionDecision; condition:string; reason:string}) {
+ create(data: SampleFields, laboratoryId?: string, serviceOrderId?: string) {
+  const { origin, ...fields } = data
+  const payload = serviceOrderId ? { ...fields, serviceOrderId }
+   : { ...fields, origin, status: 'Aguardando recebimento' }
+  return request<SampleDTO>(samplePath(laboratoryId), { method: 'POST', body: JSON.stringify(payload) })
+ },
+ update(id: string, data: SampleFields, laboratoryId?: string) {
+  return request<SampleDTO>(samplePath(laboratoryId, '/' + encodeURIComponent(id)), {
+   method: 'PATCH', body: JSON.stringify(data),
+  })
+ },
+ inspect(id: string, laboratoryId: string | undefined, inspection: {decision:InspectionDecision; condition:string; reason:string; arrival?:Arrival}) {
   return sampleWorkflow(id, laboratoryId, '/inspection', inspection)
  },
  startAnalysis(id: string, laboratoryId?: string) {
@@ -21,6 +36,11 @@ export const samplesService = {
   })
  },
 }
+function samplePath(laboratoryId?: string, path = '') {
+ const query = laboratoryId ? '?' + new URLSearchParams({ laboratoryId }) : ''
+ return '/samples' + path + query
+}
+
 function sampleWorkflow(id: string, laboratoryId: string | undefined, action: string, payload?: object) {
  const query = laboratoryId ? '?' + new URLSearchParams({laboratoryId}) : ''
  return request<SampleDTO>('/samples/' + encodeURIComponent(id) + action + query, {
