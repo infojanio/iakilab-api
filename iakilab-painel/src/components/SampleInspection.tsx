@@ -4,6 +4,7 @@ import { FieldCorrections } from './FieldCorrections'
 import { fieldDateTime } from '../services/field-operations'
 import { useState, type FormEvent } from 'react'
 import { Panel, usePaths } from './common'
+import { useAuth } from '../context/AuthContext'
 import { samplesService } from '../services/resources'
 import type { InspectionDecision, SampleDTO } from '../types/report'
 
@@ -17,6 +18,8 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
  sample: SampleDTO; laboratoryId?: string; routeId?:string; originOrder?:string; onChange: (updated: SampleDTO) => void
 }) {
  const {base}=usePaths()
+ const {user}=useAuth()
+ const [correction,setCorrection]=useState<string>()
  const [decision,setDecision]=useState<InspectionDecision|''>('')
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
@@ -114,9 +117,35 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
   </div>
   {sample.inspectionDecision && sample.inspectionDecision!=='REJECTED'&&<div id="analise" tabIndex={-1}><Panel title="Análise">
    {sample.inspectionReason&&<p>Observação da inspeção: {sample.inspectionReason}</p>}
-   {sample.analysisResult ? <p>{sample.analysisResult}</p> : sample.analysisStartedAt ?
+   {sample.analysisResult ? <>
+    <p style={{whiteSpace:'pre-wrap'}}>{sample.analysisResult}</p>
+    {user?.role==='ADMIN'&&(correction===undefined
+     ? <button className="button" disabled={busy} onClick={()=>setCorrection(sample.analysisResult!)}>Corrigir resultado de bancada</button>
+     : <form className="report-form" onSubmit={event=>{
+      event.preventDefault()
+      const form=new FormData(event.currentTarget)
+      const result=read(form,'result')
+      const reason=read(form,'reason')
+      if(result&&reason)void save(async()=>{
+       const updated=await samplesService.correctAnalysis(sample.id,laboratoryId,{result,reason,previous:correction})
+       setCorrection(undefined)
+       return updated
+      })
+     }}>
+      <fieldset disabled={busy}>
+       <label className="field">Resultado corrigido<textarea name="result" defaultValue={correction} required maxLength={10000}/></label>
+       <label className="field">Motivo da correção<textarea name="reason" required maxLength={2000}/></label>
+       <div className="modal-actions">
+        <button type="button" className="button" onClick={()=>setCorrection(undefined)}>Cancelar</button>
+        <button className="button primary" type="submit">Salvar correção</button>
+       </div>
+      </fieldset>
+     </form>)}
+   </> : sample.analysisStartedAt ?
     <form onSubmit={finish} className="report-form">
-     <label className="field">Resultado<textarea name="result" required maxLength={10000} disabled={busy}/></label>
+     <label className="field">Resultado<textarea name="result" required maxLength={10000} disabled={busy}/>
+      <small>Para separar parâmetro, valor e unidade no laudo, use uma linha por ensaio no formato Parâmetro: valor | unidade.</small>
+     </label>
      <button className="button primary" disabled={busy}>Registrar resultado</button>
     </form> :
     <button className="button primary" disabled={busy} onClick={()=>void save(()=>samplesService.startAnalysis(sample.id,laboratoryId))}>Iniciar análise</button>}

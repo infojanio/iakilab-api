@@ -12,6 +12,8 @@ const orderReports = {
   orderBy: { identification: 'asc' },
 } as const
 
+const workflowBottles = { select: { stop: { select: { outcome: true } } } } as const
+
 const orderRoute = {
   id: true, plannedDate: true, collector: true, name: true, dispatchedAt: true,
   stops: { where: { outcome: null }, select: { id: true }, take: 1 },
@@ -26,7 +28,7 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         client: orderClient,
-        samples: { where: { active: true }, select: { active: true, inspectionDecision: true, analysisResult: true,recollectionResolvedAt:true } },
+        samples: { where: { active: true }, select: { active: true, inspectionDecision: true, analysisResult: true,recollectionResolvedAt:true, collectedAt:true, collectionBottles:workflowBottles, collectionStops:{select:{outcome:true}} } },
         reports: orderReports,
       },
     })
@@ -38,9 +40,9 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
       include: {
         client: orderClient,
         samples: { orderBy: { identification: 'asc' }, include:{collectionBottles:{
-          where:{collected:true},select:{stop:{select:{locality:true,location:true,
+          select:{collected:true,stop:{select:{locality:true,location:true,outcome:true,
             route:{select:orderRoute}}}}
-        }} },
+        },collectionStops:{select:{location:true,locality:true,outcome:true,route:{select:orderRoute}}}} },
         collectionStops: {
           orderBy: [{ route: { plannedDate: 'asc' } }, { routeId: 'asc' }],
           select: { route: { select: orderRoute } },

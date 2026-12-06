@@ -36,9 +36,9 @@ async function loadSession(path: string, body?: string, expected?: User): Promis
 }
 
 export const authService = {
-  login(email: string, password: string) {
+  login(email: string, password: string, laboratoryId?: string) {
     return withSessionCookie(async () => {
-      const user = await loadSession('/sessions', JSON.stringify({ email, password }))
+      const user = await loadSession('/sessions', JSON.stringify({ email, password, laboratoryId }))
       refreshLimitedUntil = 0
       return user
     })

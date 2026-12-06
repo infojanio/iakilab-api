@@ -1,3 +1,9 @@
+import type { AnalysisWorklistRepository } from '../../repositories/prisma/Iprisma/analysis-worklist-repository.js'
+import { makeAnalysisWorklistsUseCase } from './make-analysis-worklists-use-case.js'
+import type { PigmentAnalysisRepository } from '../../repositories/prisma/Iprisma/pigment-analysis-repository.js'
+import { makeManagePigmentAnalysisUseCase } from './make-manage-pigment-analysis-use-case.js'
+import type { SoilAnalysisRepository } from '../../repositories/prisma/Iprisma/soil-analysis-repository.js'
+import { makeManageSoilAnalysisUseCase } from './make-manage-soil-analysis-use-case.js'
 import type { ServiceOrderRepository } from '../../repositories/prisma/Iprisma/service-order-repository.js'
 import { makeCreateServiceOrderUseCase } from './make-create-service-order-use-case.js'
 import { makeListServiceOrdersUseCase } from './make-list-service-orders-use-case.js'
@@ -39,8 +45,11 @@ import { makeSaveSampleAnalysisUseCase } from './make-save-sample-analysis-use-c
 import { makeArchiveSampleUseCase } from './make-archive-sample-use-case.js'
 
 type LaboratoryRepositories = {
+  analysisWorklists?: AnalysisWorklistRepository
   clients: ClientsRepository
   samples: SamplesRepository
+  pigmentAnalysis?: PigmentAnalysisRepository
+  soilAnalysis?: SoilAnalysisRepository
   dashboard: DashboardRepository
   drafts: ReportDraftsRepository
 }
@@ -53,8 +62,11 @@ export function makeLaboratoryUseCases(
   storage: LocalPdfStorage,
   orders?: ServiceOrderRepository,
 ) {
+  const pigmentAnalysis = repositories.pigmentAnalysis && makeManagePigmentAnalysisUseCase(auth, repositories.pigmentAnalysis, getLaboratoryProfile)
   return {
+    analysisWorklists: repositories.analysisWorklists && makeAnalysisWorklistsUseCase(auth, repositories.analysisWorklists),
     orders: orders && {
+      pigmentAnalysis,
       createServiceOrder: makeCreateServiceOrderUseCase(auth, orders),
       listServiceOrders: makeListServiceOrdersUseCase(auth, orders),
       getServiceOrder: makeGetServiceOrderUseCase(auth, orders),
@@ -75,6 +87,8 @@ export function makeLaboratoryUseCases(
       archiveClient: makeArchiveClientUseCase(auth, repositories.clients),
     },
     samples: {
+      pigmentAnalysis,
+      soilAnalysis: repositories.soilAnalysis && makeManageSoilAnalysisUseCase(auth, repositories.soilAnalysis, getLaboratoryProfile),
       listSamples: makeListSamplesUseCase(auth, repositories.samples),
       getSample: makeGetSampleUseCase(auth, repositories.samples),
       printLabels: makePrintLabelsUseCase(auth, repositories.samples),

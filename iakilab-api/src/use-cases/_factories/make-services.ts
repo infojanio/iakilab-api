@@ -1,3 +1,6 @@
+import { PrismaAnalysisWorklistRepository } from '../../repositories/prisma/prisma-analysis-worklist-repository.js'
+import { PrismaSoilAnalysisRepository } from '../../repositories/prisma/prisma-soil-analysis-repository.js'
+import { makeSmtpRecoveryMailer } from '../../lib/smtp-recovery-mailer.js'
 import { makeCollectionPreparationUseCase } from './make-collection-preparation-use-case.js'
 import { PrismaCollectionPreparationRepository } from '../../repositories/prisma/prisma-collection-preparation-repository.js'
 import { PrismaFieldOperationsRepository } from '../../repositories/prisma/prisma-field-operations-repository.js'
@@ -36,6 +39,7 @@ export async function makeServices(config: Config) {
   const authentication = makeAuthServices(
     new PrismaAuthRepository(prisma),
     await hash('dummy-password-never-used-to-login', 12),
+    makeSmtpRecoveryMailer(config.origins),
   )
   const { auth } = authentication
   const reports = new PrismaReportsRepository(prisma)
@@ -66,13 +70,16 @@ export async function makeServices(config: Config) {
       laboratories: new PrismaLaboratoriesRepository(prisma),
       plans: new PrismaPlansRepository(prisma),
       subscriptions: new PrismaSubscriptionsRepository(prisma),
-    }),
+    }, authentication.forgotPassword),
     laboratory: makeLaboratoryUseCases(
       auth,
       authentication.getLaboratoryProfile,
       {
+        analysisWorklists: new PrismaAnalysisWorklistRepository(prisma),
         clients: new PrismaClientsRepository(prisma),
         samples: new PrismaSamplesRepository(prisma),
+        soilAnalysis: new PrismaSoilAnalysisRepository(prisma),
+        pigmentAnalysis: new PrismaSoilAnalysisRepository(prisma, 'PIGMENTS'),
         dashboard: new PrismaDashboardRepository(prisma),
         drafts: new PrismaReportDraftsRepository(prisma),
       },

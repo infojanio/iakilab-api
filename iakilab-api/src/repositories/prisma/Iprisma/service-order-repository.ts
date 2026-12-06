@@ -1,4 +1,4 @@
-import type { Client, Report, ReportVersion, Sample, ServiceOrder } from '@prisma/client'
+import type { Client, CollectionStop, Report, ReportVersion, Sample, ServiceOrder } from '@prisma/client'
 
 export type ServiceOrderData = Partial<Pick<
   ServiceOrder, 'number' | 'clientId' | 'internalUnit' | 'requestedService' | 'sampleOrigin' | 'deliveryDueDate'
@@ -8,8 +8,12 @@ export type LinkedOrderReport = Pick<Report, 'id' | 'identification' | 'stage'> 
   versions: Pick<ReportVersion, 'signatureStatus'>[]
 }
 
-export type ServiceOrderWorkflow = Pick<ServiceOrder, 'visitCompletedAt'> & {
-  samples: Pick<Sample, 'active' | 'inspectionDecision' | 'analysisResult' | 'recollectionResolvedAt'>[]
+export type ServiceOrderWorkflow = Pick<ServiceOrder, 'visitCompletedAt'> & Partial<Pick<ServiceOrder, 'sampleOrigin'>> & {
+  samples: (Pick<Sample, 'active' | 'inspectionDecision' | 'analysisResult' | 'recollectionResolvedAt'> & {
+    collectedAt?: Date | null
+    collectionBottles?: { stop: Pick<CollectionStop, 'outcome'> }[]
+    collectionStops?: Pick<CollectionStop, 'outcome'>[]
+  })[]
   reports: LinkedOrderReport[]
 }
 
@@ -24,8 +28,9 @@ type OrderCollectionRoute = {
 
 export type ServiceOrderDetail = Omit<ServiceOrderSummary, 'samples'> & {
   samples: (Sample & {collectionBottles: {
-    stop: {location:string;locality:string|null;route:OrderCollectionRoute}
-  }[]})[]
+    collected: boolean
+    stop: Pick<CollectionStop, 'location' | 'locality' | 'outcome'> & {route:OrderCollectionRoute}
+  }[]; collectionStops: (Pick<CollectionStop, 'location' | 'locality' | 'outcome'> & {route:OrderCollectionRoute})[]})[]
   collectionStops: { route: OrderCollectionRoute }[]
 }
 

@@ -113,7 +113,7 @@ export function LotDetails({ lot }: { lot: PrepLot }) {
  </div>
 }
 
-function EventForm({ device, original, lab, initialKind, adjustmentId, saved }: { device: Device; original?: DeviceEvent; lab?: string; initialKind?: EventKind; adjustmentId?:string; saved: () => Promise<void> }) {
+export function EventForm({ device, original, lab, initialKind, adjustmentId, saved, fixedKind = false }: { device: Device; original?: DeviceEvent; lab?: string; initialKind?: EventKind; adjustmentId?:string; saved: () => Promise<void>; fixedKind?: boolean }) {
  const [kind,setKind] = useState<EventKind>(original?.kind ?? initialKind ?? 'CALIBRATION')
  const record = original?.record
  const edits = new Set(device.events.map(event => event.supersedesId))
@@ -131,7 +131,7 @@ function EventForm({ device, original, lab, initialKind, adjustmentId, saved }: 
   await saved()
  }}>
   <div className="collection-fields">
-   <label className="field">Tipo de evento<select value={kind} disabled={Boolean(original)} onChange={event => setKind(event.target.value as EventKind)}>
+   <label className="field">Tipo de evento<select value={kind} disabled={fixedKind || Boolean(original)} onChange={event => setKind(event.target.value as EventKind)}>
     {Object.entries(eventNames).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
    </select></label>
    <Input name="occurredAt" label="Data e hora" type="datetime-local" initial={localInput(original?.occurredAt)} required/>
@@ -158,6 +158,28 @@ function EventForm({ device, original, lab, initialKind, adjustmentId, saved }: 
   <Rows prefix="standards" legend="Padrões utilizados" columns={materialColumns} initial={record?.standards ?? []} limit={30}/>
   {kind === 'VERIFICATION' && <Rows prefix="readings" legend="Leituras" columns={readingColumns} initial={record?.readings ?? []} limit={40}/>}
  </Form>
+}
+
+export function LotForm({ lot, lab, saved }: { lot?: PrepLot; lab?: string; saved: () => Promise<void> }) {
+ return <Form save={async data => {
+   await preparationService.saveLot({code:value(data,'code'),bottleType:value(data,'bottleType'),quantity:Number(value(data,'quantity')),
+    preparedAt:timestamp(data,'preparedAt'),expiresAt:timestamp(data,'expiresAt'),available:data.has('available'),
+    responsible:value(data,'responsible'),condition:optional(data,'condition'),inputs:readRows(data,'inputs',materialColumns)},lab,lot?.id)
+   await saved()
+  }}>
+   <h3>{lot ? 'Editar lote de preparo' : 'Novo lote de preparo'}</h3>
+   <div className="collection-fields">
+    <Input name="code" label="Código do lote" initial={lot?.code} required/>
+    <Input name="bottleType" label="Tipo de frasco" initial={lot?.bottleType} required/>
+    <Input name="quantity" label="Quantidade preparada" type="number" min={1} initial={lot?.quantity} required/>
+    <Input name="preparedAt" label="Data e hora do preparo" type="datetime-local" initial={localInput(lot?.preparedAt)} required/>
+    <Input name="expiresAt" label="Validade" type="datetime-local" initial={lot?.expiresAt ? localInput(lot.expiresAt) : undefined}/>
+    <Input name="responsible" label="Responsável" initial={lot?.record.responsible} required/>
+    <Input name="condition" label="Condição de uso" initial={lot?.record.condition}/>
+   </div>
+   <label><input type="checkbox" name="available" defaultChecked={lot?.available ?? true}/> Disponível</label>
+   <Rows prefix="inputs" legend="Insumos consumidos no preparo" columns={materialColumns} initial={lot?.record.inputs ?? []} limit={50}/>
+  </Form>
 }
 
 function RulesForm({ initial, lab, saved }: { initial: Rule[]; lab?: string; saved: () => Promise<void> }) {
@@ -216,25 +238,7 @@ export function PreparationCatalog({ lab, canConfigure, onClose, inline, initial
   </Form>}
   {editor?.kind === 'event' && <><h3>{editor.original ? 'Corrigir evento' : 'Registrar evento'} · {editor.device.code}</h3>
    <EventForm device={editor.device} original={editor.original} lab={lab} initialKind={editor.eventKind} adjustmentId={editor.adjustmentId} saved={saved}/></>}
-  {editor?.kind === 'lot' && <Form save={async data => {
-   await preparationService.saveLot({code:value(data,'code'),bottleType:value(data,'bottleType'),quantity:Number(value(data,'quantity')),
-    preparedAt:timestamp(data,'preparedAt'),expiresAt:timestamp(data,'expiresAt'),available:data.has('available'),
-    responsible:value(data,'responsible'),condition:optional(data,'condition'),inputs:readRows(data,'inputs',materialColumns)},lab,lot?.id)
-   await saved()
-  }}>
-   <h3>{lot ? 'Editar lote de preparo' : 'Novo lote de preparo'}</h3>
-   <div className="collection-fields">
-    <Input name="code" label="Código do lote" initial={lot?.code} required/>
-    <Input name="bottleType" label="Tipo de frasco" initial={lot?.bottleType} required/>
-    <Input name="quantity" label="Quantidade preparada" type="number" min={1} initial={lot?.quantity} required/>
-    <Input name="preparedAt" label="Data e hora do preparo" type="datetime-local" initial={localInput(lot?.preparedAt)} required/>
-    <Input name="expiresAt" label="Validade" type="datetime-local" initial={lot?.expiresAt ? localInput(lot.expiresAt) : undefined}/>
-    <Input name="responsible" label="Responsável" initial={lot?.record.responsible} required/>
-    <Input name="condition" label="Condição de uso" initial={lot?.record.condition}/>
-   </div>
-   <label><input type="checkbox" name="available" defaultChecked={lot?.available ?? true}/> Disponível</label>
-   <Rows prefix="inputs" legend="Insumos consumidos no preparo" columns={materialColumns} initial={lot?.record.inputs ?? []} limit={50}/>
-  </Form>}
+  {editor?.kind === 'lot' && <LotForm lot={lot} lab={lab} saved={saved}/>}
   {editor?.kind === 'rules' && catalog && <RulesForm initial={catalog.rules} lab={lab} saved={saved}/>}
   {!editor && catalog && <>
    <div className="collection-actions">

@@ -2,10 +2,17 @@ import {useEffect,useRef,type ReactNode} from 'react'
 import {FlaskConical,ArrowUpRight,Info,Search,FileSearch,X} from 'lucide-react'
 import {Link,useLocation} from 'react-router-dom'
 import {statusLabels} from '../data/demo'
-export function Brand(){return <div className="brand"><div className="brand-symbol"><FlaskConical size={23} strokeWidth={1.7}/></div><span>IAki<span className="brand-light">Lab</span><small>INTELIGÊNCIA LABORATORIAL</small></span></div>}
+export function Brand({logoSrc}:{logoSrc?:string} = {}) {
+ return <div className="brand">
+  {logoSrc
+   ? <img className="brand-symbol brand-image" src={logoSrc} alt=""/>
+   : <div className="brand-symbol"><FlaskConical size={23} strokeWidth={1.7}/></div>}
+  <span>IAki<span className="brand-light">Lab</span><small>INTELIGÊNCIA LABORATORIAL</small></span>
+ </div>
+}
 export function Badge({children,tone='neutral'}:{children:ReactNode;tone?:string}){return <span className={'badge '+tone}>{children}</span>}
 export function Status({value}:{value?:string}){return <Badge tone={value?.toLowerCase()}><i/>{statusLabels[value||'']||value||'Não informado'}</Badge>}
-export function Heading({eyebrow,title,description,action}:{eyebrow?:string;title:string;description:string;action?:ReactNode}){return <div className="heading"><div>{eyebrow&&<div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1><p>{description}</p></div>{action}</div>}
+export function Heading({eyebrow,title,description,action}:{eyebrow?:string;title:string;description?:string;action?:ReactNode}){return <div className="heading"><div>{eyebrow&&<div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>}
 export function Panel({title,subtitle,action,children,className=''}:{title?:string;subtitle?:string;action?:ReactNode;children:ReactNode;className?:string}){return <section className={'panel '+className}>{title&&<div className="panel-head"><div><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>{action}</div>}{children}</section>}
 export function Notice({children,tone='info'}:{children:ReactNode;tone?:string}){return <div className={'notice '+tone}><Info size={18}/><div>{children}</div></div>}
 export function usePaths(){const {pathname}=useLocation();const demo=pathname.startsWith('/demo');const platform=pathname.includes('/platform');return {demo,platform,base:(demo?'/demo':'')+(platform?'/platform':'/app')}}

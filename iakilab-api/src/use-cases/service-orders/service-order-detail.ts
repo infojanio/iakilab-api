@@ -1,6 +1,6 @@
 import type { ServiceOrderRepository } from '../../repositories/prisma/Iprisma/service-order-repository.js'
 import { requireRecord } from '../laboratory/scope.js'
-import { serviceOrderNextStep } from './service-order-next-step.js'
+import { collectedForServiceOrder, serviceOrderNextStep } from './service-order-next-step.js'
 
 export async function serviceOrderDetail(
   repository: Pick<ServiceOrderRepository, 'order'>,
@@ -11,7 +11,7 @@ export async function serviceOrderDetail(
   const active = order.samples.filter((sample) => sample.active)
   const pending = {
     reception: active
-      .filter((sample) => sample.inspectionDecision === null)
+      .filter((sample) => collectedForServiceOrder(sample) && sample.inspectionDecision === null)
       .map((sample) => sample.id),
     analysis: active
       .filter(
@@ -37,8 +37,14 @@ export async function serviceOrderDetail(
   return {
     ...detail,
     collectionRoutes,
-    samples: order.samples.map(({collectionBottles,...sample})=>{
-      const stop=collectionBottles[0]?.stop
+    samples: order.samples.map(({collectionBottles,collectionStops:sampleStops,...sample})=>{
+      const bottle = collectionBottles.find(row => row.collected)
+        ?? collectionBottles.find(row => row.stop.outcome === null)
+        ?? collectionBottles[0]
+      const stop = bottle?.stop
+        ?? sampleStops.find(row => row.outcome === 'COLLECTED' || row.outcome === 'PARTIAL')
+        ?? sampleStops.find(row => row.outcome === null)
+        ?? sampleStops[0]
       return {...sample,collectionOrigin:stop&&{...stop,route:routeProgress(stop.route)}}
     }),
     reports: order.reports.map(({ versions, ...report }) => ({

@@ -175,6 +175,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
       const group = samples.slice(first, first + 3)
       heading('ANÁLISE DE SOLO · ' + identification)
       fields([
+        ...(draft.orderReference ? [['Ordem de serviço', draft.orderReference] as [string, unknown]] : []),
         ['Cliente', draft.customerName],
         ['CPF / CNPJ', draft.document],
         ['Propriedade', draft.property],
@@ -191,6 +192,9 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
           ['Amostra ' + (first + index + 1), sample.identification],
           ['Código analítico', sample.analyticalCode],
           ['Profundidade', sample.depth],
+          ...(sample.receivedDate ? [['Recebimento da amostra', date(sample.receivedDate)] as [string, unknown]] : []),
+          ...(sample.originalIdentification ? [['Identificação original', sample.originalIdentification] as [string, unknown]] : []),
+          ...(sample.property ? [['Propriedade da amostra', sample.property] as [string, unknown]] : []),
         ]),
       )
       const definitions = new Map(parameters.map((parameter) => [value(parameter.id), parameter]))
@@ -206,7 +210,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
         [...definitions].map(([id, parameter]) => [
           shown(parameter.parameter, id),
           shown(parameter.unit, '—'),
-          ...results.map((result) => shown(result[id], '—')),
+          ...results.map((result) => shown(result[id], draft.orderSource && Object.hasOwn(result,id) ? 'Pendente' : '—')),
         ]),
       )
     }
@@ -223,6 +227,9 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
     ])
     heading('2. Informações de amostragem')
     fields([
+      ...(draft.orderReference ? [['Ordem de serviço', draft.orderReference] as [string, unknown]] : []),
+      ...(draft.sampleCode ? [['Código interno', draft.sampleCode] as [string, unknown]] : []),
+      ...(draft.sampleOriginalIdentification ? [['Identificação original', draft.sampleOriginalIdentification] as [string, unknown]] : []),
       ['Identificação da amostra', draft.sampleType],
       ['Local', draft.sampleOrigin],
       ['Município da coleta', draft.sampleMunicipality],
@@ -243,6 +250,12 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
       ['Referência normativa', draft.normativeReference],
       ['Enquadramento', draft.classification],
     ])
+    const field = records(draft.fieldResults)
+    if (field.length) {
+      heading('Medições de campo')
+      table(['Parâmetro','Resultado','Unidade','Data'],[0.4,0.22,0.18,0.2],
+        field.map(row => [shown(row.parameter),shown(row.result,'Pendente'),shown(row.unit,'—'),date(row.assayDate)||'—']))
+    }
     const results = records(draft.waterResults)
     function waterTable(title: string, rows: Record<string, unknown>[]) {
       heading(title)
@@ -255,7 +268,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
         [0.22, 0.13, 0.13, 0.12, 0.18, 0.22],
         rows.map((row) => [
           shown(row.parameter),
-          shown(row.result, '—'),
+          shown(row.result, draft.orderSource ? 'Pendente' : '—'),
           date(row.assayDate) || '—',
           shown(row.unit, '—'),
           shown(row.reference, 'Não definido'),
@@ -281,6 +294,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
   fields([
     ['Metodologia', draft.methodology],
     ['Recomendações', draft.recommendations],
+    ...(draft.receiptRemarks ? [['Ressalvas de recebimento', draft.receiptRemarks] as [string, unknown]] : []),
     ['Observações', draft.notes],
   ])
   heading('Responsabilidade técnica')

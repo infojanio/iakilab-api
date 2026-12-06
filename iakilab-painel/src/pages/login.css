@@ -125,10 +125,16 @@
 
 .login-page .login-brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  align-self: flex-start;
   gap: 10px;
   position: relative;
   z-index: 2;
+}
+
+.login-page .login-visual .login-brand {
+  margin-inline-start: clamp(16px, 3vw, 40px);
 }
 
 .login-page .login-demo-logo {
@@ -138,13 +144,20 @@
   margin: 16px auto 0;
 }
 
-.login-page .login-brand strong,
-.login-page .login-brand small {
+.login-page .login-brand img {
   display: block;
+  box-sizing: border-box;
+  width: 92px;
+  height: auto;
+  padding: 8px;
+  border-radius: 50%;
+  background-color: rgb(238 246 241 / 40%);
 }
 
-.login-page .login-brand strong { font-size: 24px; }
-.login-page .login-brand small { font-size: 13px; }
+.login-page .login-brand small {
+  font-size: 18px;
+  font-weight: 700;
+}
 .login-page .login-mobile-brand { display: none; }
 
 .login-page .login-visual { color: #e0f2ea; }

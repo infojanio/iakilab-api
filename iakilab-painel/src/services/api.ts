@@ -15,7 +15,7 @@ let renewAccessToken: (() => Promise<void>) | undefined
 export const setSessionRenewal = (renew?: () => Promise<void>) => { renewAccessToken = renew }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public retryAt?: number) { super(message) }
+  constructor(message: string, public status: number, public retryAt?: number, public detail?: unknown) { super(message) }
 }
 
 async function readResponse<T>(
@@ -53,13 +53,16 @@ async function readResponse<T>(
       }
       const issuance = path.endsWith('/issue') || path.includes('/issue?')
       const draftImport = path.startsWith('/reports/drafts/import-pdf')
+      const orderDraft = /^\/reports\/(?:drafts|[^/?]+\/submit)(?:\?|$)/.test(path) ||
+        (init.method === 'PATCH' && /^\/reports\/[^/?]+(?:\?|$)/.test(path))
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
       const rectification = /^\/reports\/[^/]+\/(rectifications|rectification-pdf)(?:\?|$)/.test(path)
       const collectionRoute = path.startsWith('/collection-routes')
       const managingUser = (path === '/users' && init.method === 'POST') ||
         (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
-      const detail = managingUser || issuance || draftImport || a1Configuration || sampleWorkflow || rectification || collectionRoute ? await response.json().catch(() => null) : null
+      const managingPlatform = /^\/(laboratories|subscriptions|plans)(?:[/?]|$)/.test(path)
+      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || a1Configuration || sampleWorkflow || rectification || collectionRoute ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
@@ -114,7 +117,27 @@ async function readResponse<T>(
         INVALID_REQUEST: 'Revise os dados preenchidos.',
       } as Record<string,string>)[detail?.code] : undefined
       const stalePdfUpload = rectification && detail?.code === 'REPORT_REVISION_OR_STAGE_CONFLICT'
-      const message = collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
+      const platformMessage = managingPlatform || managingUser ? ({
+        LABORATORY_USER_LIMIT_REACHED: 'O limite de vínculos ativos do plano foi atingido.',
+        SUBSCRIPTION_SAME_PLAN: 'Selecione um plano diferente do atual.',
+        SUBSCRIPTION_PERIOD_OVERLAP: 'O período informado se sobrepõe a outra vigência.',
+        SUBSCRIPTION_NOT_CURRENT: 'A vigência mudou. Atualize a página e confira a assinatura.',
+        SUBSCRIPTION_HAS_FUTURE_PERIOD: 'Cancele o período futuro antes de programar o encerramento.',
+        SUBSCRIPTION_CANCELLATION_SCHEDULED: 'Desfaça o cancelamento programado antes de renovar.',
+        INVALID_SUBSCRIPTION_PERIOD: 'Confira as datas da vigência.',
+        ACTIVE_LABORATORY_OR_PLAN_NOT_FOUND: 'O laboratório ou plano selecionado está indisponível.',
+        ACTIVE_USER_NOT_FOUND: 'Nenhuma conta ativa foi encontrada para o e-mail informado.',
+      } as Record<string,string>)[detail?.code] : undefined
+      const orderDraftMessage = orderDraft ? ({
+        REPORT_SOURCE_MATRIX: 'Confira se todas as amostras pertencem à matriz do modelo.',
+        REPORT_SOURCE_SAMPLES: 'Uma ou mais amostras estão indisponíveis para este laudo.',
+        REPORT_SOURCE_PENDING: 'Registre os resultados pendentes na bancada e atualize o rascunho antes de enviá-lo à revisão.',
+        REPORT_SOURCE_REQUIRED: 'Confira datas, identificação e resultados obrigatórios de cada amostra antes de enviar à revisão.',
+        REPORT_SOURCE_REFRESH: 'Os resultados da origem mudaram. Abra a edição, use Atualizar da origem e salve o rascunho.',
+        REPORT_SOURCE_CONFLICT: 'O vínculo das amostras deste rascunho não pode ser alterado.',
+        REPORT_RESULTS_REQUIRED: 'Registre os resultados antes de enviar à revisão.',
+      } as Record<string,string>)[detail?.code] : undefined
+      const message = orderDraftMessage ?? platformMessage ?? collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
         ? 'Já existe um laudo com esse número neste laboratório. Abra o laudo existente na lista ou informe outro número se este for um novo laudo.'
         : known ? issuance ? issuanceFailureMessage(detail.code) : signingErrors[detail.code] : undefined) ?? {
         401: path === '/sessions' ? 'E-mail ou senha inválidos.' : 'Sessão expirada. Entre novamente.',
@@ -126,7 +149,7 @@ async function readResponse<T>(
       const retryAfter = response.headers.get('Retry-After')
       const retryAt = retryAfter && /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000
         : retryAfter ? Date.parse(retryAfter) : undefined
-      throw new ApiError(message, response.status, Number.isFinite(retryAt) ? retryAt : undefined)
+      throw new ApiError(message, response.status, Number.isFinite(retryAt) ? retryAt : undefined, path === '/sessions' ? detail : undefined)
     }
     return await decode(response)
   } catch (error) {

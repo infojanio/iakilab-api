@@ -67,7 +67,7 @@ export class PrismaAuthRepository implements AuthRepository {
       // Serialize concurrent resets for the same account.
       const locked = await tx.user.updateMany({
         where: { id: user.id, passwordHash: user.passwordHash, active: true },
-        data: { passwordHash },
+        data: { passwordHash, firstAccess: null },
       })
       if (locked.count !== 1) return false
       const consumed = await tx.passwordReset.updateMany({

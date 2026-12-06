@@ -1,0 +1,120 @@
+.platform-dashboard {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.platform-dashboard-charts,
+.platform-dashboard-alerts {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+}
+
+.platform-dashboard-charts > .panel,
+.platform-dashboard-alerts > .panel {
+  min-width: 0;
+}
+
+.platform-bars {
+  display: grid;
+  gap: 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0 20px 20px;
+}
+
+.platform-bars li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+
+.platform-bars li > div > span {
+  overflow-wrap: anywhere;
+}
+
+.platform-bar-track,
+.platform-bar-fill {
+  display: block;
+  height: 8px;
+  border-radius: 8px;
+}
+
+.platform-bar-track { background-color: #eaf0ee; }
+.platform-bar-fill.teal { background-color: #087f79; }
+.platform-bar-fill.gray { background-color: #65817b; }
+.platform-bar-fill.amber { background-color: #ac6b18; }
+.platform-bar-fill.red { background-color: #b14545; }
+
+.platform-alerts-heading {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.platform-alert-card {
+  padding: 16px;
+}
+
+.platform-alert-card header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.platform-alert-card header h3 {
+  flex: 1;
+  font-size: 14px;
+  margin: 0;
+}
+
+.platform-alert-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.platform-alert-icon.amber { color: #825015; background: #fdf1dd; }
+.platform-alert-icon.red { color: #943333; background: #fbe8e8; }
+.platform-alert-icon.gray { color: #435e57; background: #eaf0ee; }
+
+.platform-alert-card ul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.platform-alert-card li + li { border-top: 1px solid #eaf0ee; }
+
+.platform-alert-card li a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+  color: #075f59;
+}
+
+.platform-alert-more {
+  padding-block: 8px;
+  color: #075f59;
+  cursor: pointer;
+}
+
+.platform-alert-card li small {
+  display: block;
+  color: #50615d;
+}
+
+.platform-alert-card > p,
+.platform-dashboard-empty {
+  color: #50615d;
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+.platform-dashboard-empty { padding: 0 20px 20px; }

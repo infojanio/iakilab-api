@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Panel } from './common'
 import { inspectionLabels } from './SampleInspection'
-import { ordersService } from '../services/service-orders'
-import type { SampleDTO } from '../types/report'
+import { ordersService, type OrderSample } from '../services/service-orders'
 
 export function OrderInspectionNotes({ orderId, laboratoryId, base }: { orderId:string; laboratoryId?:string; base:string }) {
- const [samples,setSamples]=useState<SampleDTO[]>()
+ const [samples,setSamples]=useState<OrderSample[]>()
  const [error,setError]=useState(false)
  useEffect(()=>{
   let active=true

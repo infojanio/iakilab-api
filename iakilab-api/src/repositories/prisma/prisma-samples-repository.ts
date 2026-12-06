@@ -125,6 +125,22 @@ export class PrismaSamplesRepository implements SamplesRepository {
 
   async advanceSample(laboratoryId: string, id: string, change: SampleWorkflow) {
     const target = { laboratoryId, id, active: true, collectedAt: { not: null } }
+    if (change.action === 'correct-result') {
+      return this.db.$transaction(async tx => {
+        const updated = await tx.sample.updateMany({
+          where: { ...target, inspectionDecision: { in: ['ACCEPTED', 'ACCEPTED_WITH_RESERVATION'] },
+            analysisResult: change.previous },
+          data: { analysisResult: change.result },
+        })
+        if (!updated.count) return false
+        await tx.fieldCorrection.create({ data: {
+          laboratoryId, targetId: id, kind: 'BENCH', reason: change.reason,
+          authorId: change.userId, authorName: change.userName,
+          description: JSON.stringify({ previous: change.previous, result: change.result }),
+        } })
+        return true
+      })
+    }
     let where: Prisma.SampleWhereInput
     let data: Prisma.SampleUpdateManyMutationInput
     if (change.action === 'receive') {

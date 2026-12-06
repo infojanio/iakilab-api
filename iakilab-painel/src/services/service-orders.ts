@@ -37,9 +37,18 @@ export type ServiceOrderSummary = ServiceOrder & {
  nextStep: OrderNextStep
 }
 export type WorkQueue = 'reception' | 'analysis' | 'recollection' | 'review'
+export type OrderCollectionRoute = {
+ id: string; plannedDate: string; collector: string; name?: string | null; dispatchedAt?: string | null
+ executionPending?: boolean
+}
+export type OrderSample = Omit<SampleDTO,'collectedAt' | 'collectionOrigin'> & {
+ collectedAt: string | null
+ collectionOrigin?: {locality:string|null;location:string;outcome?:'COLLECTED'|'PARTIAL'|'NOT_COLLECTED'|null;route:Pick<OrderCollectionRoute,'id' | 'name'>}
+}
+
 export type ServiceOrderDetail = ServiceOrderSummary & {
- collectionRoutes?: { id: string; plannedDate: string; collector: string; name?: string | null; dispatchedAt?: string | null; executionPending?: boolean }[]
- samples: SampleDTO[]
+ collectionRoutes?: OrderCollectionRoute[]
+ samples: OrderSample[]
  reports: OrderReport[]
  pending: Record<WorkQueue, string[]>
 }

@@ -165,9 +165,13 @@ export class PrismaCollectionPlanningRepository implements CollectionPlanningRep
    await tx.$queryRaw`SELECT id FROM "Sample" WHERE "laboratoryId"=${laboratoryId}::uuid
      AND id=ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`
    const eligible:Prisma.SampleWhereInput={
-    laboratoryId,id:{in:ids},active:true,collectedAt:{not:null},
-    OR:[{serviceOrderId:null},{serviceOrderId:orderId}],
-    collectionBottles:{some:{collected:true,stop:{routeId}}},
+    laboratoryId,id:{in:ids},active:true,
+    OR:[
+     {serviceOrderId:orderId,collectionBottles:{some:{stop:{routeId}}}},
+     {serviceOrderId:null,collectionBottles:{some:{
+      stop:{routeId},OR:[{collected:true},{stop:{outcome:null}}],
+     }}},
+    ],
    }
    if(await tx.sample.count({where:eligible})!==ids.length)
     throw new AppError(409,'COLLECTION_ORDER_LINK_CONFLICT')

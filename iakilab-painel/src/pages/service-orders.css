@@ -5,7 +5,7 @@
   margin-bottom: 1rem;
 }
 
-.order-list, .order-progress {
+.order-list {
   display: grid;
   gap: 0.75rem;
   margin: 0;
@@ -48,7 +48,7 @@
   margin: 0;
 }
 
-.order-list-info dt, .order-progress span {
+.order-list-info dt {
   color: #50666e;
   font-size: 0.85rem;
 }
@@ -61,18 +61,56 @@
   margin-top: auto;
 }
 
-.order-progress {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  margin-bottom: 1rem;
+.order-stages {
+  scroll-margin-top: 90px;
 }
 
-.order-progress li {
+.order-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0 22px 22px;
+}
+
+.order-section-heading {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  background: #f7f9fa;
-  border-radius: 0.5rem;
-  padding: 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.order-stage h3 {
+  font-size: 0.875rem;
+  margin: 0 0 0.5rem;
+}
+
+.order-create-form > fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.order-create-form .form-grid,
+.order-create-form .error {
+  padding-inline: 22px;
+}
+
+.form-stages .order-stage-completed {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.order-stage-footer {
+  margin-top: 1rem;
+}
+
+.order-stage-footer > span {
+  color: #50666e;
 }
 
 .order-row-actions {
@@ -83,4 +121,90 @@
 
 #amostras, #visita, #laudos, #inspecao, #analise {
   scroll-margin-top: 90px;
+}
+
+.order-stage .order-service-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0;
+  padding: 0;
+}
+
+.order-service-summary dt,
+.order-linked-routes span,
+.order-link-samples label > span > span {
+  color: #415a64;
+}
+
+.order-stage .order-service-summary dd {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.order-next-action {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: #f6faf9;
+  color: #263f48;
+}
+
+.order-next-action p {
+  margin: 0.4rem 0 0.75rem;
+}
+
+.order-next-action h4 {
+  margin: 0.25rem 0;
+}
+
+.order-linked-routes,
+.order-link-samples {
+  padding: 0;
+  margin: 0.75rem 0;
+  list-style: none;
+}
+
+.order-linked-routes li,
+.order-link-samples li {
+  padding-block: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.order-linked-routes span,
+.order-link-samples label > span > span {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.order-link-samples label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.order-link-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.order-stages .current strong {
+  font-weight: 700;
+}
+
+.order-stages .current small {
+  color: #25595a;
+}
+
+@media (max-width: 600px) {
+  .order-stage .order-service-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .order-next-action .button {
+    width: 100%;
+  }
 }

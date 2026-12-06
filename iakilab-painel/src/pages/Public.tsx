@@ -7,7 +7,7 @@ import {Eye,EyeOff,ArrowRight,ShieldCheck,FlaskConical,FileSearch,Search,ArrowUp
 import {Brand,Badge,Notice} from '../components/common'
 import {useAuth} from '../context/AuthContext'
 import {authService} from '../services/auth'
-import {SECURE_API_ENABLED} from '../services/api'
+import {ApiError,SECURE_API_ENABLED} from '../services/api'
 export function Login() {
  const { signIn, isLoading } = useAuth()
  const navigate = useNavigate()
@@ -17,6 +17,8 @@ export function Login() {
   ? requestedPath : '/app'
  const [showPassword, setShowPassword] = useState(false)
  const [email, setEmail] = useState('')
+ const [laboratories, setLaboratories] = useState<{id:string;name:string}[]>([])
+ const [laboratoryId, setLaboratoryId] = useState('')
  const emailField = useRef<HTMLInputElement>(null)
  const [password, setPassword] = useState('')
  const [error, setError] = useState('')
@@ -25,10 +27,13 @@ export function Login() {
  const [message, setMessage] = useState('')
  const pending = isLoading || recovering
  const brand = <div className="login-brand">
-  <div><strong>IAkiLab</strong><small>INTELIGÊNCIA LABORATORIAL</small></div>
+  <img src={loginLogo} width={1254} height={1254} alt="IAkiLab"/>
+  <small>INTELIGÊNCIA LABORATORIAL</small>
  </div>
 
  function changeMode(next: boolean) {
+  setLaboratories([])
+  setLaboratoryId('')
   setRecover(next)
   setError('')
   setMessage('')
@@ -51,11 +56,16 @@ export function Login() {
     await authService.recover(email)
     setMessage('Se houver uma conta para este e-mail, você receberá as instruções.')
    } else {
-    await signIn(email, password)
+    await signIn(email, password, laboratoryId || undefined)
     setPassword('')
     navigate(returnTo, { replace: true })
    }
   } catch (reason) {
+   const detail = reason instanceof ApiError ? reason.detail as {code?:string;laboratories?:{id:string;name:string}[]} | null : null
+   if (!recover && detail?.code === 'LABORATORY_SELECTION_REQUIRED' && Array.isArray(detail.laboratories)) {
+    setLaboratories(detail.laboratories)
+    return
+   }
    setError(reason instanceof Error ? reason.message : recover ? 'Não foi possível solicitar a recuperação.' : 'Não foi possível entrar.')
   } finally {
    if (recover) setRecovering(false)
@@ -94,7 +104,11 @@ export function Login() {
      <div className="field">
       <label htmlFor="login-email">E-mail</label>
       <input id="login-email" ref={emailField} required type="email" autoComplete="username"
-       placeholder="voce@laboratorio.com.br" value={email} onChange={event => setEmail(event.target.value)}/>
+       placeholder="voce@laboratorio.com.br" value={email} onChange={event => {
+        setEmail(event.target.value)
+        setLaboratories([])
+        setLaboratoryId('')
+       }}/>
      </div>
      {!recover && <>
       <div className="field">
@@ -108,6 +122,12 @@ export function Login() {
         </button>
        </div>
       </div>
+      {laboratories.length > 0 && <label className="field">Laboratório
+       <select required value={laboratoryId} onChange={event => setLaboratoryId(event.target.value)}>
+        <option value="">Selecione o laboratório</option>
+        {laboratories.map(lab => <option key={lab.id} value={lab.id}>{lab.name}</option>)}
+       </select>
+      </label>}
       <button type="button" className="forgot" disabled={pending} onClick={() => changeMode(true)}>Esqueceu sua senha?</button>
      </>}
      <button className="button primary login-submit" type="submit" disabled={pending}>

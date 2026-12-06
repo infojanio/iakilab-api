@@ -6,7 +6,7 @@ import { input } from './schemas.js'
 
 export function createUser(service: CreateUserUseCase) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    const result = input.safeParse(req.body)
+    const result = input.partial({ password: true }).safeParse(req.body)
     if (!result.success) {
       const field = result.error.issues[0]?.path[0]
       if (field === 'role') throw new AppError(400, 'INVALID_LABORATORY_ROLE')

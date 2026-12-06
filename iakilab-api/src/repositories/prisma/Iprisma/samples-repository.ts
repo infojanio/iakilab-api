@@ -26,6 +26,7 @@ export type SampleWorkflow =
   | { action: 'receive'; inspection: InspectionData; userId: string; userName: string }
   | { action: 'start' }
   | { action: 'result'; result: string }
+  | { action: 'correct-result'; result: string; previous: string; reason: string; userId: string; userName: string }
 
 export interface SamplesRepository {
   listSamples(lab: string): Promise<Sample[]>

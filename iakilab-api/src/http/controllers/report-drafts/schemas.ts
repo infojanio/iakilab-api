@@ -17,6 +17,17 @@ export const draft = z
     reportKind: z.enum(['WATER', 'SOIL']),
     templateVersion: z.literal('1'),
     identification: required,
+    orderReference: text.optional(),
+    sampleCode: text.optional(),
+    sampleOriginalIdentification: text.optional(),
+    receiptRemarks: text.optional(),
+    fieldResults: z.array(result.extend({ result: text, assayDate: z.union([z.literal(''),z.iso.date()]) })).max(300).optional(),
+    orderSource: z.object({
+      orderId: z.uuid(),
+      requestId: z.uuid(),
+      sampleIds: z.array(z.uuid()).min(1).max(100).refine(ids => new Set(ids).size === ids.length),
+      bench: z.record(z.uuid(),text),
+    }).strict().optional(),
     customerName: required,
     waterResults: z
       .array(
@@ -36,6 +47,9 @@ export const draft = z
             analyticalCode: text,
             identification: text,
             depth: text,
+            originalIdentification: text.optional(),
+            property: text.optional(),
+            receivedDate: z.union([z.literal(''),z.iso.date()]).optional(),
             results: z.record(required, text),
           })
           .strict(),

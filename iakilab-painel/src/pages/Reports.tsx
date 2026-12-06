@@ -82,6 +82,8 @@ function ReportDetailContent({id}:{id?:string}){
 const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');useEffect(()=>{let active=true;setError('');setLoading(true);setReport(null);if(demo){setReport(demoReports.find(r=>r.id===id)||null);setLoading(false);return}reportsService.byId(id||'',user?.laboratoryId||'').then(r=>active&&setReport(r)).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));return()=>{active=false}},[demo,id,user?.laboratoryId,reload]);const pdf=demo?null:authorizedPdfUrl(report?.signedPdfUrl);const results=Array.isArray(report?.analysisResults)?report.analysisResults:[];
  const needsCorrectedPdf=Boolean(report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&!report.originalPdfUrl)
  const needsOrderLink=Boolean(intendedOrder&&report&&!report.serviceOrderId)
+ const orderSource=report?.draftData?.orderSource
+ const benchPending=orderSource?.sampleIds.some(sampleId=>!orderSource.bench[sampleId]?.trim())??false
  const orderPath=(report?.serviceOrderId||intendedOrder)?base+'/service-orders/'+(report?.serviceOrderId||intendedOrder):undefined
  const canPreview = report?.status !== 'ASSINADO' && (report?.reportKind === 'WATER' || report?.reportKind === 'SOIL')
 return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
@@ -90,7 +92,11 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
  {!demo&&report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&report.status==='RASCUNHO'&&report.revision&&
   <RectificationPdf key={report.revision} reportId={report.id} revision={report.revision} laboratoryId={user?.laboratoryId||''}
    onSaved={()=>{setFeedback('PDF corrigido anexado ao rascunho.');setReload(value=>value+1)}}/>}
- {!demo&&report?.serviceOrderId&&<OrderInspectionNotes key={report.serviceOrderId} orderId={report.serviceOrderId} base={base} laboratoryId={user?.laboratoryId}/>}
+ {!demo&&report?.serviceOrderId&&(orderSource?<Panel title={'Origem · OS '+(report.draftData?.orderReference??'')}>
+  {orderPath&&<Link to={orderPath}>Abrir ordem de serviço</Link>}
+  {report.draftData?.receiptRemarks&&<p style={{whiteSpace:'pre-wrap'}}>Ressalvas de recebimento: {report.draftData.receiptRemarks}</p>}
+  {report.status==='RASCUNHO'&&benchPending&&<p role="status">Há resultados de bancada pendentes. Após registrá-los, atualize os dados da origem na edição do rascunho.</p>}
+ </Panel>:<OrderInspectionNotes key={report.serviceOrderId} orderId={report.serviceOrderId} base={base} laboratoryId={user?.laboratoryId}/>)}
  {actionError&&<p className="error" role="alert">{actionError}</p>}
  {!actionError&&!demo&&report?.status==='VALIDADO'&&report.signatureStatus==='FAILED'&&
   <p className="error" role="alert">{issuanceFailureMessage(report.issuanceFailureCode || '')}</p>}
@@ -106,7 +112,7 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
   {needsOrderLink&&<button className="button primary" disabled={pending} onClick={()=>void attachToOrder()}>Vincular laudo à OS</button>}
   {report.status==='RASCUNHO'&&<>
    {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'+(intendedOrder?'?'+new URLSearchParams({os:intendedOrder}):'')}>Editar rascunho</Link>}
-   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
+   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf||benchPending} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
   </>}
   {report.status==='AGUARDANDO_VALIDACAO'&&user.role==='ADMIN'&&<>
    <button className="button" disabled={pending} onClick={()=>void transition('return')}>Devolver para ajustes</button>

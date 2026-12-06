@@ -1,24 +1,75 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
-import type { UsersRepository, LaboratoryUserInput } from './Iprisma/users-repository.js'
+import { lockLaboratory, requireMemberCapacity } from './laboratory-capacity.js'
+import type { UsersRepository, LaboratoryUserInput, MembershipInput } from './Iprisma/users-repository.js'
 
 export class PrismaUsersRepository implements UsersRepository {
   constructor(private db: PrismaClient) {}
 
-  async createLaboratoryUser(input: LaboratoryUserInput & { passwordHash: string }) {
+  async firstAccessAccount(laboratoryId: string, userId: string) {
+    const user = await this.db.user.findFirst({
+      where: {
+        id: userId, active: true, globalRole: 'USER', firstAccess: { not: null },
+        memberships: { some: { laboratoryId, active: true, laboratory: { active: true } } },
+      },
+      select: { email: true },
+    })
+    if (!user) throw new AppError(404, 'FIRST_ACCESS_ACCOUNT_NOT_FOUND')
+    return user
+  }
+
+  async recordFirstAccess(userId: string, state: 'SENT' | 'FAILED') {
+    await this.db.user.updateMany({
+      where: { id: userId, firstAccess: { not: null } },
+      data: { firstAccess: state },
+    })
+  }
+
+  saveMembership(laboratoryId: string, input: MembershipInput) {
+    return this.db.$transaction(async (db) => {
+      await lockLaboratory(db, laboratoryId)
+      const user = await db.user.findUnique({
+        where: { email: input.email, globalRole: 'USER', active: true },
+        select: { id: true },
+      })
+      if (!user) throw new AppError(404, 'ACTIVE_USER_NOT_FOUND')
+      const key = { laboratoryId, userId: user.id }
+      const where = { laboratoryId_userId: key }
+      const existing = await db.laboratoryMembership.findUnique({ where })
+      if (!existing && !input.active) throw new AppError(404, 'LABORATORY_USER_NOT_FOUND')
+      if (input.active && !existing?.active) await requireMemberCapacity(db, laboratoryId)
+      const data = { role: input.role, active: input.active }
+      const membership = await db.laboratoryMembership.upsert({
+        where, create: { ...key, ...data }, update: data,
+      })
+      if (!input.active) {
+        await db.session.updateMany({
+          where: { ...key, revokedAt: null },
+          data: { revokedAt: new Date() },
+        })
+      }
+      return membership
+    })
+  }
+
+  async createLaboratoryUser(input: LaboratoryUserInput & { passwordHash: string; firstAccess?: boolean }) {
     const { name, email, passwordHash, laboratoryId, role } = input
     try {
-      // Prisma rolls back the entire nested write if the active laboratory cannot be linked.
-      const user = await this.db.user.create({
-        data: {
-          name,
-          email,
-          passwordHash,
-          memberships: {
-            create: { role, laboratory: { connect: { id: laboratoryId, active: true } } },
+      const user = await this.db.$transaction(async (db) => {
+        await lockLaboratory(db, laboratoryId)
+        await requireMemberCapacity(db, laboratoryId)
+        return db.user.create({
+          data: {
+            name,
+            email,
+            passwordHash,
+            firstAccess: input.firstAccess ? 'PENDING' : undefined,
+            memberships: {
+              create: { role, laboratory: { connect: { id: laboratoryId, active: true } } },
+            },
           },
-        },
-        select: { id: true, name: true, email: true },
+          select: { id: true, name: true, email: true },
+        })
       })
       return { ...user, laboratoryId, role }
     } catch (error) {
@@ -37,7 +88,7 @@ export class PrismaUsersRepository implements UsersRepository {
       return await this.db.$transaction(async (tx) => {
         const user = await tx.user.update({
           where: { id, globalRole: 'USER', memberships: { some: { laboratoryId } } },
-          data,
+          data: { ...data, firstAccess: data.passwordHash === undefined ? undefined : null },
           select: { id: true, name: true, email: true },
         })
         await tx.laboratoryMembership.update({

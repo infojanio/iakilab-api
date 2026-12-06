@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { collectedForServiceOrder } from '../../use-cases/service-orders/service-order-next-step.js'
+import { AppError } from '../../domain.js'
+import { orderDraftSource, reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import type {
   ReportDraftsRepository,
@@ -11,9 +15,28 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
 
   createDraft(laboratoryId: string, actorId: string, data: DraftData, original?: OriginalPdf) {
     return this.db.$transaction(async (db) => {
+      const source = orderDraftSource(data.draftData)
+      let id: string | undefined
+      if (source) {
+        const bytes = createHash('sha256').update(JSON.stringify([laboratoryId, actorId, source.requestId])).digest().subarray(0,16)
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        id = bytes.toString('hex').replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5')
+        await db.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${id}, 0))`
+        const existing = await db.report.findUnique({ where: { laboratoryId_id: { laboratoryId, id } } })
+        if (existing) {
+          const previous = orderDraftSource(existing.draftData)
+          if (existing.kind !== data.kind || previous?.orderId !== source.orderId ||
+            JSON.stringify(previous.sampleIds) !== JSON.stringify(source.sampleIds))
+            throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
+          return existing
+        }
+        await this.validateSamples(db, laboratoryId, data.kind, source)
+      }
       const report = await db.report.create({
         data: {
           ...data,
+          ...(source && { id, serviceOrderId: source.orderId }),
           laboratoryId,
           events: { create: { actorId, revision: 1, action: 'CREATED' } },
         },
@@ -38,8 +61,54 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
     })
   }
 
+  private async validateSamples(
+    db: Prisma.TransactionClient,
+    laboratoryId: string,
+    kind: string,
+    source: NonNullable<ReturnType<typeof orderDraftSource>>,
+    requireResults = false,
+  ) {
+    if (kind === 'WATER' && source.sampleIds.length !== 1) throw new AppError(422, 'REPORT_SOURCE_MATRIX')
+    const order = await db.serviceOrder.findUnique({
+      where: { laboratoryId_id: { laboratoryId, id: source.orderId } },
+      select: { id: true },
+    })
+    if (!order) throw new AppError(404, 'RECORD_NOT_FOUND')
+
+    // Serialize checks with detach, archive and analysis updates on the same samples.
+    await db.$queryRaw`SELECT id FROM "Sample" WHERE "laboratoryId"=${laboratoryId}::uuid
+      AND id=ANY(${source.sampleIds}::uuid[]) ORDER BY id FOR UPDATE`
+    const samples = await db.sample.findMany({
+      where: { laboratoryId, serviceOrderId: order.id, id: { in: source.sampleIds },
+        active: true, collectedAt: { not: null },
+        inspectionDecision: { in: ['ACCEPTED', 'ACCEPTED_WITH_RESERVATION'] } },
+      select: { id: true, type: true, analysisResult: true, collectedAt: true, collectionStops: { select: { outcome: true } } },
+    })
+    if (samples.length !== source.sampleIds.length || samples.some(sample => !collectedForServiceOrder(sample))) throw new AppError(422, 'REPORT_SOURCE_SAMPLES')
+    if (samples.some(sample => reportSampleKind(sample.type) !== kind)) throw new AppError(422, 'REPORT_SOURCE_MATRIX')
+    if (requireResults && samples.some(sample => !sample.analysisResult?.trim()))
+      throw new AppError(422, 'REPORT_SOURCE_PENDING')
+    if (Object.keys(source.bench).length !== samples.length ||
+      samples.some(sample => source.bench[sample.id] !== (sample.analysisResult ?? '')))
+      throw new AppError(422, 'REPORT_SOURCE_REFRESH')
+  }
+
   async transition(laboratoryId: string, id: string, change: DraftTransition) {
     return this.db.$transaction(async (db) => {
+      if (change.draft || change.action === 'SUBMITTED') {
+        const current = await db.report.findUnique({ where: { laboratoryId_id: { laboratoryId, id } } })
+        const source = orderDraftSource(current?.draftData)
+        const next = orderDraftSource(change.draft?.draftData)
+        if (change.draft && (source || next)) {
+          if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId ||
+            JSON.stringify(source.sampleIds) !== JSON.stringify(next.sampleIds))
+            throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
+        }
+        if (source && current && current.revision === change.revision && current.stage === change.from) {
+          if (current.serviceOrderId !== source.orderId) throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
+          await this.validateSamples(db, laboratoryId, current.kind, next ?? source, change.action === 'SUBMITTED')
+        }
+      }
       const updated = await db.report.updateMany({
         where: { id, laboratoryId, stage: change.from, revision: change.revision },
         data: { ...change.draft, stage: change.to, revision: { increment: 1 } },

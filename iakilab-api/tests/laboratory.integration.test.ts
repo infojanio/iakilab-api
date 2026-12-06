@@ -55,6 +55,7 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
   afterAll(async () => {
     if (db) {
       const laboratoryId = { in: [...ids, ...extraLabIds] }
+      await db.subscriptionEvent.deleteMany({ where: { laboratoryId } })
       await db.subscription.deleteMany({ where: { laboratoryId } })
       await db.plan.deleteMany({ where: { id: { in: planIds } } })
       await db.reportEvent.deleteMany({ where: { laboratoryId } })
@@ -76,6 +77,7 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       await db.client.deleteMany({ where: { laboratoryId } })
       await db.session.deleteMany({ where: { userId: { in: users } } })
       await db.laboratoryMembership.deleteMany({ where: { laboratoryId } })
+      await db.passwordReset.deleteMany({ where: { userId: { in: users } } })
       await db.user.deleteMany({ where: { id: { in: users } } })
       await db.laboratory.deleteMany({ where: { id: laboratoryId } })
       await db.$disconnect()
@@ -108,7 +110,13 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
     await db.user.create({ data: { id: globalId, name: 'Platform test', email: globalId + '@example.test', passwordHash: digest, globalRole: 'SUPER_ADMIN' } })
     users.push(globalId)
     const origin = 'http://localhost:5173'
-    const authentication = makeAuthServices(new PrismaAuthRepository(db), digest)
+    const delivery: { token?: string; fail: boolean } = { fail: false }
+    const authentication = makeAuthServices(new PrismaAuthRepository(db), digest, {
+      async sendRecovery(_email, token) {
+        if (delivery.fail) throw new Error('Simulated email failure')
+        delivery.token = token
+      },
+    })
     const { auth } = authentication
     const repo = new PrismaReportsRepository(db)
     const storage = new LocalPdfStorage(storageDir)
@@ -141,7 +149,7 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       laboratories: new PrismaLaboratoriesRepository(db),
       plans: new PrismaPlansRepository(db),
       subscriptions: new PrismaSubscriptionsRepository(db),
-    }), laboratory: makeLaboratoryUseCases(auth, authentication.getLaboratoryProfile, {
+    }, authentication.forgotPassword), laboratory: makeLaboratoryUseCases(auth, authentication.getLaboratoryProfile, {
       clients: new PrismaClientsRepository(db),
       samples: new PrismaSamplesRepository(db),
       dashboard: new PrismaDashboardRepository(db),
@@ -280,13 +288,107 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       expect(registeredPlan.statusCode).toBe(201)
       const planId = registeredPlan.json().id
       planIds.push(planId)
+      const rejectedSlug = randomUUID()
+      const rejectedEmail = randomUUID() + '@example.test'
+      const rollback = await inject({ method: 'POST', url: '/laboratories', headers: platform, payload: {
+        name: 'Cadastro com plano inexistente', slug: rejectedSlug,
+        admin: { name: 'ADMIN do cadastro', email: rejectedEmail },
+        subscription: { planId: randomUUID(), startsAt: '2026-12-01', expiresAt: '2027-01-01' },
+      } })
+      expect(rollback.statusCode).toBe(404)
+      expect(await db.laboratory.count({ where: { slug: rejectedSlug } })).toBe(0)
+      expect(await db.user.count({ where: { email: rejectedEmail } })).toBe(0)
+      expect((await inject({ url: '/plans/' + planId, headers: analyst })).statusCode).toBe(403)
+      expect((await inject({ url: '/plans/' + planId, headers: platform })).json()).toMatchObject({ storageBytes: '2000000000' })
       expect((await inject({ method: 'PATCH', url: '/plans/' + planId, headers: platform, payload: { ...plan, reports: 120 } })).statusCode).toBe(200)
       expect((await inject({ url: '/plans', headers: platform })).json()).toContainEqual(expect.objectContaining({ id: planId, price: 150.25, reports: 120, storageGB: 2 }))
-      const subscription = { laboratoryId: registeredLab.json().id, planId, startsAt: '2026-11-01', expiresAt: '2027-01-01' }
+      const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+      const subscription = { laboratoryId: registeredLab.json().id, planId, startsAt: day(-10), expiresAt: day(10) }
       expect((await inject({ method: 'POST', url: '/subscriptions', headers: admin, payload: subscription })).statusCode).toBe(403)
       expect((await inject({ method: 'POST', url: '/subscriptions', headers: platform, payload: { ...subscription, expiresAt: subscription.startsAt } })).statusCode).toBe(400)
       const bookings = await Promise.all([1, 2].map(() => inject({ method: 'POST', url: '/subscriptions', headers: platform, payload: subscription })))
       expect(bookings.map(result => result.statusCode).sort()).toEqual([201, 409])
+      remoteAddress = '192.0.2.70'
+      const detailPath = '/laboratories/' + subscription.laboratoryId
+      const periodId = bookings.find((result) => result.statusCode === 201)!.json().id
+      const actions = detailPath + '/subscriptions/' + periodId + '/actions'
+      for (const headers of [admin, analyst]) {
+        expect((await inject({ url: detailPath, headers })).statusCode).toBe(403)
+        expect((await inject({ method: 'POST', url: actions, headers, payload: { action: 'cancel' } })).statusCode).toBe(403)
+      }
+      expect((await inject({ url: detailPath, headers: platform })).json()).toMatchObject({ currentSubscriptionId: periodId })
+      expect((await inject({ method: 'POST', url: actions, headers: platform, payload: { action: 'cancel' } })).json()).toMatchObject({ cancelAtPeriodEnd: true })
+      expect((await inject({ method: 'POST', url: actions, headers: platform, payload: { action: 'reactivate' } })).json()).toMatchObject({ cancelAtPeriodEnd: false })
+
+      const provisionEmail = randomUUID() + '@example.test'
+      delivery.fail = true
+      const createdAdmin = await createUser(platform, {
+        name: 'ADMIN provisionado', email: provisionEmail, role: 'ADMIN', laboratoryId: subscription.laboratoryId,
+      })
+      expect(createdAdmin.statusCode).toBe(201)
+      expect(createdAdmin.json()).toMatchObject({ firstAccess: 'FAILED' })
+      const provisionId = createdAdmin.json().id
+      users.push(provisionId)
+      const resendUrl = detailPath + '/memberships/' + provisionId + '/first-access'
+      delivery.fail = false
+      expect((await inject({ method: 'POST', url: resendUrl, headers: platform })).json()).toMatchObject({ firstAccess: 'SENT' })
+      expect(await db.user.count({ where: { email: provisionEmail } })).toBe(1)
+      expect(await db.laboratoryMembership.count({ where: { userId: provisionId } })).toBe(1)
+      const reset = (token: string) => inject({
+        method: 'POST', url: '/password/reset', headers: { origin },
+        payload: { token, newPassword: password },
+      })
+      await db.passwordReset.updateMany({ where: { userId: provisionId }, data: { expiresAt: new Date(0) } })
+      expect((await reset(delivery.token!)).statusCode).toBe(400)
+      expect((await inject({ method: 'POST', url: resendUrl, headers: platform })).statusCode).toBe(200)
+      expect((await reset(delivery.token!)).statusCode).toBe(204)
+      expect((await reset(delivery.token!)).statusCode).toBe(400)
+
+      const linkAnalyst = (active: boolean) => inject({
+        method: 'PUT', url: detailPath + '/memberships', headers: platform,
+        payload: { email: users[2] + '@example.test', role: 'ANALISTA', active },
+      })
+      expect((await linkAnalyst(true)).statusCode).toBe(200)
+      expect((await inject({ method: 'PATCH', url: '/plans/' + planId, headers: platform, payload: { ...plan, users: 2 } })).statusCode).toBe(200)
+      expect((await inject({ method: 'PUT', url: detailPath + '/memberships', headers: platform,
+        payload: { email: users[1] + '@example.test', role: 'ANALISTA', active: true },
+      })).statusCode).toBe(409)
+      const smallerPlan = await inject({ method: 'POST', url: '/plans', headers: platform, payload: { ...plan, users: 1 } })
+      expect(smallerPlan.statusCode).toBe(201)
+      const smallerId = smallerPlan.json().id
+      planIds.push(smallerId)
+      expect((await inject({
+        method: 'POST', url: actions, headers: platform,
+        payload: { action: 'switch', planId: smallerId, expiresAt: day(40) },
+      })).statusCode).toBe(409)
+      expect((await linkAnalyst(false)).statusCode).toBe(200)
+      expect(await db.laboratoryMembership.findUnique({
+        where: { laboratoryId_userId: { laboratoryId: ids[0], userId: users[2] } },
+      })).toMatchObject({ active: true })
+      const renewals = await Promise.all([1, 2].map(() => inject({
+        method: 'POST', url: actions, headers: platform,
+        payload: { action: 'renew', expiresAt: day(40) },
+      })))
+      expect(renewals.map((result) => result.statusCode).sort()).toEqual([200, 409])
+      const platformLabDetail = (await inject({ url: detailPath, headers: platform })).json()
+      expect(platformLabDetail.subscriptions).toEqual(expect.arrayContaining([expect.objectContaining({ situation: 'SCHEDULED' })]))
+      expect(platformLabDetail.subscriptionEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action: 'renew', previous: expect.objectContaining({ id: periodId }) }),
+      ]))
+      const switches = await Promise.all([1, 2].map(() => inject({
+        method: 'POST', url: actions, headers: platform,
+        payload: { action: 'switch', planId: smallerId, expiresAt: day(35) },
+      })))
+      expect(switches.map((result) => result.statusCode).sort()).toEqual([200, 409])
+      const switched = switches.find((result) => result.statusCode === 200)!.json()
+      const switchedDetail = (await inject({ url: detailPath, headers: platform })).json()
+      expect(switchedDetail.currentSubscriptionId).toBe(switched.id)
+      expect(switchedDetail.subscriptions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: periodId, expiresAt: switched.startsAt, situation: 'EXPIRED' }),
+        expect.objectContaining({ startsAt: subscription.expiresAt + 'T00:00:00.000Z', situation: 'CANCELED' }),
+        expect.objectContaining({ id: switched.id, planId: smallerId, situation: 'CURRENT' }),
+      ]))
+      expect((await inject({ url: '/laboratories/' + ids[1], headers: platform })).json().subscriptions).toEqual([])
       remoteAddress = '192.0.2.21'
       const client = await inject({ method: 'POST', url: '/clients', headers: admin, payload: { name: 'Cliente A', email: 'a@example.test', phone: '123', document: '', address: '' } })
       expect(client.statusCode).toBe(201)
@@ -511,7 +613,8 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
         {id:planned.id,dispatchedAt:expect.any(String),executionPending:false},
         {id:newVisit.id,dispatchedAt:null,executionPending:true},
       ])
-      expect(fieldOrder.pending.reception).toEqual(expect.arrayContaining(routeSamples))
+      expect(fieldOrder.pending.reception).toEqual(expect.arrayContaining(routeSamples.slice(0,2)))
+      expect(fieldOrder.pending.reception).not.toContain(routeSamples[2])
 
       remoteAddress = '192.0.2.27'
       const postField = (path:string,payload?:object,headers=analyst) =>
@@ -538,6 +641,25 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       expect(await db.sample.findUnique({where:{id:firstFieldSample.id}})).toMatchObject({collectedAt:null,status:'Planejada'})
       expect((await inject({url:'/samples/'+firstFieldSample.id,headers:analyst})).statusCode).toBe(404)
       expect((await inspect(firstFieldSample.id,'ACCEPTED')).statusCode).toBe(404)
+      const plannedOrder = await createOrder(admin,{...waterIntake,number:'OS-PLANEJADA'})
+      expect(plannedOrder.statusCode,plannedOrder.body).toBe(201)
+      const plannedOrderId = plannedOrder.json().id
+      const selectedIds = [firstFieldSample.id,secondFieldSample.id]
+      const linkPlanned = () => postField('/'+independentId+'/link-order',{orderId:plannedOrderId,sampleIds:selectedIds})
+      expect((await linkPlanned()).statusCode).toBe(204)
+      expect((await linkPlanned()).statusCode).toBe(204)
+      const withPlanned = await readOrder(plannedOrderId)
+      expect(withPlanned.samples.map((sample:{id:string})=>sample.id).sort()).toEqual([...selectedIds].sort())
+      expect(withPlanned.samples).toEqual(expect.arrayContaining(selectedIds.map(id=>expect.objectContaining({
+        id,collectedAt:null,status:'Planejada',
+        collectionOrigin:expect.objectContaining({outcome:null,route:expect.objectContaining({id:independentId})}),
+      }))))
+      expect(withPlanned.pending.reception).toEqual([])
+      for (const id of selectedIds) {
+        const response = await inject({method:'DELETE',url:'/service-orders/'+plannedOrderId+'/samples/'+id,headers:analyst})
+        expect(response.statusCode,response.body).toBe(200)
+      }
+
       const editField=await inject({method:'PATCH',url:collectionPath+'/'+independentId,headers:admin,payload:{
         plannedDate:'2026-12-03', collector:'Ignorado quando há ID', collectorId:users[0],
         stopIds:originalFieldRoute.stops.map((row:{id:string})=>row.id).reverse(),
@@ -1168,6 +1290,93 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       const foreignDashboard = (await inject({url:'/dashboard/metrics',headers:other})).json().overview
       expect(foreignDashboard.matrices).not.toEqual(expect.arrayContaining([{name:'Matriz teste · água',count:1}]))
       expect((await inject({url:'/dashboard/metrics?laboratoryId='+ids[0],headers:other})).statusCode).toBe(403)
+      remoteAddress = '192.0.2.41'
+      const mixedOrder = await createOrder(analyst,{...waterIntake,number:'OS-LAUDOS-MISTOS'})
+      expect(mixedOrder.statusCode,mixedOrder.body).toBe(201)
+      const mixedOrderId = mixedOrder.json().id
+      const makeReportSample = async (identification:string, type:string, depth?:string) => {
+        const response = await createLinkedSample(analyst,{
+          serviceOrderId:mixedOrderId,identification,type,
+          ...(depth ? {depth,property:'Área teste',plot:'Talhão teste'} : {collectionPoint:'Poço teste'}),
+        })
+        expect(response.statusCode,response.body).toBe(201)
+        const id = response.json().id
+        expect((await inspect(id,'ACCEPTED')).statusCode).toBe(200)
+        expect((await analysis(id)).statusCode).toBe(200)
+        return id as string
+      }
+      const waterId = await makeReportSample('LAUDO-AGUA','Água tratada')
+      const soilIds = [await makeReportSample('LAUDO-SOLO-A','Solo','0–20 cm'),await makeReportSample('LAUDO-SOLO-B','Solo','20–40 cm')]
+      const benchPath = (id:string) => '/samples/'+id+'/analysis/result'
+      const saveBench = (id:string,result:string) => inject({method:'POST',url:benchPath(id),headers:analyst,payload:{result}})
+      for (const [index,id] of soilIds.entries()) expect((await saveBench(id,'pH: '+index)).statusCode).toBe(200)
+      const scopedDraft = {
+        ...draft, identification:'TESTE-OS/26', orderReference:'OS-LAUDOS-MISTOS', sampleCode:'LAUDO-AGUA',
+        sampleOrigin:'Poço teste',collectionDate:'2026-11-29',entryDate:'2026-12-01',notes:'Nota manual',
+        sampleType:'Água tratada',collectionAgent:'Coletora de teste',municipality:'Município teste / MA',
+        orderSource:{orderId:mixedOrderId,requestId:randomUUID(),sampleIds:[waterId],bench:{[waterId]:''}},
+        waterResults:[{...draft.waterResults[0],result:''}],
+        fieldResults:[{...draft.waterResults[0],result:'0',unit:'un'}],
+      }
+      const createSourced = (payload:object,headers=analyst) => inject({method:'POST',url:'/reports/drafts',headers,payload})
+      for (const id of [acceptedId,foreignSample.json().id,soilIds[0]]) {
+        const denied = await createSourced({...scopedDraft,orderSource:{...scopedDraft.orderSource,sampleIds:[id],bench:{[id]:''}}})
+        expect(denied.statusCode,denied.body).toBe(422)
+      }
+      expect((await createSourced(scopedDraft,other)).statusCode).toBe(404)
+      const requests=await Promise.all([createSourced(scopedDraft),createSourced(scopedDraft)])
+      for(const response of requests) expect(response.statusCode,response.body).toBe(201)
+      expect(requests[0].json()).toMatchObject({id:requests[1].json().id,serviceOrderId:mixedOrderId,draftData:scopedDraft})
+      const sourcedPath='/reports/'+requests[0].json().id
+      const submitSourced=(revision:number)=>inject({method:'POST',url:sourcedPath+'/submit',headers:analyst,payload:{revision}})
+      expect((await submitSourced(1)).statusCode).toBe(422)
+      const currentBench='pH: 0\nTurbidez: < LQ | uT'
+      expect((await saveBench(waterId,currentBench)).statusCode).toBe(200)
+      const refreshedDraft={...scopedDraft,orderSource:{...scopedDraft.orderSource,bench:{[waterId]:currentBench}},
+        waterResults:[{...draft.waterResults[0],result:'0'},{...draft.waterResults[0],id:'turbidez',parameter:'Turbidez',result:'< LQ',unit:'uT'}]}
+      const patchSourced=(next:object)=>inject({method:'PATCH',url:sourcedPath,headers:analyst,payload:{revision:1,draft:next}})
+      const {orderSource:_,...withoutSource}=refreshedDraft
+      expect((await patchSourced(withoutSource)).statusCode).toBe(409)
+      expect((await patchSourced({...refreshedDraft,orderSource:scopedDraft.orderSource})).json()).toMatchObject({code:'REPORT_SOURCE_REFRESH'})
+      const refreshed=await patchSourced(refreshedDraft)
+      expect(refreshed.statusCode,refreshed.body).toBe(200)
+      expect(refreshed.json().draftData).toMatchObject({notes:'Nota manual',waterResults:refreshedDraft.waterResults})
+      expect((await submitSourced(2)).statusCode).toBe(200)
+      expect((await inject({method:'PATCH',url:sourcedPath+'/validate',headers:admin,payload:{revision:3}})).statusCode).toBe(200)
+
+      const soilPayload={
+        identification:'SOLO-OS/26',customerName:'Cliente teste',reportKind:'SOIL',templateVersion:'1',
+        orderReference:'OS-LAUDOS-MISTOS', entryDate:'2026-12-01',municipality:'Município teste / MA',property:'Área teste',
+        orderSource:{orderId:mixedOrderId,requestId:randomUUID(),sampleIds:soilIds,
+          bench:Object.fromEntries(soilIds.map((id,i)=>[id,'pH: '+i]))},
+        soilParameters:[{id:'soil-ph',parameter:'pH',unit:'',method:'',reference:'',group:'SOIL'}],
+        soilSamples:soilIds.map((id,i)=>({id,analyticalCode:['LAUDO-SOLO-A','LAUDO-SOLO-B'][i],
+          identification:'Talhão teste',depth:['0–20 cm','20–40 cm'][i],results:{'soil-ph':String(i)}})),
+      }
+      const sourcedSoil=await createSourced(soilPayload)
+      expect(sourcedSoil.statusCode,sourcedSoil.body).toBe(201)
+      expect(sourcedSoil.json()).toMatchObject({serviceOrderId:mixedOrderId,draftData:{soilSamples:soilPayload.soilSamples}})
+      const soilPreview = await inject({url:'/reports/'+sourcedSoil.json().id+'/preview',headers:analyst})
+      expect(soilPreview.statusCode,soilPreview.body.slice(0,200)).toBe(200)
+
+      if(realSigner){
+        activeSigner=realSigner
+        failNext=false
+        const issued=await inject({method:'POST',url:sourcedPath+'/issue',headers:admin,payload:{revision:4}})
+        expect(issued.statusCode,issued.body).toBe(200)
+        const pdfPath='/public/reports/'+issued.json().publicCode+'/pdf'
+        const signed=await inject({url:pdfPath})
+        expect(signed.statusCode,signed.body).toBe(200)
+        await realSigner.verify(signed.rawPayload)
+        const correction={previous:currentBench,result:'pH: 8',reason:'Conferência da bancada'}
+        expect((await inject({method:'PATCH',url:benchPath(waterId),headers:analyst,payload:correction})).statusCode).toBe(403)
+        const corrected=await inject({method:'PATCH',url:benchPath(waterId),headers:admin,payload:correction})
+        expect(corrected.statusCode,corrected.body).toBe(200)
+        expect(corrected.json().analysisResult).toBe('pH: 8')
+        expect((await inject({url:pdfPath})).rawPayload.equals(signed.rawPayload)).toBe(true)
+        const issuedDto=await inject({url:sourcedPath,headers:analyst})
+        expect(issuedDto.json()).toMatchObject({status:'ASSINADO',draftData:{waterResults:refreshedDraft.waterResults}})
+      }
     } finally { await app.close() }
   }, 180000)
 })

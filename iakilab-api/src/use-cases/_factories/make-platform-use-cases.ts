@@ -1,3 +1,8 @@
+import { makeManageLaboratoryRegistrationUseCase } from './make-manage-laboratory-registration-use-case.js'
+import { makeManagePlatformMembershipUseCase } from './make-manage-platform-membership-use-case.js'
+import { makeChangeSubscriptionUseCase } from './make-change-subscription-use-case.js'
+import { makeSendFirstAccessUseCase } from './make-send-first-access-use-case.js'
+import type { ForgotPasswordUseCase } from '../auth/forgot-password.js'
 import type { UsersRepository } from '../../repositories/prisma/Iprisma/users-repository.js'
 import type { LaboratoriesRepository } from '../../repositories/prisma/Iprisma/laboratories-repository.js'
 import type { PlansRepository } from '../../repositories/prisma/Iprisma/plans-repository.js'
@@ -21,16 +26,20 @@ type PlatformRepositories = {
   subscriptions: SubscriptionsRepository
 }
 
-export function makePlatformUseCases(repositories: PlatformRepositories) {
+export function makePlatformUseCases(repositories: PlatformRepositories, recovery?: ForgotPasswordUseCase) {
+  const firstAccess = makeSendFirstAccessUseCase(repositories.users, recovery)
   return {
     users: {
-      createUser: makeCreateUserUseCase(repositories.users),
+      createUser: makeCreateUserUseCase(repositories.users, firstAccess),
       updateUser: makeUpdateUserUseCase(repositories.users),
       deleteUser: makeDeleteUserUseCase(repositories.users),
     },
     laboratories: {
+      firstAccess,
+      membership: makeManagePlatformMembershipUseCase(repositories.users),
+      registration: makeManageLaboratoryRegistrationUseCase(repositories.laboratories),
       listLaboratories: makeListLaboratoriesUseCase(repositories.laboratories),
-      createLaboratory: makeCreateLaboratoryUseCase(repositories.laboratories),
+      createLaboratory: makeCreateLaboratoryUseCase(repositories.laboratories, firstAccess),
     },
     plans: {
       listPlans: makeListPlansUseCase(repositories.plans),
@@ -38,6 +47,7 @@ export function makePlatformUseCases(repositories: PlatformRepositories) {
       updatePlan: makeUpdatePlanUseCase(repositories.plans),
     },
     subscriptions: {
+      changeSubscription: makeChangeSubscriptionUseCase(repositories.subscriptions),
       listSubscriptions: makeListSubscriptionsUseCase(repositories.subscriptions),
       createSubscription: makeCreateSubscriptionUseCase(repositories.subscriptions),
     },

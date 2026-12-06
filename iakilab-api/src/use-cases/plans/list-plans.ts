@@ -3,10 +3,10 @@ import type { PlansRepository } from '../../repositories/prisma/Iprisma/plans-re
 import { requirePlatformAdmin } from '../platform/require-platform-admin.js'
 
 export class ListPlansUseCase {
-  constructor(private repository: Pick<PlansRepository, 'plans'>) {}
+  constructor(private repository: Pick<PlansRepository, 'plans' | 'plan'>) {}
 
-  execute(actor: Actor) {
+  execute(actor: Actor, id?: string) {
     requirePlatformAdmin(actor)
-    return this.repository.plans()
+    return id ? this.repository.plan(id) : this.repository.plans()
   }
 }

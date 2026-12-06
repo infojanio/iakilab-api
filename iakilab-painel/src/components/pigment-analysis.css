@@ -1,0 +1,21 @@
+.pigment-grid th[scope="row"] {
+  min-width: 12rem;
+}
+
+.pigment-grid td {
+  min-width: 11rem;
+  vertical-align: top;
+}
+
+.pigment-grid input[inputmode="decimal"] {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #b9c6bd;
+  border-radius: 0.35rem;
+}
+
+.pigment-grid label {
+  display: block;
+  margin-bottom: 0.4rem;
+}

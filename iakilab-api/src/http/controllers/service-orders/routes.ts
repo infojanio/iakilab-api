@@ -1,3 +1,4 @@
+import { pigmentAnalysis } from '../samples/pigment-analysis.js'
 import type { FastifyInstance } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
 import type { makeLaboratoryUseCases } from '../../../use-cases/_factories/make-laboratory-use-cases.js'
@@ -19,6 +20,11 @@ export async function serviceOrderRoutes(
   const secure = { preHandler: verifyJWT(auth) }
   app.get('/service-orders', secure, listServiceOrders(operations.listServiceOrders))
   app.post('/service-orders', secure, createServiceOrder(operations.createServiceOrder))
+  if (operations.pigmentAnalysis) {
+    const path = '/service-orders/:id/pigment-analysis'
+    app.get(path, secure, pigmentAnalysis(operations.pigmentAnalysis, 'order'))
+    app.post(path, secure, pigmentAnalysis(operations.pigmentAnalysis, 'batch'))
+  }
   app.get('/service-orders/:id', secure, getServiceOrder(operations.getServiceOrder))
   app.post(
     '/service-orders/:id/visit/complete',

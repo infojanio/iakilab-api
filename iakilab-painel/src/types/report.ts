@@ -35,6 +35,6 @@ export type SampleDTO = {
  receivedByName?:string|null; arrivalCondition?:string|null; inspectionReason?:string|null
  analysisStartedAt?:string|null; analysisResult?:string|null
 }
-export type LaboratoryDTO = {id:string; name:string; document:string; responsible:string; planId:string; subscriptionStatus:string;active?:boolean}
-export type PlanDTO = {id:string; name:string; price:number; users:number; reports:number; storageGB:number; features:string[];active?:boolean}
-export type SubscriptionDTO = {id:string; laboratoryId:string; planId:string; startsAt:string; expiresAt:string; status:string; autoRenew:boolean}
+export type LaboratoryDTO = {city?:string|null; phone?:string|null; avatarUrl?:string|null; id:string; name:string; document:string; responsible:string; planId:string; subscriptionStatus:string;active?:boolean}
+export type PlanDTO = {id:string; name:string; price:number; durationDays?:number; users:number|null; reports:number|null; storageGB:number|null; storageBytes?:string|null; features:string[];active?:boolean}
+export type SubscriptionDTO = {id:string; laboratoryId:string; planId:string; startsAt:string; expiresAt:string; status:string; autoRenew:boolean; situation?:string; cancelAtPeriodEnd?:boolean}

@@ -1,3 +1,5 @@
+import { pigmentAnalysis } from './pigment-analysis.js'
+import { soilAnalysis } from './soil-analysis.js'
 import type { FastifyInstance } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
 import type { makeLaboratoryUseCases } from '../../../use-cases/_factories/make-laboratory-use-cases.js'
@@ -25,6 +27,21 @@ export async function samplesRoutes(
   app.post('/samples/:id/inspection', secure, inspectSample(service.inspectSample))
   app.post('/samples/:id/analysis/start', secure, startSampleAnalysis(service.startSampleAnalysis))
   app.post('/samples/:id/analysis/result', secure, saveSampleAnalysis(service.saveSampleAnalysis))
+  app.patch('/samples/:id/analysis/result', secure, saveSampleAnalysis(service.saveSampleAnalysis, 'correct'))
+  if (service.pigmentAnalysis) {
+    const path = '/samples/:id/pigment-analysis'
+    app.get(path, secure, pigmentAnalysis(service.pigmentAnalysis, 'get'))
+    app.post(path, secure, pigmentAnalysis(service.pigmentAnalysis, 'change'))
+    app.post(path + '/preview', secure, pigmentAnalysis(service.pigmentAnalysis, 'preview'))
+    app.get(path + '/versions/:version/pdf', secure, pigmentAnalysis(service.pigmentAnalysis, 'pdf'))
+  }
+  if (service.soilAnalysis) {
+    const path = '/samples/:id/soil-analysis'
+    app.get(path, secure, soilAnalysis(service.soilAnalysis, 'get'))
+    app.post(path, secure, soilAnalysis(service.soilAnalysis, 'change'))
+    app.post(path + '/preview', secure, soilAnalysis(service.soilAnalysis, 'preview'))
+    app.get(path + '/versions/:version/pdf', secure, soilAnalysis(service.soilAnalysis, 'pdf'))
+  }
   app.patch('/samples/:id', secure, updateSample(service.updateSample))
   app.delete('/samples/:id', secure, archiveSample(service.archiveSample))
 }

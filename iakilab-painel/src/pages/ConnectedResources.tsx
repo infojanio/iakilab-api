@@ -1,3 +1,6 @@
+import { SubscriptionRowActions } from '../components/SubscriptionRowActions'
+import { SubscriptionIndicators } from '../components/SubscriptionIndicators'
+import { LaboratoryImages } from '../components/LaboratoryImages'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Printer } from 'lucide-react'
@@ -14,6 +17,7 @@ import { samplesService } from '../services/resources'
 import { SampleLabels } from '../components/SampleLabels'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, request } from '../services/api'
+import { laboratoryProfileFields, laboratoryProfilePayload, periodEnd, subscriptionLabels } from './platform-catalog'
 import { date } from '../data/demo'
 import type {
   ClientDTO,
@@ -29,7 +33,7 @@ type Resource =
   | 'laboratories'
   | 'plans'
   | 'subscriptions'
-type Field = { key: string; label: string; type?: string; optional?: boolean }
+type Field = { key: string; label: string; type?: string; optional?: boolean; min?: number; max?: number; maxLength?: number }
 const configs: Record<
   Resource,
   { title: string; columns: string[]; fields: Field[] }
@@ -52,11 +56,12 @@ const configs: Record<
   },
   laboratories: {
     title: 'Laboratórios',
-    columns: ['Laboratório', 'Documento', 'Plano', 'Assinatura'],
+    columns: ['Laboratório', 'CNPJ', 'Cidade', 'Telefone', 'Cadastro', 'Plano', 'Assinatura'],
     fields: [
       { key: 'name', label: 'Nome do laboratório' },
       { key: 'slug', label: 'Identificador (ex. labmoura)' },
-      { key: 'document', label: 'Documento', optional: true },
+      { key: 'document', label: 'CPF / CNPJ', optional: true },
+      ...laboratoryProfileFields.map((field) => ({ ...field, optional: true })),
     ],
   },
   plans: {
@@ -64,6 +69,7 @@ const configs: Record<
     columns: [
       'Plano',
       'Preço (R$)',
+      'Duração',
       'Usuários',
       'Laudos',
       'Armazenamento (GB)',
@@ -72,6 +78,7 @@ const configs: Record<
     fields: [
       { key: 'name', label: 'Nome' },
       { key: 'price', label: 'Preço (R$)', type: 'number' },
+      { key: 'durationDays', label: 'Duração (dias)', type: 'number', min: 1, max: 36500 },
       { key: 'users', label: 'Limite de usuários', type: 'number' },
       { key: 'reports', label: 'Limite de laudos', type: 'number' },
       { key: 'storageGB', label: 'Armazenamento (GB)', type: 'number' },
@@ -119,6 +126,10 @@ function ResourceTable({ resource }: { resource: Resource }) {
   const [labs, setLabs] = useState<LaboratoryDTO[]>([])
   const [plans, setPlans] = useState<PlanDTO[]>([])
   const [editor, setEditor] = useState<Row | 'new' | null>(null)
+  const [unlimitedLimits, setUnlimitedLimits] = useState<string[]>([])
+  const [planDetail, setPlanDetail] = useState<PlanDTO>()
+  const [initialAdmin, setInitialAdmin] = useState(false)
+  const [initialPlan, setInitialPlan] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [loadError, setLoadError] = useState('')
   const [formError, setFormError] = useState('')
@@ -126,6 +137,12 @@ function ResourceTable({ resource }: { resource: Resource }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [sampleCode, setSampleCode] = useState('')
+  const [catalogSearch, setCatalogSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [planFilter, setPlanFilter] = useState('')
+  const [planForNewPeriod, setPlanForNewPeriod] = useState('')
+  const [periodStart, setPeriodStart] = useState('')
+  const [periodExpiry, setPeriodExpiry] = useState('')
   const [selectedSamples, setSelectedSamples] = useState<string[]>([])
   const [printIds, setPrintIds] = useState<string[]>()
   useEffect(() => {
@@ -164,39 +181,41 @@ function ResourceTable({ resource }: { resource: Resource }) {
       active = false
     }
   }, [path, scope, resource, refresh, isSamples])
+  const subscriptions = rows.filter((row): row is SubscriptionDTO => 'startsAt' in row)
+  const subscriptionState = (row: SubscriptionDTO) => {
+    const state = row.situation ?? row.status
+    if (state === 'CANCELLED') return 'CANCELED'
+    if (state === 'ACTIVE' || state === 'CURRENT') return row.cancelAtPeriodEnd ? 'CANCEL_PENDING' : 'CURRENT'
+    return state
+  }
+
+
   function cells(row: Row): string[] {
     if ('subscriptionStatus' in row)
       return [
-        row.name,
-        row.document || '—',
+        row.name, row.document || '—', row.city || '—', row.phone || '—',
+        row.active === false ? 'Suspenso' : 'Ativo',
         plans.find((p) => p.id === row.planId)?.name || '—',
-        row.subscriptionStatus,
+        subscriptionLabels[row.subscriptionStatus] ?? row.subscriptionStatus,
       ]
     if ('startsAt' in row) {
-      const now = Date.now()
-      const status =
-        row.status === 'ACTIVE'
-          ? now < Date.parse(row.startsAt)
-            ? 'Programada'
-            : now >= Date.parse(row.expiresAt)
-              ? 'Vencida'
-              : 'Ativa'
-          : row.status
+      const status = subscriptionState(row)
       return [
         labs.find((l) => l.id === row.laboratoryId)?.name || row.laboratoryId,
         plans.find((p) => p.id === row.planId)?.name || row.planId,
         date(row.startsAt),
         date(row.expiresAt),
-        status,
+        subscriptionLabels[status] ?? status,
       ]
     }
     if ('price' in row)
       return [
         row.name,
         row.price.toFixed(2),
-        String(row.users),
-        String(row.reports),
-        String(row.storageGB),
+        (row.durationDays ?? 30) + ' dias',
+        row.users == null ? 'Ilimitado' : String(row.users),
+        row.reports == null ? 'Ilimitado' : String(row.reports),
+        row.storageGB == null ? 'Ilimitado' : String(row.storageGB),
         row.active ? 'Ativo' : 'Inativo',
       ]
     if ('collectedAt' in row)
@@ -209,9 +228,26 @@ function ResourceTable({ resource }: { resource: Resource }) {
       ]
     return [row.name, row.document || '—', row.email || row.phone || '—']
   }
+  function setNewPeriodPlan(id: string) {
+    setPlanForNewPeriod(id)
+    if (periodStart) setPeriodExpiry(periodEnd(periodStart, plans.find((plan) => plan.id === id)?.durationDays ?? 30))
+  }
+
+  function setNewPeriodStart(start: string) {
+    setPeriodStart(start)
+    if (planForNewPeriod) setPeriodExpiry(periodEnd(start, plans.find((plan) => plan.id === planForNewPeriod)?.durationDays ?? 30))
+  }
+
   function open(row: Row | 'new') {
     setFormError('')
     setSuccess('')
+    setInitialAdmin(false)
+    setInitialPlan(false)
+    setPlanForNewPeriod('')
+    setPeriodStart('')
+    setPeriodExpiry('')
+    setUnlimitedLimits(row !== 'new' && 'price' in row
+      ? (['users', 'reports', 'storageGB'] as const).filter((key) => row[key] === null) : [])
     setEditor(row)
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -224,17 +260,34 @@ function ResourceTable({ resource }: { resource: Resource }) {
         String(form.get(field.key) ?? '').trim(),
       ]),
     )
-    if (resource === 'laboratories' && !payload.document)
-      delete payload.document
+    if (resource === 'laboratories') {
+      Object.assign(payload, laboratoryProfilePayload(form), { active: form.has('laboratoryActive') })
+      if (!payload.document) delete payload.document
+      if (initialAdmin) payload.admin = { name: form.get('adminName'), email: form.get('adminEmail') }
+      if (initialPlan) payload.subscription = {
+        planId: form.get('initialPlanId'), startsAt: form.get('initialStartsAt'), expiresAt: form.get('initialExpiresAt'),
+      }
+    }
     if (resource === 'plans') {
-      for (const key of ['users', 'reports', 'storageGB'])
+      for (const key of ['durationDays', 'users', 'reports', 'storageGB'])
         payload[key] = Number(payload[key])
+      const existing = editor !== 'new' && 'price' in editor ? editor : undefined
+      if (existing?.storageBytes && payload.storageGB === existing.storageGB) {
+        payload.storageBytes = existing.storageBytes
+        delete payload.storageGB
+      }
+      for (const key of unlimitedLimits) {
+        if (key === 'storageGB') {
+          delete payload.storageGB
+          payload.storageBytes = null
+        } else payload[key] = null
+      }
       payload.active = form.has('active')
     }
     setSaving(true)
     setFormError('')
     try {
-      await request(
+      const result = await request<{ firstAccess?: string }>(
         path +
           (editor === 'new' ? '' : '/' + encodeURIComponent(editor.id)) +
           scope,
@@ -244,7 +297,9 @@ function ResourceTable({ resource }: { resource: Resource }) {
         },
       )
       setEditor(null)
-      setSuccess('Registro salvo.')
+      setSuccess(result?.firstAccess === 'FAILED'
+        ? 'Laboratório cadastrado. Abra o detalhe para reenviar o link ao administrador.'
+        : 'Registro salvo.')
       setRefresh((value) => value + 1)
     } catch (error) {
       setFormError(
@@ -263,6 +318,22 @@ function ResourceTable({ resource }: { resource: Resource }) {
       resource === 'clients' ||
       resource === 'samples') &&
     canCreate
+  const catalog = resource === 'laboratories' || resource === 'subscriptions' || resource === 'plans'
+  const catalogTerm = catalogSearch.trim().toLocaleLowerCase('pt-BR')
+  function matchesCatalog(row: Row) {
+    if (!catalog) return true
+    const lab = 'startsAt' in row ? labs.find(({ id }) => id === row.laboratoryId)
+      : 'subscriptionStatus' in row ? row : undefined
+    const status = 'startsAt' in row ? subscriptionState(row)
+      : ('active' in row && row.active === false) ? 'INACTIVE' : 'ACTIVE'
+    const searchValues = [...cells(row), lab?.city, lab?.document, lab?.phone].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR')
+    const documentDigits = lab?.document?.replace(/\D/g, '')
+    const normalizedTerm = catalogTerm.replace(/\D/g, '')
+    const matchDocument = normalizedTerm.length > 0 && /^[\d./ -]+$/.test(catalogTerm) && documentDigits?.includes(normalizedTerm)
+    return (searchValues.includes(catalogTerm) || matchDocument) &&
+      (!statusFilter || status === statusFilter) &&
+      (!planFilter || ('planId' in row && row.planId === planFilter))
+  }
   const search = sampleCode.trim().toLowerCase()
   const visibleRows = isSamples ? rows.filter(row => {
     if (!('collectedAt' in row) || (search && !row.identification.toLowerCase().includes(search))) return false
@@ -273,7 +344,7 @@ function ResourceTable({ resource }: { resource: Resource }) {
       case 'recoleta': return row.inspectionDecision === 'REJECTED' && !row.recollectionResolvedAt
       default: return true
     }
-  }) : rows
+  }) : rows.filter(matchesCatalog)
   return (
     <>
       <Heading
@@ -282,13 +353,36 @@ function ResourceTable({ resource }: { resource: Resource }) {
         action={
           canCreate && (
             <button className="button primary" onClick={() => open('new')}>
-              Novo cadastro
+              {resource === 'laboratories' ? 'Novo laboratório' : resource === 'plans' ? 'Novo plano' : resource === 'subscriptions' ? 'Nova assinatura' : 'Novo cadastro'}
             </button>
           )
         }
       />
       {success && <p role="status">{success}</p>}
+      {resource === 'subscriptions' && !loading && !loadError && <SubscriptionIndicators
+        laboratories={labs.length}
+        active={subscriptions.filter((row) => ['CURRENT', 'ACTIVE', 'CANCEL_PENDING'].includes(subscriptionState(row))).length}
+        canceled={subscriptions.filter((row) => subscriptionState(row) === 'CANCELED').length}
+        expired={subscriptions.filter((row) => subscriptionState(row) === 'EXPIRED').length}
+      />}
       <Panel>
+        {catalog && <div className="filters">
+          <SearchBox value={catalogSearch} onChange={setCatalogSearch} placeholder={
+            resource === 'plans' ? 'Buscar plano' : 'Buscar laboratório, cidade ou CNPJ'
+          }/>
+          <label className="field">Situação<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <option value="">Todas</option>
+            {resource === 'subscriptions'
+              ? ['CURRENT', 'CANCEL_PENDING', 'SCHEDULED', 'CANCELED', 'EXPIRED', 'LIMIT_EXCEEDED', 'TRIALING'].map((key) =>
+                <option key={key} value={key}>{subscriptionLabels[key]}</option>)
+              : <><option value="ACTIVE">Ativo</option><option value="INACTIVE">Inativo</option></>}
+          </select></label>
+          {resource === 'subscriptions' && <label className="field">Plano<select value={planFilter}
+            onChange={(event) => setPlanFilter(event.target.value)}>
+            <option value="">Todos os planos</option>
+            {plans.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select></label>}
+        </div>}
         {isSamples && (
           <div className="filters">
             <SearchBox
@@ -356,7 +450,7 @@ function ResourceTable({ resource }: { resource: Resource }) {
                   {columns.map((column) => (
                     <th key={column}>{column}</th>
                   ))}
-                  {editable && <th>Ações</th>}
+                  {(editable || resource === 'subscriptions' || resource === 'laboratories') && <th>Ações</th>}
                 </tr>
               </thead>
               <tbody>
@@ -383,18 +477,27 @@ function ResourceTable({ resource }: { resource: Resource }) {
                     )}
                     {cells(row).map((cell, i) => (
                       <td key={columns[i]}>
-                        {isSamples && i === 0 ? (
+                        {(isSamples || resource === 'laboratories') && i === 0 ? (
                           <Link
                             className="report-id"
-                            to={base + '/samples/' + encodeURIComponent(row.id)}
+                            to={base + path + '/' + encodeURIComponent(row.id)}
                           >
+                            {'subscriptionStatus' in row && row.avatarUrl && <img className="avatar" src={row.avatarUrl} alt="" loading="lazy"/>}
                             {cell}
                           </Link>
-                        ) : (
-                          cell
-                        )}
+                        ) : resource === 'plans' && i === 0 && 'price' in row ? (
+                          <button type="button" className="text-button" onClick={() => setPlanDetail(row)}>{cell}</button>
+                        ) : cell}
                       </td>
                     ))}
+                    {'subscriptionStatus' in row && <td>
+                      <Link className="button small" to={base + '/laboratories/' + row.id}>Gerenciar cadastro</Link>
+                    </td>}
+                    {'startsAt' in row && <td>
+                      <SubscriptionRowActions subscription={row} plans={plans}
+                        laboratory={labs.find(({ id }) => id === row.laboratoryId)?.name ?? row.laboratoryId}
+                        onSaved={(message) => { setSuccess(message); setRefresh((value) => value + 1) }}/>
+                    </td>}
                     {editable && (
                       <td>
                         <button
@@ -431,6 +534,18 @@ function ResourceTable({ resource }: { resource: Resource }) {
           }}
         />
       )}
+      {planDetail && (
+        <Modal title={planDetail.name} onClose={() => setPlanDetail(undefined)}>
+          <p>Oferta {planDetail.active === false ? 'inativa' : 'ativa'}</p>
+          <dl>
+            <dt>Preço</dt><dd>R$ {planDetail.price.toFixed(2)}</dd>
+            <dt>Duração</dt><dd>{planDetail.durationDays ?? 30} dias</dd>
+            <dt>Usuários</dt><dd>{planDetail.users ?? 'Ilimitado'}</dd>
+            <dt>Laudos</dt><dd>{planDetail.reports ?? 'Ilimitado'}</dd>
+            <dt>Armazenamento</dt><dd>{planDetail.storageBytes ? BigInt(planDetail.storageBytes).toLocaleString('pt-BR') + ' bytes' : planDetail.storageGB == null ? 'Ilimitado' : planDetail.storageGB + ' GB'}</dd>
+          </dl>
+        </Modal>
+      )}
       {!isSamples && editor && (
         <Modal
           title={editor === 'new' ? 'Novo cadastro' : 'Editar cadastro'}
@@ -452,7 +567,7 @@ function ResourceTable({ resource }: { resource: Resource }) {
                     ? current.join('\n')
                     : field.type === 'date'
                       ? String(current ?? '').slice(0, 10)
-                      : String(current ?? '')
+                      : String(current ?? (field.key === 'durationDays' ? 30 : ''))
                   const options =
                     resource === 'subscriptions'
                       ? field.key === 'laboratoryId'
@@ -462,10 +577,13 @@ function ResourceTable({ resource }: { resource: Resource }) {
                           : null
                       : null
                   return (
-                    <label className="field" key={field.key}>
+                    <div key={field.key}>
+                    <label className="field">
                       {field.label}
                       {options ? (
-                        <select name={field.key} required defaultValue="">
+                        <select name={field.key} required defaultValue="" onChange={field.key === 'planId' ? (event) => {
+                          setNewPeriodPlan(event.target.value)
+                        } : undefined}>
                           <option value="">Selecione</option>
                           {options
                             .filter((option) => option.active !== false)
@@ -478,16 +596,50 @@ function ResourceTable({ resource }: { resource: Resource }) {
                       ) : (
                         <input
                           name={field.key}
-                          required={!field.optional}
+                          required={!field.optional && !unlimitedLimits.includes(field.key)}
+                          disabled={unlimitedLimits.includes(field.key)}
                           type={field.type || 'text'}
-                          min={field.type === 'number' ? 0 : undefined}
-                          step={field.key === 'price' ? '0.01' : undefined}
-                          defaultValue={initial}
+                          min={field.min ?? (field.type === 'number' ? 0 : undefined)}
+                          max={field.max}
+                          maxLength={field.maxLength}
+                          {...(resource === 'subscriptions' && field.type === 'date' ? field.key === 'startsAt'
+                            ? { value: periodStart, onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                              setNewPeriodStart(event.target.value)
+                            } }
+                            : { value: periodExpiry, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPeriodExpiry(event.target.value) }
+                            : { defaultValue: initial })}
+                          step={field.key === 'price' ? '0.01' : ['storageGB', 'latitude', 'longitude'].includes(field.key) ? 'any' : undefined}
                         />
                       )}
                     </label>
+                    {resource === 'plans' && ['users', 'reports', 'storageGB'].includes(field.key) && (
+                      <label><input type="checkbox" checked={unlimitedLimits.includes(field.key)}
+                        onChange={(event) => setUnlimitedLimits((limits) => event.target.checked
+                          ? [...limits, field.key] : limits.filter((key) => key !== field.key))}/>
+                        Ilimitado
+                      </label>
+                    )}
+                    </div>
                   )
                 })}
+                {resource === 'laboratories' && editor === 'new' && <>
+                  <LaboratoryImages/>
+                  <label><input type="checkbox" name="laboratoryActive" defaultChecked/> Cadastro ativo</label>
+                  <label><input type="checkbox" checked={initialAdmin} onChange={(event) => setInitialAdmin(event.target.checked)}/> Incluir ADMIN inicial</label>
+                  {initialAdmin && <>
+                    <label className="field">Nome do administrador<input name="adminName" required maxLength={200}/></label>
+                    <label className="field">E-mail do administrador<input name="adminEmail" type="email" required/></label>
+                  </>}
+                  <label><input type="checkbox" checked={initialPlan} onChange={(event) => setInitialPlan(event.target.checked)}/> Incluir plano inicial</label>
+                  {initialPlan && <>
+                    <label className="field">Plano<select name="initialPlanId" value={planForNewPeriod} onChange={(event) => setNewPeriodPlan(event.target.value)} required>
+                      <option value="">Selecione</option>
+                      {plans.filter(({ active }) => active !== false).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                    </select></label>
+                    <label className="field">Início<input name="initialStartsAt" type="date" required value={periodStart} onChange={(event) => setNewPeriodStart(event.target.value)}/></label>
+                    <label className="field">Vencimento<input name="initialExpiresAt" type="date" required value={periodExpiry} onChange={(event) => setPeriodExpiry(event.target.value)}/></label>
+                  </>}
+                </>}
                 {resource === 'plans' && (
                   <label>
                     <input
@@ -497,7 +649,7 @@ function ResourceTable({ resource }: { resource: Resource }) {
                         editor === 'new' || (editor as PlanDTO).active !== false
                       }
                     />{' '}
-                    Plano ativo
+                    Disponível para novas contratações
                   </label>
                 )}
               </div>

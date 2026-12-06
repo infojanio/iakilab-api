@@ -18,6 +18,8 @@ export class ForgotPasswordUseCase {
       const raw = token()
       await this.repo.createReset(u.id, digest(raw), new Date(Date.now() + 15 * 60000))
       await this.mailer.sendRecovery(email, raw)
+      return true
     }
+    return false
   }
 }

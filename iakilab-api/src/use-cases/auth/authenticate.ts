@@ -8,6 +8,12 @@ const { compare } = bcrypt
 
 import type { AuthService } from './auth-service.js'
 
+export class LaboratorySelectionRequired extends AppError {
+  constructor(readonly laboratories: { id: string; name: string }[]) {
+    super(409, 'LABORATORY_SELECTION_REQUIRED')
+  }
+}
+
 export class AuthenticateUseCase {
   constructor(
     private auth: AuthService,
@@ -29,7 +35,11 @@ export class AuthenticateUseCase {
     if (user.globalRole !== 'SUPER_ADMIN') {
       if (!selected) {
         if (memberships.length === 0) throw forbidden()
-        if (memberships.length > 1) throw new AppError(409, 'LABORATORY_SELECTION_REQUIRED')
+        if (memberships.length > 1) {
+          throw new LaboratorySelectionRequired(memberships.map((membership) => ({
+            id: membership.laboratoryId, name: membership.laboratory.name,
+          })))
+        }
         selected = memberships[0].laboratoryId
       }
       if (!memberships.some((m) => m.laboratoryId === selected)) throw forbidden()

@@ -1,3 +1,4 @@
+import { analysisWorklistRoutes } from './http/controllers/analysis-worklists/routes.js'
 import type { ManageCollectionPreparationUseCase } from './use-cases/collection-routes/manage-collection-preparation.js'
 import type { ManageFieldOperationsUseCase } from './use-cases/collection-routes/manage-field-operations.js'
 import type { ManageCollectionPlanningUseCase } from './use-cases/collection-routes/manage-collection-planning.js'
@@ -113,6 +114,7 @@ export async function buildApp(
   if (services.issuance) await reportIssuanceRoutes(app, auth, services.issuance)
   if (services.collections) await collectionRoutes(app, auth, services.collections, services.collectionPlanning, services.fieldOperations, services.collectionPreparation)
   if (services.laboratory) {
+    if (services.laboratory.analysisWorklists) await analysisWorklistRoutes(app, auth, services.laboratory.analysisWorklists)
     await clientsRoutes(app, auth, services.laboratory.clients)
     await samplesRoutes(app, auth, services.laboratory.samples)
     if (services.laboratory.orders) await serviceOrderRoutes(app, auth, services.laboratory.orders)

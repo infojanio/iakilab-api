@@ -84,6 +84,7 @@ function ScheduleContent({base,lab,canConfigure}:{base:string; lab?:string;canCo
  const visibleRoutes=day?routes?.filter(route=>route.plannedDate.slice(0,10)===day):routes
  return <>
   {preparing && <PreparationCatalog lab={lab} canConfigure={canConfigure} onClose={()=>setPreparing(false)}/>}
+  {orderId&&<Link className="back-link" to={base+'/service-orders/'+orderId}>Voltar à ordem de serviço</Link>}
   <Heading title="Cronograma de coletas" description="Planeje as coletas e acompanhe as rotas em campo."
    action={<div className="collection-actions">
     <button className="button" onClick={()=>setPreparing(true)}>Aparelhos, calibração e preparo de frascos</button>
@@ -289,6 +290,9 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
   {error&&<p role="alert" className="error">{error}</p>}
   {!route&&!error&&<p role="status">Carregando rota…</p>}
   {route&&<>
+   {orderPath&&route.stops.some(stop=>stop.plannedBottles.some(({sample,collected})=>
+    sample.active!==false&&!sample.serviceOrderId&&(collected||stop.outcome===null)))&&
+    <Link className="button" to={orderPath+'?vincularRota='+encodeURIComponent(route.id)}>Voltar à OS e selecionar amostras</Link>}
    <Panel title="Próxima ação">
     {!route.dispatchedAt ?
      <button className="button primary" onClick={()=>setEdit({kind:'dispatch'})}>Registrar saída</button>

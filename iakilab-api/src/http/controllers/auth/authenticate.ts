@@ -1,5 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import type { AuthenticateUseCase } from '../../../use-cases/auth/authenticate.js'
+import { LaboratorySelectionRequired, type AuthenticateUseCase } from '../../../use-cases/auth/authenticate.js'
 import type { SessionResponse } from './session-cookie.js'
 import { email } from './credentials.js'
 import { z } from 'zod'
@@ -18,6 +18,11 @@ export function authenticate(useCase: AuthenticateUseCase, send: SessionResponse
       })
       .strict()
       .parse(req.body)
-    return send(reply, await useCase.execute(b.email, b.password, b.laboratoryId))
+    try {
+      return send(reply, await useCase.execute(b.email, b.password, b.laboratoryId))
+    } catch (error) {
+      if (!(error instanceof LaboratorySelectionRequired)) throw error
+      return reply.status(error.status).send({ code: error.code, message: error.code, laboratories: error.laboratories })
+    }
   }
 }

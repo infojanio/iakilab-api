@@ -7,7 +7,7 @@ import { ApiError, SECURE_API_ENABLED, setAccessToken, setSessionRenewal } from 
 type SessionProblem = { message: string; retryAt?: number }
 const AuthContext = createContext<{
  user: User | null; isAuthenticated: boolean; isLoading: boolean; sessionProblem?: SessionProblem
- signIn: (email: string, password: string) => Promise<void>; signOut: () => Promise<void>; refreshSession: () => Promise<void>
+ signIn: (email: string, password: string, laboratoryId?: string) => Promise<void>; signOut: () => Promise<void>; refreshSession: () => Promise<void>
 } | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -57,9 +57,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
  }, [renew, refreshSession, updateUser])
 
- async function signIn(email: string, password: string) {
+ async function signIn(email: string, password: string, laboratoryId?: string) {
   setLoading(true)
-  try { updateUser(await authService.login(email, password)); setSessionProblem(undefined) }
+  try { updateUser(await authService.login(email, password, laboratoryId)); setSessionProblem(undefined) }
   finally { setLoading(false) }
  }
 

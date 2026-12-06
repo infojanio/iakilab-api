@@ -1,18 +1,23 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight } from 'lucide-react'
+import { isPigmentSample } from '../services/pigment-analysis'
+import { PigmentAnalysis } from '../components/PigmentAnalysis'
+import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
 import './service-orders.css'
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Heading, Modal, Panel, SearchBox, usePaths } from '../components/common'
+import { OrderReportSamples } from '../components/OrderReportSamples'
+import { OrderRouteSamples } from '../components/OrderRouteSamples'
+import { collectionRoutesService } from '../services/collection-routes'
 import { SampleForm } from '../components/SampleForm'
 import { date } from '../data/demo'
-import type { ClientDTO, SampleDTO } from '../types/report'
+import type { ClientDTO } from '../types/report'
 import { ApiError } from '../services/api'
 import { SampleLabels } from '../components/SampleLabels'
 import { inspectionLabels } from '../components/SampleInspection'
 import { useAuth } from '../context/AuthContext'
 import { clientsService, samplesService } from '../services/resources'
 import { reportsService } from '../services/reports'
-import { ordersService, sampleOriginLabels, type SampleOrigin, type ServiceOrderSummary, type ServiceOrderDetail, type OrderNextStep, type OrderReport } from '../services/service-orders'
+import { ordersService, sampleOriginLabels, type SampleOrigin, type ServiceOrderSummary, type ServiceOrderDetail, type OrderNextStep, type OrderReport, type OrderSample, type OrderCollectionRoute } from '../services/service-orders'
 
 const stepLabels: Record<OrderNextStep, string> = {
  REGISTER_SAMPLES: 'Cadastrar ou vincular amostras',
@@ -25,6 +30,34 @@ const stepLabels: Record<OrderNextStep, string> = {
  REVIEW_REPORT: 'Revisar laudo',
  ISSUE_REPORT: 'Emitir e assinar laudo',
  COMPLETED: 'Fluxo concluído',
+}
+
+const statusLabels: Record<OrderNextStep, string> = {
+ REGISTER_SAMPLES: 'Aguardando cadastro de amostras',
+ COMPLETE_VISIT: 'Visita em aberto',
+ RECEIVE_SAMPLES: 'Aguardando recebimento',
+ REVIEW_RECOLLECTION: 'Recoleta pendente',
+ ANALYZE_SAMPLES: 'Análises pendentes',
+ LINK_REPORT: 'Aguardando vínculo de laudo',
+ PREPARE_REPORT: 'Laudo em preparação',
+ REVIEW_REPORT: 'Laudo em revisão',
+ ISSUE_REPORT: 'Aguardando emissão e assinatura',
+ COMPLETED: 'Concluída',
+}
+
+const orderStages = ['Cliente', 'Serviço e coleta', 'Recebimento', 'Análise', 'Laudos']
+
+const stageByTask: Record<OrderNextStep, number> = {
+ REGISTER_SAMPLES: 1,
+ COMPLETE_VISIT: 1,
+ RECEIVE_SAMPLES: 2,
+ REVIEW_RECOLLECTION: 2,
+ ANALYZE_SAMPLES: 3,
+ LINK_REPORT: 4,
+ PREPARE_REPORT: 4,
+ REVIEW_REPORT: 4,
+ ISSUE_REPORT: 4,
+ COMPLETED: 4,
 }
 
 const reportLabels: Record<OrderReport['stage'], string> = {
@@ -47,54 +80,19 @@ export function ServiceOrders() {
 }
 
 function ServiceOrdersContent({base,laboratoryId}:{base:string; laboratoryId?:string}) {
- const navigate=useNavigate()
  const [orders,setOrders]=useState<ServiceOrderSummary[]>()
- const [error,setError]=useState('')
- const [busy,setBusy]=useState(false)
- const [creatingOrder,setCreatingOrder]=useState(false)
  const [status,setStatus]=useState('all')
  const [listError,setListError]=useState('')
- const [recipient,setRecipient]=useState<'client'|'unit'>('client')
- const [clients,setClients]=useState<ClientDTO[]>()
- const [clientError,setClientError]=useState('')
- const [clientRetry,setClientRetry]=useState(0)
  useEffect(()=>{
   let active=true
   ordersService.list(laboratoryId).then(value=>{if(active)setOrders(value)})
    .catch(error=>{if(active)setListError(error.message)})
   return()=>{active=false}
  },[laboratoryId])
- useEffect(()=>{
-  let active=true
-  clientsService.list(laboratoryId).then(value=>{if(active)setClients(value)})
-   .catch(error=>{if(active)setClientError(error.message)})
-  return()=>{active=false}
- },[laboratoryId,clientRetry])
- async function create(event:FormEvent<HTMLFormElement>){
-  event.preventDefault()
-  if(busy)return
-  setError('')
-  setBusy(true)
-  const form = new FormData(event.currentTarget)
-  const value = (name: string) => String(form.get(name) ?? '').trim()
-  try {
-   const order = await ordersService.create({
-    ...(recipient==='client' ? { clientId: value('clientId') } : { internalUnit: value('internalUnit') }),
-    requestedService: value('requestedService'),
-    sampleOrigin: value('sampleOrigin') as SampleOrigin,
-    deliveryDueDate: value('deliveryDueDate') || undefined,
-   },laboratoryId)
-   navigate(base+'/service-orders/'+order.id)
-  } catch(error) {
-   setError(error instanceof ApiError && error.status===409
-    ? 'Houve um conflito ao criar a ordem. Tente novamente.'
-    : error instanceof Error ? error.message : 'Não foi possível criar a OS.')
-  } finally { setBusy(false) }
- }
  const visible=orders?.filter(order=>status==='all'||(order.nextStep==='COMPLETED')===(status==='completed'))
  return <>
   <Heading title="Ordens de serviço" description="Acompanhe a situação e a próxima tarefa de cada ordem."
-   action={<button className="button primary" onClick={()=>{setError('');setRecipient('client');setCreatingOrder(true)}}>Nova OS</button>}/>
+   action={<Link className="button primary" to={base+'/service-orders/new'}>Nova OS</Link>}/>
   <Panel title="Ordens cadastradas">
    {orders&&<div className="order-filters" role="group" aria-label="Filtrar por situação">
     {[
@@ -116,7 +114,7 @@ function ServiceOrdersContent({base,laboratoryId}:{base:string; laboratoryId?:st
       {order.requestedService&&<p>{order.requestedService}</p>}
       <dl className="order-list-info">
        <div><dt>Prazo acordado</dt><dd>{order.deliveryDueDate?date(order.deliveryDueDate):'Sem prazo'}</dd></div>
-       <div><dt>Visita</dt><dd>{order.visitCompletedAt?'Encerrada':'Em aberto'}</dd></div>
+       <div><dt>Visita</dt><dd>{order.visitCompletedAt?'Encerrada':order.sampleOrigin==='EXTERNAL_DELIVERY'?'Não se aplica':'Em aberto'}</dd></div>
        {order.nextStep!=='COMPLETED'&&<div className="order-list-next"><dt>Próxima tarefa</dt><dd>{stepLabels[order.nextStep]}</dd></div>}
       </dl>
       <Link className="button small order-details-link" aria-label={'Ver detalhes da OS '+order.number} to={base+'/service-orders/'+order.id}>
@@ -125,39 +123,145 @@ function ServiceOrdersContent({base,laboratoryId}:{base:string; laboratoryId?:st
      </li>)}
     </ul> : <p>{orders?.length?'Nenhuma ordem nesta situação.':'Nenhuma ordem de serviço cadastrada.'}</p>}
   </Panel>
-  {creatingOrder&&<Modal title="Nova ordem de serviço" onClose={()=>{if(!busy)setCreatingOrder(false)}}>
-   <form className="report-form" onSubmit={create}>
+ </>
+}
+
+function OrderStages({stage,completedThrough,stagesRef}:{
+ stage:number; completedThrough:number; stagesRef:Ref<HTMLDivElement>
+}) {
+ return <div ref={stagesRef} className="form-stages order-stages" role="group" aria-label="Etapas da ordem de serviço">
+  {orderStages.map((name,index)=>{
+   const done=index<=completedThrough
+   return <div key={name} className={index===stage?'current':done?'done':''}
+    aria-current={index===stage?'step':undefined}>
+    <span aria-hidden="true">{done?<Check size={16}/>:index+1}</span>
+    <div><small>ETAPA {index+1}{index===stage?' · ATUAL':''}</small><strong>{name}</strong></div>
+    {done&&<span className="order-stage-completed">Concluída</span>}
+   </div>
+  })}
+ </div>
+}
+
+export function NewServiceOrder() {
+ const {demo,base}=usePaths()
+ const {user}=useAuth()
+ if(demo)return <Navigate to={base} replace/>
+ return <NewServiceOrderForm key={JSON.stringify([user?.id,user?.laboratoryId])}
+  base={base} laboratoryId={user?.laboratoryId}/>
+}
+
+function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:string}) {
+ const navigate=useNavigate()
+ const stagesRef=useRef<HTMLDivElement>(null)
+ const [stage,setStage]=useState(0)
+ const [recipient,setRecipient]=useState<'client'|'unit'>('client')
+ const [clientId,setClientId]=useState('')
+ const [internalUnit,setInternalUnit]=useState('')
+ const [requestedService,setRequestedService]=useState('')
+ const [sampleOrigin,setSampleOrigin]=useState<SampleOrigin|''>('')
+ const [deliveryDueDate,setDeliveryDueDate]=useState('')
+ const [clients,setClients]=useState<ClientDTO[]>()
+ const [clientError,setClientError]=useState('')
+ const [clientRetry,setClientRetry]=useState(0)
+ const [error,setError]=useState('')
+ const [busy,setBusy]=useState(false)
+
+ useEffect(()=>{
+  let active=true
+  clientsService.list(laboratoryId).then(value=>{if(active)setClients(value)})
+   .catch(error=>{if(active)setClientError(error.message)})
+  return()=>{active=false}
+ },[laboratoryId,clientRetry])
+
+ function goToStage(target:number) {
+  setError('')
+  setStage(target)
+  stagesRef.current?.scrollIntoView({block:'start'})
+ }
+
+ async function submit(event:FormEvent<HTMLFormElement>) {
+  event.preventDefault()
+  if(busy)return
+  if(stage===0) {
+   if(recipient==='client'?!clients?.some(client=>client.id===clientId):!internalUnit.trim()) {
+    setError(recipient==='client'?'Selecione um cliente.':'Informe a unidade interna.')
+    return
+   }
+   goToStage(1)
+   return
+  }
+  if(!requestedService.trim()||!sampleOrigin) {
+   setError('Informe o serviço solicitado e a origem das amostras.')
+   return
+  }
+  setError('')
+  setBusy(true)
+  try {
+   const order=await ordersService.create({
+    ...(recipient==='client'?{clientId}:{internalUnit:internalUnit.trim()}),
+    requestedService:requestedService.trim(),
+    sampleOrigin,
+    deliveryDueDate:deliveryDueDate||undefined,
+   },laboratoryId)
+   navigate(base+'/service-orders/'+order.id,{replace:true})
+  } catch(error) {
+   setError(error instanceof ApiError && error.status===409
+    ? 'Houve um conflito ao criar a ordem. Tente novamente.'
+    : error instanceof Error ? error.message : 'Não foi possível criar a OS.')
+  } finally { setBusy(false) }
+ }
+
+ return <>
+  <Link className="back-link" to={base+'/service-orders'}>Voltar às ordens de serviço</Link>
+  <Heading title="Nova ordem de serviço" description="Preencha os dados da ordem de serviço por etapas."/>
+  <OrderStages stage={stage} completedThrough={stage-1} stagesRef={stagesRef}/>
+  <Panel title={`${stage+1}. ${orderStages[stage]}`}
+   subtitle={stage===0?'Identifique o cliente ou a unidade interna.':'Informe o serviço solicitado e a origem das amostras.'}>
+   <form className="report-form order-create-form" onSubmit={submit}>
     <fieldset disabled={busy}>
-     <div className="form-grid">
+     {stage===0 ? <div className="form-grid">
       <label className="field">Atendimento
        <select value={recipient} onChange={event=>setRecipient(event.target.value==='unit'?'unit':'client')}>
         <option value="client">Cliente cadastrado</option>
         <option value="unit">Unidade interna</option>
        </select>
       </label>
-      {recipient==='client' ? <label className="field">Cliente
-       <select name="clientId" required disabled={!clients?.length} defaultValue="">
-        <option value="">{clients?.length ? 'Selecione' : clients ? 'Nenhum cliente cadastrado' : clientError ? 'Clientes indisponíveis' : 'Carregando clientes…'}</option>
+      {recipient==='client' ? <label className="field">Cliente *
+       <select name="clientId" required disabled={!clients?.length} value={clientId} onChange={event=>setClientId(event.target.value)}>
+        <option value="">{clients?.length?'Selecione':clients?'Nenhum cliente cadastrado':clientError?'Clientes indisponíveis':'Carregando clientes…'}</option>
         {clients?.map(client=><option key={client.id} value={client.id}>{client.name}{client.document&&' · '+client.document}</option>)}
        </select>
-      </label> : <label className="field">Unidade interna<input name="internalUnit" required maxLength={200}/></label>}
-      <label className="field">Serviço solicitado<input name="requestedService" required maxLength={200}/></label>
-      <label className="field">Origem das amostras
-       <select name="sampleOrigin" required defaultValue="">
+      </label> : <label className="field">Unidade interna *
+       <input required maxLength={200} value={internalUnit} onChange={event=>setInternalUnit(event.target.value)}/>
+      </label>}
+     </div> : <div className="form-grid">
+      <label className="field">Serviço solicitado *
+       <input required maxLength={200} value={requestedService} onChange={event=>setRequestedService(event.target.value)}/>
+      </label>
+      <label className="field">Origem das amostras *
+       <select required value={sampleOrigin} onChange={event=>setSampleOrigin(event.target.value as SampleOrigin|'')}>
         <option value="">Selecione</option>
         {Object.entries(sampleOriginLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
        </select>
       </label>
-      <label className="field">Prazo acordado<input name="deliveryDueDate" type="date"/></label>
-     </div>
-     {recipient==='client'&&clientError&&<p role="alert" className="error">{clientError}{' '}
+      <label className="field">Prazo acordado
+       <input type="date" value={deliveryDueDate} onChange={event=>setDeliveryDueDate(event.target.value)}/>
+      </label>
+     </div>}
+     {stage===0&&recipient==='client'&&clientError&&<p role="alert" className="error">{clientError}{' '}
       <button className="text-button" type="button" onClick={()=>{setClientError('');setClientRetry(value=>value+1)}}>Tentar novamente</button>
      </p>}
-     <button className="button primary" disabled={busy||(recipient==='client'&&!clients?.length)}>Criar OS</button>
+     {error&&<p role="alert" className="error">{error}</p>}
+     <div className="form-footer order-stage-footer">
+      <button type="button" className="button" disabled={stage===0} onClick={()=>goToStage(0)}><ArrowLeft size={16}/>Voltar</button>
+      <span aria-live="polite">Etapa {stage+1} de {orderStages.length}</span>
+      <button className="button primary" type="submit" disabled={stage===0&&recipient==='client'&&!clients?.length}>
+       {busy?'Criando OS…':stage===0?'Continuar':'Criar OS e continuar'}<ArrowRight size={16}/>
+      </button>
+     </div>
     </fieldset>
    </form>
-   {error&&<p role="alert" className="error">{error}</p>}
-  </Modal>}
+  </Panel>
  </>
 }
 
@@ -173,13 +277,20 @@ function OrderDetailContent({id,base,laboratoryId,canReview}:{
  id:string; base:string; laboratoryId?:string; canReview:boolean
 }) {
  const [order,setOrder]=useState<ServiceOrderDetail>()
+ const [reviewedStage,setReviewedStage]=useState<number>()
+ const [creatingReport,setCreatingReport]=useState(false)
+ const stagesRef=useRef<HTMLDivElement>(null)
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
  const [creatingSample,setCreatingSample]=useState(false)
  const [selected,setSelected]=useState<string[]>([])
  const [printIds,setPrintIds]=useState<string[]>()
  const [confirmingVisit,setConfirmingVisit]=useState(false)
- const [detaching,setDetaching]=useState<SampleDTO>()
+ const [detaching,setDetaching]=useState<OrderSample>()
+ const [params,setParams]=useSearchParams()
+ const initialRouteId=params.get('vincularRota')||undefined
+ const [linkingRoute,setLinkingRoute]=useState(false)
+ const [linkingSample,setLinkingSample]=useState(false)
  const [detachError,setDetachError]=useState('')
  useEffect(()=>{
   let active=true
@@ -191,10 +302,45 @@ function OrderDetailContent({id,base,laboratoryId,canReview}:{
   if(busy)return
   setBusy(true)
   setError('')
-  try{setOrder(await operation());return true}
+  try{setOrder(await operation());setReviewedStage(stage);return true}
   catch(error){setError(error instanceof Error ? error.message : 'Não foi possível atualizar a OS.')}
   finally{setBusy(false)}
  }
+ const ownCollection=order?.sampleOrigin==='OWN_COLLECTION'
+ const routes=order?.collectionRoutes??[]
+ const pendingRoute=order&&order.nextStep!=='COMPLETED'&&order.nextStep!=='REGISTER_SAMPLES'
+  ? routes.find(route=>(route.executionPending||route.dispatchedAt===null)&&
+    (!order.samples.some(sample=>sample.collectionOrigin?.route.id===route.id)||
+     order.samples.some(sample=>sample.active!==false&&sample.collectionOrigin?.route.id===route.id&&sample.collectionOrigin.outcome===null)))
+  : undefined
+ const receptionId=order?.pending.reception[0]
+ const activeTask=receptionId&&(pendingRoute||order?.nextStep==='COMPLETE_VISIT')
+  ? 'RECEIVE_SAMPLES' : order?.nextStep
+ const currentStage=order&&!pendingRoute ? stageByTask[order.nextStep] : 1
+ const earlyReports=reviewedStage===4&&currentStage<4
+ const stage=earlyReports?4:Math.min(reviewedStage ?? currentStage,currentStage)
+ const atCurrentStage=stage===currentStage
+ const showSampleActions=stage===1
+ const sampleStageColumn=stage===3?'Análise':'Situação'
+ const organizeCollection=ownCollection&&order?.nextStep==='REGISTER_SAMPLES'
+ const visitApplicable=Boolean(order?.visitCompletedAt)||
+  (order?.nextStep==='COMPLETE_VISIT'&&activeTask==='RECEIVE_SAMPLES'&&!pendingRoute)
+ const actionRoute=receptionId?undefined:pendingRoute
+
+ function closeRouteLink() {
+  setLinkingRoute(false)
+  if(initialRouteId){
+   const next=new URLSearchParams(params)
+   next.delete('vincularRota')
+   setParams(next,{replace:true})
+  }
+ }
+
+ function goToStage(target:number) {
+  setReviewedStage(target===currentStage ? undefined : target)
+  stagesRef.current?.scrollIntoView({block:'start'})
+ }
+
  const samplePath=(sampleId:string)=>base+'/samples/'+sampleId
  const reportPath=(reportId:string)=>base+'/reports/'+reportId
 
@@ -204,6 +350,7 @@ function OrderDetailContent({id,base,laboratoryId,canReview}:{
   setDetachError('')
   try {
    setOrder(await ordersService.detachSample(id,sampleId,laboratoryId))
+   setReviewedStage(undefined)
    setSelected(current=>current.filter(selectedId=>selectedId!==sampleId))
    setDetaching(undefined)
   } catch(error) {
@@ -213,78 +360,137 @@ function OrderDetailContent({id,base,laboratoryId,canReview}:{
 
  return <>
   <Link className="back-link" to={base+'/service-orders'}>Voltar às ordens de serviço</Link>
-  <Heading title={order?'OS '+order.number:'Ordem de serviço'} description="Situação da visita e pendências da ordem."/>
-  {error&&!confirmingVisit&&<p role="alert" className="error">{error}</p>}
+  <Heading title={order?'OS '+order.number:'Ordem de serviço'} description="Acompanhe as etapas da ordem de serviço." action={order&&<Badge tone={order.nextStep==='COMPLETED'?'assinado':'aguardando_validacao'}>
+   {organizeCollection?'Aguardando vínculo de amostras':actionRoute?'Aguardando coleta':statusLabels[activeTask??order.nextStep]}
+  </Badge>}/>
+  {error&&!confirmingVisit&&!linkingSample&&<p role="alert" className="error">{error}</p>}
   {!order ? (!error&&<p role="status">Carregando ordem…</p>) : <>
-   <OrderNextAction order={order} base={base} canReview={canReview} busy={busy} onCompleteVisit={()=>setConfirmingVisit(true)} onCreateSample={()=>setCreatingSample(true)}/>
-   <Panel title="Dados do atendimento">
-    <dl>
-     <dt>{order.internalUnit?'Unidade interna':'Cliente'}</dt><dd>{order.internalUnit||order.client?.name||'Não informado'}</dd>
-     <dt>Serviço solicitado</dt><dd>{order.requestedService||'Não informado'}</dd>
-     <dt>Origem das amostras</dt><dd>{order.sampleOrigin?sampleOriginLabels[order.sampleOrigin]:'Não informado'}</dd>
-     <dt>Prazo acordado</dt><dd>{order.deliveryDueDate?date(order.deliveryDueDate):'Não informado'}</dd>
-    </dl>
+   <OrderStages stage={stage} completedThrough={order.nextStep==='COMPLETED'?currentStage:currentStage-1} stagesRef={stagesRef}/>
+   <Panel title={`${stage+1}. ${orderStages[stage]}`} className="order-step-panel">
+   <div className="order-stage">
+    {stage===0&&<dl>
+     <dt>{order.internalUnit?'Unidade interna':'Cliente'}</dt>
+     <dd>{order.internalUnit||order.client?.name||'Não informado'}</dd>
+    </dl>}
+    {stage===1&&<dl className="order-service-summary">
+     <div><dt>Serviço solicitado</dt><dd>{order.requestedService||'Não informado'}</dd></div>
+     <div><dt>Origem das amostras</dt><dd>{order.sampleOrigin?sampleOriginLabels[order.sampleOrigin]:'Não informada'}</dd></div>
+     <div><dt>Prazo acordado</dt><dd>{order.deliveryDueDate?date(order.deliveryDueDate):'Não informado'}</dd></div>
+     {!!routes.length&&<div><dt>Data prevista da coleta</dt><dd>{[...new Set(routes.map(route=>date(route.plannedDate)))].join(' · ')}</dd></div>}
+    </dl>}
+    {atCurrentStage&&order.nextStep!=='LINK_REPORT'&&<OrderNextAction order={order} nextStep={activeTask??order.nextStep}
+     pendingRoute={actionRoute} base={base} canReview={canReview} busy={busy}
+     onCompleteVisit={()=>setConfirmingVisit(true)} onCreateSample={()=>setCreatingSample(true)}
+     onLinkRoute={()=>setLinkingRoute(true)}/>}
+    {stage===1&&routes.length>0&&<section>
+     <h3>Rotas vinculadas</h3>
+     <ul className="order-linked-routes">{routes.map(route=><li key={route.id}>
+      <Link to={base+'/collection-routes/'+route.id+'?os='+order.id}>{route.name||'Rota de coleta'}</Link>
+      <span>{date(route.plannedDate)} · {route.collector} · {routeStatus(route)}</span>
+     </li>)}</ul>
+    </section>}
+    {stage===1&&visitApplicable&&<section id="visita">
+     <h3>Visita</h3>
+     {order.visitCompletedAt?<p>Concluída em {new Date(order.visitCompletedAt).toLocaleString('pt-BR')}.</p>
+      :activeTask==='RECEIVE_SAMPLES'&&<button type="button" className="button" disabled={busy}
+       onClick={()=>setConfirmingVisit(true)}>Concluir visita</button>}
+    </section>}
+    {stage>0&&stage<4&&<section id="amostras">
+     <div className="order-section-heading">
+      <h3>Amostras vinculadas</h3>
+      {showSampleActions&&<div className="order-row-actions">
+       {ownCollection&&!organizeCollection&&<button className="button small" disabled={busy} onClick={()=>setLinkingRoute(true)}>Vincular outra rota</button>}
+       {(!ownCollection||order.samples.some(sample=>!sample.collectionOrigin))&&<button className="button small" disabled={busy} onClick={()=>setLinkingSample(true)}>Vincular amostra existente</button>}
+       {!ownCollection&&order.nextStep!=='REGISTER_SAMPLES'&&<button className="button small" disabled={busy} onClick={()=>setCreatingSample(true)}>Nova amostra</button>}
+      </div>}
+     </div>
+      {showSampleActions&&ownCollection&&order.samples.some(sample=>sample.active!==false&&sample.collectedAt&&!sample.collectionOrigin)&&
+       <Link className="text-link" to={base+'/collection-routes?os='+order.id}>Planejar com amostras já cadastradas</Link>}
+      {stage===2&&order.pending.reception.length>0&&<p>Use <strong>Registrar recebimento</strong> na linha de cada amostra que chegou ao laboratório.</p>}
+      {order.samples.length ? <div className="table-wrap"><table>
+       <thead><tr>{showSampleActions&&<th>Selecionar</th>}<th>Código</th><th>Ponto ou origem</th><th>Rota</th><th>{sampleStageColumn}</th><th>Ações</th></tr></thead>
+       <tbody>{[...order.samples].sort((a,b)=>(a.collectionOrigin?.route.id??'').localeCompare(b.collectionOrigin?.route.id??'')).map(sample=><tr key={sample.id}>
+        {showSampleActions&&<td><input type="checkbox" aria-label={'Selecionar '+sample.identification} checked={selected.includes(sample.id)} disabled={sample.active===false||!sample.collectedAt}
+         onChange={event=>{const checked=event.target.checked;setSelected(previous=>checked?[...previous,sample.id]:previous.filter(x=>x!==sample.id))}}/></td>}
+        <td>{sample.active!==false&&sample.collectedAt?<Link to={samplePath(sample.id)} state={{ fromServiceOrder: true }}>{sample.identification}</Link>:sample.identification}
+         {sample.externalIdentification&&<div>Externa: {sample.externalIdentification}</div>}
+        </td>
+        <td>{sample.collectionOrigin?.location||sample.collectionPoint||[sample.property,sample.plot,sample.depth].filter(Boolean).join(' · ')||sample.origin||'Não informado'}
+         {sample.collectionOrigin?.locality&&<div>{sample.collectionOrigin.locality}</div>}
+        </td>
+        <td>{sample.collectionOrigin?<Link to={base+'/collection-routes/'+sample.collectionOrigin.route.id+'?os='+order.id}>
+         {sample.collectionOrigin.route.name||'Rota de coleta'}</Link>:'—'}</td>
+        {stage!==3&&<td>{sampleStatus(sample)}{sample.inspectionReason&&<div>{sample.inspectionReason}</div>}</td>}
+        {stage===3&&<td>{sample.analysisResult?'Resultado registrado':sample.analysisStartedAt?'Em análise':
+         sample.inspectionDecision==='REJECTED'?'Rejeitada no recebimento':order.pending.analysis.includes(sample.id)?'A iniciar':'—'}</td>}
+        <td><div className="order-row-actions">
+         {stage!==3&&order.pending.reception.includes(sample.id)&&Boolean(sample.collectedAt)&&<Link className="button small" to={samplePath(sample.id)+'#inspecao'}
+          state={{ fromServiceOrder: true }}>Registrar recebimento</Link>}
+         {stage!==3&&order.pending.recollection.includes(sample.id)&&<Link className="button small"
+          to={samplePath(sample.id)+'#recoleta'} state={{ fromServiceOrder: true }}>Avaliar recoleta</Link>}
+         {stage===3&&sample.active!==false&&order.pending.analysis.includes(sample.id)&&<Link className="button small" to={samplePath(sample.id)+'#analise'}
+          state={{ fromServiceOrder: true }}>{sample.analysisStartedAt?'Registrar resultado':'Iniciar análise'}</Link>}
+         {showSampleActions&&<button className="button small" disabled={busy} aria-label={'Desvincular amostra '+sample.identification}
+          onClick={()=>{setDetachError('');setDetaching(sample)}}>Desvincular</button>}
+         {showSampleActions&&!sample.collectedAt&&sample.collectionOrigin&&<Link className="button small"
+          to={base+'/collection-routes/'+sample.collectionOrigin.route.id+'?os='+order.id}>Abrir rota e etiquetas</Link>}
+        </div></td>
+       </tr>)}</tbody>
+      </table></div> : <p>{ownCollection?'Nenhuma amostra de rota vinculada.':'Nenhuma amostra cadastrada nesta ordem.'}</p>}
+      {showSampleActions&&order.samples.length>0&&<button className="button" disabled={!selected.length||busy}
+       onClick={()=>setPrintIds(selected)}>Imprimir etiquetas ({selected.length})</button>}
+    </section>}
+    {stage===4&&<section id="laudos">
+     <h3>Criar laudo</h3>
+     <p>Use os dados da ordem e das amostras para preparar o formulário de água ou solo.</p>
+     <div className="order-row-actions">
+      <button type="button" className={order.nextStep==='LINK_REPORT'||earlyReports?'button primary':'button'}
+       onClick={()=>setCreatingReport(true)}>Criar laudo a partir da OS</button>
+      <Link className="button" to={base+'/reports/new?os='+encodeURIComponent(order.id)}>Criar manualmente ou usar PDF</Link>
+     </div>
+     <h3>Laudos vinculados</h3>
+      <p>Você pode vincular um rascunho e acompanhar a revisão aqui. A OS só fica concluída depois que todos os laudos vinculados forem emitidos com assinatura verificada e as etapas de visita e amostras estiverem resolvidas.</p>
+      {order.reports.length ? <div className="table-wrap"><table>
+       <thead><tr><th>Laudo</th><th>Situação</th><th>Ações</th></tr></thead>
+       <tbody>{order.reports.map(report=><tr key={report.id}>
+        <td>{report.identification}</td>
+        <td>{report.stage==='ISSUED'&&report.signatureVerified?'Emitido e assinado':reportLabels[report.stage]}</td>
+        <td><Link className="button small" to={reportPath(report.id)}>Abrir laudo</Link></td>
+       </tr>)}</tbody>
+      </table></div> : <p>Nenhum laudo vinculado.</p>}
+      <AttachRecord kind="reports" laboratoryId={laboratoryId} busy={busy}
+       linkedIds={order.reports.map(report=>report.id)} onAttach={reportId=>void update(()=>ordersService.attach(id,'reports',reportId,laboratoryId))}/>
+    </section>}
+   </div>
+   <div className="form-footer order-stage-footer">
+    <button type="button" className="button" disabled={stage===0||busy} onClick={()=>goToStage(earlyReports?currentStage:stage-1)}>
+     <ArrowLeft size={16}/>Voltar
+    </button>
+    <span aria-live="polite">Etapa {stage+1} de {orderStages.length} · {orderStages[stage]}</span>
+    {stage<orderStages.length-1&&<button type="button" className={atCurrentStage?"button":"button primary"} disabled={busy||atCurrentStage} onClick={()=>goToStage(stage+1)}>
+     Continuar<ArrowRight size={16}/>
+    </button>}
+   </div>
    </Panel>
-   {!!order.collectionRoutes?.length&&<Panel title="Rotas de coleta">
-    <ul>{order.collectionRoutes.map(route=><li key={route.id}>
-     <Link to={base+'/collection-routes/'+route.id}>{route.name||date(route.plannedDate)} · {route.collector}</Link>
-    </li>)}</ul>
-   </Panel>}
-   {order.sampleOrigin==='OWN_COLLECTION'&&<Link className="text-link" to={base+'/collection-routes?os='+order.id}>Planejar com amostras já cadastradas</Link>}
-   <div id="visita">
-    <Panel title="Visita">
-     <p>{order.visitCompletedAt?'Visita concluída em '+new Date(order.visitCompletedAt).toLocaleString('pt-BR')
-      :'Marque a visita como concluída ao encerrar o atendimento. O recebimento das amostras acontece no laboratório.'}</p>
-    </Panel>
-   </div>
-   <div id="amostras">
-    <Panel title="Amostras vinculadas" action={order.nextStep!=='REGISTER_SAMPLES'||order.sampleOrigin==='OWN_COLLECTION'?<button className="button" disabled={busy}
-     onClick={()=>setCreatingSample(true)}>Nova amostra</button>:undefined}>
-     {order.pending.reception.length>0&&<p>Use <strong>Registrar recebimento</strong> na linha de cada amostra que chegou ao laboratório.</p>}
-     {order.samples.length ? <div className="table-wrap"><table>
-      <thead><tr><th>Selecionar</th><th>Código</th><th>Local da coleta</th><th>Recebimento</th><th>Análise</th><th>Ações</th></tr></thead>
-      <tbody>{order.samples.map(sample=><tr key={sample.id}>
-       <td><input type="checkbox" aria-label={'Selecionar '+sample.identification} checked={selected.includes(sample.id)} disabled={sample.active===false}
-        onChange={event=>{const checked=event.target.checked;setSelected(previous=>checked?[...previous,sample.id]:previous.filter(x=>x!==sample.id))}}/></td>
-       <td>{sample.active===false?sample.identification+' (arquivada)':<Link to={samplePath(sample.id)} state={{ fromServiceOrder: true }}>{sample.identification}</Link>}</td>
-       <td>{sample.collectionPoint || [sample.property, sample.plot, sample.depth].filter(Boolean).join(' · ') || 'Não informado'}{sample.collectionOrigin&&<div><Link to={base+'/collection-routes/'+sample.collectionOrigin.route.id}>{sample.collectionOrigin.route.name||'Rota de coleta'}{sample.collectionOrigin.locality&&' · '+sample.collectionOrigin.locality}</Link></div>}</td>
-       <td>{sample.inspectionDecision ? inspectionLabels[sample.inspectionDecision] : sample.active===false?'Sem inspeção registrada':'Aguardando recebimento'}
-        {sample.inspectionReason&&<div>{sample.inspectionReason}</div>}</td>
-       <td>{sample.analysisResult?'Resultado registrado':sample.analysisStartedAt?'Em análise':
-        sample.inspectionDecision==='REJECTED'?'Avaliar recoleta':order.pending.analysis.includes(sample.id)?'A iniciar':'—'}</td>
-       <td><div className="order-row-actions">
-        {sample.active!==false&&!sample.inspectionDecision&&<Link className="button small" to={samplePath(sample.id)+'#inspecao'}
-         state={{ fromServiceOrder: true }}>Registrar recebimento</Link>}
-        {sample.active!==false&&order.pending.analysis.includes(sample.id)&&<Link className="button small" to={samplePath(sample.id)+'#analise'}
-         state={{ fromServiceOrder: true }}>{sample.analysisStartedAt?'Registrar resultado':'Iniciar análise'}</Link>}
-        <button className="button small" disabled={busy} aria-label={'Desvincular amostra '+sample.identification}
-         onClick={()=>{setDetachError('');setDetaching(sample)}}>Desvincular</button>
-       </div></td>
-      </tr>)}</tbody>
-     </table></div> : <p>Nenhuma amostra vinculada.</p>}
-     {order.samples.length>0&&<button className="button" disabled={!selected.length||busy}
-      onClick={()=>setPrintIds(selected)}>Imprimir etiquetas ({selected.length})</button>}
-     <AttachRecord kind="samples" laboratoryId={laboratoryId} busy={busy}
-      key={order.samples.map(sample=>sample.id).join(',')}
-      linkedIds={order.samples.map(sample=>sample.id)} onAttach={sampleId=>void update(()=>ordersService.attach(id,'samples',sampleId,laboratoryId))}/>
-    </Panel>
-   </div>
-   <div id="laudos">
-    <Panel title="Laudos vinculados">
-     <p>Você pode vincular um rascunho e acompanhar a revisão aqui. A OS só fica concluída depois que todos os laudos vinculados forem emitidos com assinatura verificada e as etapas de visita e amostras estiverem resolvidas.</p>
-     {order.reports.length ? <div className="table-wrap"><table>
-      <thead><tr><th>Laudo</th><th>Situação</th><th>Ações</th></tr></thead>
-      <tbody>{order.reports.map(report=><tr key={report.id}>
-       <td>{report.identification}</td>
-       <td>{report.stage==='ISSUED'&&report.signatureVerified?'Emitido e assinado':reportLabels[report.stage]}</td>
-       <td><Link className="button small" to={reportPath(report.id)}>Abrir laudo</Link></td>
-      </tr>)}</tbody>
-     </table></div> : <p>Nenhum laudo vinculado.</p>}
-     <AttachRecord kind="reports" laboratoryId={laboratoryId} busy={busy}
-      linkedIds={order.reports.map(report=>report.id)} onAttach={reportId=>void update(()=>ordersService.attach(id,'reports',reportId,laboratoryId))}/>
-    </Panel>
-   </div>
+   {order.samples.some(sample => sample.active !== false && sample.collectedAt && isPigmentSample(sample.type)) &&
+    <PigmentAnalysis orderId={order.id} laboratoryId={laboratoryId} samplePath={id => samplePath(id) + '#pigmentos'}/>}
+   {currentStage<4&&!earlyReports&&order.samples.some(sample=>sample.inspectionDecision&&sample.inspectionDecision!=='REJECTED')&&
+    <button type="button" className="button" onClick={()=>goToStage(4)}>Preparar laudo</button>}
   </>}
+  {order&&creatingReport&&<OrderReportSamples order={order} base={base} onClose={()=>setCreatingReport(false)}/>}
+  {order&&(linkingRoute||initialRouteId)&&<OrderRouteSamples laboratoryId={laboratoryId} initialRouteId={initialRouteId}
+   onClose={closeRouteLink} onLink={async(routeId,sampleIds)=>{
+    await collectionRoutesService.linkOrder(routeId,id,sampleIds,laboratoryId)
+    setOrder(await ordersService.detail(id,laboratoryId))
+    setReviewedStage(stage)
+   }}/>}
+  {order&&linkingSample&&<Modal title="Vincular amostra existente" onClose={()=>{if(!busy)setLinkingSample(false)}}>
+   <AttachRecord kind="samples" laboratoryId={laboratoryId} busy={busy}
+    linkedIds={order.samples.map(sample=>sample.id)} onAttach={async sampleId=>{
+     if(await update(()=>ordersService.attach(id,'samples',sampleId,laboratoryId)))setLinkingSample(false)
+    }}/>
+   {error&&<p role="alert" className="error">{error}</p>}
+  </Modal>}
   {confirmingVisit&&<Modal title="Concluir visita" onClose={()=>{if(!busy)setConfirmingVisit(false)}}>
    <p>Confirme que o atendimento foi encerrado. O recebimento é registrado por amostra na chegada ao laboratório. A ordem fica pendente enquanto houver amostras a processar ou laudos a emitir e assinar.</p>
    {error&&<p role="alert" className="error">{error}</p>}
@@ -307,22 +513,35 @@ function OrderDetailContent({id,base,laboratoryId,canReview}:{
    onClose={()=>setCreatingSample(false)}
    onSave={async fields=>{
     const sample=await samplesService.create(fields,laboratoryId,id)
+    setReviewedStage(stage)
     setOrder(current=>current&&{
      ...current,
      samples:[...current.samples,sample].sort((first,second)=>first.identification.localeCompare(second.identification)),
      pending:{...current.pending,reception:[...current.pending.reception,sample.id]},
-     nextStep:current.visitCompletedAt?'RECEIVE_SAMPLES':'COMPLETE_VISIT',
+     nextStep:current.visitCompletedAt||current.sampleOrigin==='EXTERNAL_DELIVERY'?'RECEIVE_SAMPLES':'COMPLETE_VISIT',
     })
    }}/>}
   {printIds&&<SampleLabels ids={printIds} laboratoryId={laboratoryId} onClose={()=>setPrintIds(undefined)}/>}
  </>
 }
 
-function OrderNextAction({order,base,canReview,busy,onCompleteVisit,onCreateSample}:{
- order:ServiceOrderDetail; base:string; canReview:boolean; busy:boolean; onCompleteVisit:()=>void; onCreateSample:()=>void
+function routeStatus(route:OrderCollectionRoute) {
+ return !route.dispatchedAt?'Aguardando despacho':route.executionPending?'Em coleta':'Execução registrada'
+}
+
+function sampleStatus(sample:OrderSample) {
+ if(sample.active===false)return 'Arquivada'
+ if(sample.inspectionDecision)return inspectionLabels[sample.inspectionDecision]
+ if(sample.collectionOrigin?.outcome===null&&!sample.fieldCollection)return 'Prevista'
+ if(sample.collectionOrigin?.outcome==='NOT_COLLECTED'||!sample.collectedAt)return 'Não coletada'
+ return 'Aguardando recebimento'
+}
+
+function OrderNextAction({order,nextStep,pendingRoute,base,canReview,busy,onCompleteVisit,onCreateSample,onLinkRoute}:{
+ order:ServiceOrderDetail; nextStep:OrderNextStep; pendingRoute?:OrderCollectionRoute
+ base:string; canReview:boolean; busy:boolean; onCompleteVisit:()=>void; onCreateSample:()=>void; onLinkRoute:()=>void
 }) {
- const {nextStep,pending}=order
- const pendingRoute=order.collectionRoutes?.find(route=>route.executionPending||route.dispatchedAt===null)
+ const {pending}=order
  const sampleId=nextStep==='RECEIVE_SAMPLES'?pending.reception[0]:nextStep==='ANALYZE_SAMPLES'?pending.analysis[0]
   :nextStep==='REVIEW_RECOLLECTION'?pending.recollection[0]:undefined
  const sampleAction=nextStep==='RECEIVE_SAMPLES'?{hash:'#inspecao',label:'Registrar recebimento'}
@@ -335,27 +554,22 @@ function OrderNextAction({order,base,canReview,busy,onCompleteVisit,onCreateSamp
   nextStep==='ISSUE_REPORT'&&(report.stage==='VALIDATED'||report.stage==='ISSUED'&&!report.signatureVerified))
  const visit=nextStep==='COMPLETE_VISIT'
  const analystReview=nextStep==='REVIEW_REPORT'&&!canReview
- return <Panel title={nextStep==='COMPLETED'?'Ordem concluída':'Próxima tarefa'} action={pendingRoute&&nextStep!=='COMPLETED'?<Badge>{pendingRoute.dispatchedAt?'Em coleta':'Aguardando despacho'}</Badge>:<OrderStatus step={nextStep}/>}>
-  <ul className="order-progress" aria-label="Etapas da ordem">
-   <li><strong>Visita</strong><span>{order.visitCompletedAt?'Encerrada':'Em aberto'}</span></li>
-   <li><strong>Amostras</strong><span>{[
-    pending.reception.length&&`${pending.reception.length} para receber`,
-    pending.analysis.length&&`${pending.analysis.length} em fila de análise`,
-    pending.recollection.length&&`${pending.recollection.length} para avaliar recoleta`,
-   ].filter(Boolean).join(' · ')||(order.samples.some(sample=>sample.active!==false)?'Processadas':'Sem amostras ativas')}</span></li>
-   <li><strong>Laudos</strong><span>{order.reports.length
-    ? `${order.reports.filter(report=>report.stage==='ISSUED'&&report.signatureVerified).length} de ${order.reports.length} emitidos e assinados`
-    : 'Sem laudos vinculados'}</span></li>
-  </ul>
-  {pendingRoute&&nextStep!=='COMPLETED' ? <>
-   <p>{pendingRoute.dispatchedAt?'Há pontos com execução pendente nesta rota.':'A rota planejada ainda aguarda despacho.'}</p>
-   <Link className="button primary" to={base+'/collection-routes/'+pendingRoute.id+'?os='+order.id}>
-    {pendingRoute.dispatchedAt?'Abrir coleta em campo':'Abrir despacho da rota'}
-   </Link>
-  </> : nextStep==='COMPLETED' ? <p>Visita concluída, amostras processadas e laudos assinados.</p> : <>
+ return <section className="order-next-action">
+  <h3>{nextStep==='COMPLETED'?'Ordem concluída':'Próxima ação'}</h3>
+  {newFieldRoute ? <>
+   <h4>Organizar coleta própria</h4>
+   <p>Se a coleta já estiver no Cronograma, selecione a rota e vincule apenas as amostras deste atendimento.</p>
+   <div className="order-row-actions">
+    <button type="button" className="button primary" disabled={busy} onClick={onLinkRoute}>Vincular amostras de rota</button>
+    <Link className="button" to={base+'/collection-routes?campo=1&os='+order.id}>Planejar nova coleta</Link>
+   </div>
+  </> : pendingRoute ? <>
+   <p>{pendingRoute.name||'Rota de coleta'} · {date(pendingRoute.plannedDate)} · {pendingRoute.collector} · {routeStatus(pendingRoute)}</p>
+   <Link className="button primary" to={base+'/collection-routes/'+pendingRoute.id+'?os='+order.id}>Abrir rota</Link>
+  </> : nextStep==='COMPLETED' ? <p>Amostras processadas e laudos assinados.</p> : <>
    <p><strong>{stepLabels[nextStep]}</strong></p>
    <p>{{
-    REGISTER_SAMPLES: newFieldRoute?'Planeje a rota e vincule as amostras depois da coleta.':'Cadastre uma amostra nesta OS ou vincule um cadastro existente.',
+    REGISTER_SAMPLES: order.sampleOrigin==='EXTERNAL_DELIVERY'?'Cadastre o material entregue neste atendimento.':'Cadastre uma amostra ou vincule um cadastro existente.',
     COMPLETE_VISIT: 'Após encerrar o atendimento, registre a conclusão da visita para seguir com as pendências da OS.',
     RECEIVE_SAMPLES: `${pending.reception.length} amostra(s) aguardando conferência e decisão de recebimento.`,
     REVIEW_RECOLLECTION: 'Abra a amostra rejeitada para conferir o motivo e programar a recoleta.',
@@ -366,14 +580,12 @@ function OrderNextAction({order,base,canReview,busy,onCompleteVisit,onCreateSamp
     ISSUE_REPORT: 'Abra o laudo para conferir a emissão e a assinatura.',
    }[nextStep]}</p>
    {visit ? <button className="button primary" disabled={busy} onClick={onCompleteVisit}>Concluir visita</button> :
-    newFieldRoute ? <Link className="button primary" to={base+'/collection-routes?campo=1&os='+order.id}>Planejar coleta</Link> :
     nextStep==='REGISTER_SAMPLES' ? <button className="button primary" disabled={busy} onClick={onCreateSample}>Cadastrar amostra</button> :
     sampleId ? <Link className="button primary" state={{fromServiceOrder:true}}
      to={base+'/samples/'+sampleId+sampleAction.hash}>{sampleAction.label}</Link> :
-    nextStep==='LINK_REPORT' ? <Link className="button primary" to={base+'/reports/new?os='+order.id}>Criar laudo</Link> :
     report&&!analystReview ? <Link className="button primary" to={base+'/reports/'+report.id}>{stepLabels[nextStep]}</Link> : null}
   </>}
- </Panel>
+ </section>
 }
 
 function AttachRecord({kind,laboratoryId,busy,linkedIds,onAttach}:{

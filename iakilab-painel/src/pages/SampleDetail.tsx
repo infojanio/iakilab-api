@@ -1,3 +1,6 @@
+import { isPigmentSample } from '../services/pigment-analysis'
+import { PigmentAnalysis } from '../components/PigmentAnalysis'
+import { SoilAnalysis } from '../components/SoilAnalysis'
 import { formatBottleNumber } from '../services/collection-routes'
 import { conditionOptions, fieldDateTime, fieldOperations } from '../services/field-operations'
 import { collectionRoutesService, type Collector, type RouteSummary } from '../services/collection-routes'
@@ -37,7 +40,7 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
  const { state, hash } = useLocation()
  const loaded = Boolean(sample)
  useEffect(() => {
-  if (!loaded || !['#inspecao','#analise','#recoleta'].includes(hash)) return
+  if (!loaded || !['#inspecao','#analise','#recoleta','#pigmentos'].includes(hash)) return
   const section = document.getElementById(hash.slice(1))
   section?.focus({ preventScroll: true })
   section?.scrollIntoView({ block: 'start' })
@@ -69,7 +72,12 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
     <dt>Análises</dt><dd>{sample.analyses.join(', ') || '—'}</dd>
    </dl></Panel> : <p role="status">Carregando amostra…</p>}
   {sample&&<SampleInspection sample={sample} laboratoryId={laboratoryId} routeId={state?.fromCollectionRoute} originOrder={state?.originOrder||sample.serviceOrderId} onChange={setSample}/>}
-  {sample?.analysisResult&&sample.serviceOrderId&&<p>
+  {sample && /^(solo|soil)\b/i.test(sample.type.trim()) && <SoilAnalysis sampleId={id} laboratoryId={laboratoryId}/>}
+  {sample && isPigmentSample(sample.type) &&
+   <div id="pigmentos" tabIndex={-1}><PigmentAnalysis laboratoryId={laboratoryId} sample={sample}/></div>}
+  {sample?.serviceOrderId&&(sample.analysisResult||
+   (state?.fromServiceOrder&&hash==='#inspecao'&&sample.inspectionDecision)||
+   (state?.fromServiceOrder&&hash==='#recoleta'&&sample.recollectionResolvedAt))&&<p>
    <Link className="button primary" to={base+'/service-orders/'+sample.serviceOrderId}>Continuar na ordem de serviço</Link>
   </p>}
   {sample?.fieldVisits?.map(visit=><Panel key={visit.route.id} title="Campo e chegada">

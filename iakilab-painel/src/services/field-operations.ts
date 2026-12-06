@@ -8,7 +8,7 @@ export type FieldRecord={
 }
 export type BoxReceipt={arrivedAt:string;temperature?:string;condition:string;storage:string;author?:{name:string}}
 export type Arrival={routeId:string;temperature?:string;storage?:string;receivedBottles:number[];discrepancy?:string}
-export type FieldVisit={location:string;locality:string|null;fieldRecord:FieldRecord|null;bottles:number[];
+export type FieldVisit={location:string;locality:string|null;fieldRecord:FieldRecord|null;collectedAt?:string|null;bottles:number[];
  route:{id:string;name:string|null;boxReceipt:BoxReceipt|null}}
 export const conditionOptions={YES:'Sim',NO:'Não',UNKNOWN:'Não informado',NOT_APPLICABLE:'Não se aplica'} as const
 export const fieldDateTime=(value:string)=>new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})

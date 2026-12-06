@@ -1,9 +1,18 @@
 import type { ServiceOrderWorkflow } from '../../repositories/prisma/Iprisma/service-order-repository.js'
 
+export function collectedForServiceOrder(sample: Pick<ServiceOrderWorkflow['samples'][number], 'collectedAt' | 'collectionStops'>) {
+  return sample.collectedAt !== null && (!sample.collectionStops?.length ||
+    sample.collectionStops.some(stop => stop.outcome === 'COLLECTED' || stop.outcome === 'PARTIAL'))
+}
+
 export function serviceOrderNextStep(order: ServiceOrderWorkflow) {
-  const samples = order.samples.filter((sample) => sample.active)
+  const active = order.samples.filter((sample) => sample.active)
+  const samples = active.filter(collectedForServiceOrder)
+  if (active.some((sample) => !collectedForServiceOrder(sample) &&
+    (sample.collectionBottles?.some(({ stop }) => stop.outcome === null) ||
+      sample.collectionStops?.some(stop => stop.outcome === null)))) return 'COMPLETE_VISIT'
   if (!samples.length) return 'REGISTER_SAMPLES'
-  if (!order.visitCompletedAt) return 'COMPLETE_VISIT'
+  if (!order.visitCompletedAt && order.sampleOrigin !== 'EXTERNAL_DELIVERY') return 'COMPLETE_VISIT'
   if (samples.some((sample) => sample.inspectionDecision === null)) return 'RECEIVE_SAMPLES'
   if (samples.some((sample) => sample.inspectionDecision === 'REJECTED' && !sample.recollectionResolvedAt)) return 'REVIEW_RECOLLECTION'
   if (samples.some((sample) => sample.inspectionDecision !== 'REJECTED' && sample.analysisResult === null)) return 'ANALYZE_SAMPLES'

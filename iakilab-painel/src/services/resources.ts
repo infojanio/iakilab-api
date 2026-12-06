@@ -29,6 +29,11 @@ export const samplesService = {
  saveAnalysis(id: string, laboratoryId: string | undefined, result: string) {
   return sampleWorkflow(id, laboratoryId, '/analysis/result', {result})
  },
+ correctAnalysis(id:string, laboratoryId:string|undefined, data:{result:string;previous:string;reason:string}) {
+  return request<SampleDTO>(samplePath(laboratoryId, '/'+encodeURIComponent(id)+'/analysis/result'), {
+   method:'PATCH',body:JSON.stringify(data),
+  })
+ },
  labels(ids: string[], laboratoryId?: string) {
   const query = laboratoryId ? '?' + new URLSearchParams({ laboratoryId }) : ''
   return request<SampleLabel[]>('/samples/labels' + query, {

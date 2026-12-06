@@ -72,6 +72,14 @@ model Laboratory {
   slug String @unique
   name String
   document String? @unique
+  phone String?
+  city String?
+  postalCode String?
+  street String?
+  latitude Float?
+  longitude Float?
+  avatarUrl String?
+  bannerUrl String?
   active Boolean @default(true)
   createdAt DateTime @default(now())
   memberships LaboratoryMembership[]
@@ -80,6 +88,7 @@ model Laboratory {
   versions ReportVersion[]
   files ReportFile[]
   subscriptions Subscription[]
+  subscriptionEvents SubscriptionEvent[]
   clients Client[]
   samples Sample[]
   serviceOrders ServiceOrder[]
@@ -97,12 +106,14 @@ model User {
   name String
   email String @unique
   passwordHash String
+  firstAccess String?
   globalRole GlobalRole @default(USER)
   active Boolean @default(true)
   createdAt DateTime @default(now())
   memberships LaboratoryMembership[]
   sessions Session[]
   resets PasswordReset[]
+  subscriptionEvents SubscriptionEvent[]
 }
 model LaboratoryMembership {
   laboratoryId String @db.Uuid
@@ -223,9 +234,10 @@ model Plan {
   id String @id @default(uuid()) @db.Uuid
   name String
   price Decimal @db.Decimal(12,2)
-  maxUsers Int
-  maxReports Int
-  storageBytes BigInt
+  durationDays Int @default(30)
+  maxUsers Int?
+  maxReports Int?
+  storageBytes BigInt?
   active Boolean @default(true)
   subscriptions Subscription[]
 }
@@ -234,11 +246,25 @@ model Subscription {
   laboratoryId String @db.Uuid
   planId String @db.Uuid
   status String
+  cancelAtPeriodEnd Boolean @default(false)
   startsAt DateTime
   expiresAt DateTime
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
   plan Plan @relation(fields: [planId], references: [id], onDelete: Restrict)
   @@index([laboratoryId, expiresAt])
+}
+
+model SubscriptionEvent {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  actorId String @db.Uuid
+  action String
+  previous Json?
+  next Json
+  createdAt DateTime @default(now())
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([laboratoryId, createdAt])
 }
 
 model Client {
@@ -256,6 +282,7 @@ model Client {
   @@index([laboratoryId, active, name])
 }
 model Sample {
+  soilAnalyses SoilAnalysis[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   identification String
@@ -478,4 +505,35 @@ model DispatchRule {
   intervalHours Int?
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
   @@index([laboratoryId])
+}
+
+enum SoilAnalysisStage {
+  DRAFT
+  IN_REVIEW
+  RETURNED
+  APPROVED
+}
+
+enum SampleAnalysisKind {
+  SOIL
+  PIGMENTS
+}
+
+model SoilAnalysis {
+  kind SampleAnalysisKind @default(SOIL)
+  laboratoryId String @db.Uuid
+  sampleId String @db.Uuid
+  version Int
+  revision Int @default(1)
+  stage SoilAnalysisStage @default(DRAFT)
+  calculation Json
+  updatedBy String @db.Uuid
+  submittedBy String? @db.Uuid
+  submittedAt DateTime?
+  reviewedBy String? @db.Uuid
+  reviewedAt DateTime?
+  reviewNote String?
+  sample Sample @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
+
+  @@id([laboratoryId, sampleId, kind, version])
 }
