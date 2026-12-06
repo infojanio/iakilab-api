@@ -1,3 +1,4 @@
+import { PrismaInventoryRepository } from '../../repositories/prisma/prisma-inventory-repository.js'
 import { PrismaAnalysisWorklistRepository } from '../../repositories/prisma/prisma-analysis-worklist-repository.js'
 import { PrismaSoilAnalysisRepository } from '../../repositories/prisma/prisma-soil-analysis-repository.js'
 import { makeSmtpRecoveryMailer } from '../../lib/smtp-recovery-mailer.js'
@@ -75,6 +76,7 @@ export async function makeServices(config: Config) {
       auth,
       authentication.getLaboratoryProfile,
       {
+        inventory: new PrismaInventoryRepository(prisma),
         analysisWorklists: new PrismaAnalysisWorklistRepository(prisma),
         clients: new PrismaClientsRepository(prisma),
         samples: new PrismaSamplesRepository(prisma),

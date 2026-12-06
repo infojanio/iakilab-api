@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom'
+import { StockAlerts } from '../components/StockAlerts'
+import { ReversePreparation, StockPreparationForm } from '../components/StockPreparationForm'
+import { inventoryService, type Inventory } from '../services/inventory'
 import { useEffect, useState } from 'react'
 import { EventDetails, EventForm, LotDetails, LotForm } from '../components/PreparationCatalog'
 import { RouteDispatch } from '../components/RouteDispatch'
@@ -15,16 +19,31 @@ type Catalog = Awaited<ReturnType<typeof preparationService.catalog>>
 export function LaboratoryOperations({ routine }: { routine: 'calibration' | 'bottles' }) {
  const { user } = useAuth()
  if (user?.role !== 'ADMIN' && user?.role !== 'ANALISTA') return <p role="alert">Acesso não autorizado.</p>
- return <OperationContent key={routine + user.laboratoryId} routine={routine} lab={user.laboratoryId}/>
+ return <OperationContent key={routine + user.laboratoryId} routine={routine} lab={user.laboratoryId} admin={user.role === 'ADMIN'}/>
 }
 
-function OperationContent({ routine, lab }: { routine: 'calibration' | 'bottles'; lab?: string }) {
+function OperationContent({ routine, lab, admin }: { routine: 'calibration' | 'bottles'; lab?: string; admin: boolean }) {
  const [catalog, setCatalog] = useState<Catalog>()
  const [error, setError] = useState('')
  const [message, setMessage] = useState('')
  const [refresh, setRefresh] = useState(0)
  const [editor, setEditor] = useState<{ kind: 'device'; id: string } | { kind: 'lot'; lot?: PrepLot } | { kind: 'route' }>()
  const calibration = routine === 'calibration'
+ const [params] = useSearchParams()
+ const preparationId = params.get('preparo')
+ const [stock, setStock] = useState<Inventory>()
+ const [stockError, setStockError] = useState('')
+ useEffect(() => {
+  if (calibration || !catalog?.stockEnabled) return
+  let active = true
+  setStockError('')
+  inventoryService(lab).overview().then(value => { if (active) setStock(value) })
+   .catch(error => { if (active) setStockError(errorText(error)) })
+  return () => { active = false }
+ }, [calibration, catalog?.stockEnabled, lab, refresh])
+ useEffect(() => {
+  if (!calibration && preparationId && catalog) document.getElementById('preparo-' + preparationId)?.scrollIntoView({ block: 'center' })
+ }, [calibration, preparationId, catalog])
  useEffect(() => {
   let active = true
   setError('')
@@ -34,7 +53,7 @@ function OperationContent({ routine, lab }: { routine: 'calibration' | 'bottles'
  }, [lab, refresh])
 
  async function saved() {
-  setMessage(calibration ? 'Calibração registrada.' : 'Preparo registrado.')
+  setMessage(calibration ? 'Calibração registrada.' : 'Preparo atualizado.')
   setEditor(undefined)
   setRefresh(n => n + 1)
  }
@@ -47,6 +66,8 @@ function OperationContent({ routine, lab }: { routine: 'calibration' | 'bottles'
     {calibration ? 'Registrar calibração' : 'Registrar preparo'}
    </button>}/>
   {message && <p role="status">{message}</p>}
+  {stock && <StockAlerts stock={stock} compact/>}
+  {stockError && <p role="alert" className="error">{stockError}</p>}
   {error && <><p role="alert" className="error">{error}</p>
    <button type="button" className="button" onClick={() => setRefresh(n => n + 1)}>Tentar novamente</button></>}
   {!catalog && !error && <p role="status">Carregando registros…</p>}
@@ -70,10 +91,13 @@ function OperationContent({ routine, lab }: { routine: 'calibration' | 'bottles'
    </> : <>
     <button type="button" className="button" onClick={() => { setMessage(''); setEditor({ kind: 'route' }) }}>Vincular lotes à coleta</button>
     {!catalog.lots.length && <p>Nenhum preparo registrado.</p>}
-    {catalog.lots.map(lot => <details key={lot.id} className="preparation-record">
-     <summary>{lot.code} · {lot.bottleType} · {fieldDateTime(lot.preparedAt)}</summary>
+    {catalog.lots.map(lot => <details key={lot.id} id={'preparo-' + lot.id} open={preparationId === lot.id || undefined} className="preparation-record">
+     <summary>{lot.code} · {lot.bottleType} · {fieldDateTime(lot.preparedAt)}
+      {lot.stage && ' · ' + { LEGACY: 'Histórico', DRAFT: 'Rascunho', FINALIZED: 'Finalizado', REVERSED: 'Estornado' }[lot.stage]}</summary>
      <LotDetails lot={lot}/>
-     <button type="button" className="button small" onClick={() => { setMessage(''); setEditor({ kind: 'lot', lot }) }}>Editar preparo</button>
+     {(catalog.stockEnabled && lot.stage === 'DRAFT' || !catalog.stockEnabled && (!lot.stage || lot.stage === 'LEGACY')) &&
+      <button type="button" className="button small" onClick={() => { setMessage(''); setEditor({ kind: 'lot', lot }) }}>Editar preparo</button>}
+     {admin && catalog.stockEnabled && <ReversePreparation lot={lot} lab={lab} saved={saved}/>}
     </details>)}
    </>}
   </Panel>}
@@ -85,7 +109,8 @@ function OperationContent({ routine, lab }: { routine: 'calibration' | 'bottles'
    {device && <EventForm key={device.id} device={device} lab={lab} initialKind="CALIBRATION" fixedKind saved={saved}/>}
   </Modal>}
   {editor?.kind === 'lot' && <Modal title={editor.lot ? 'Editar preparo' : 'Registrar preparo'} onClose={() => setEditor(undefined)}>
-   <LotForm lot={editor.lot} lab={lab} saved={saved}/>
+   {catalog?.stockEnabled ? <StockPreparationForm key={editor.lot?.id} lot={editor.lot} lab={lab} saved={saved}/>
+    : <LotForm lot={editor.lot} lab={lab} saved={saved}/>}
   </Modal>}
   {editor?.kind === 'route' && <CollectionPreparation lab={lab} close={() => { setEditor(undefined); setRefresh(n => n + 1) }}/>}
  </>

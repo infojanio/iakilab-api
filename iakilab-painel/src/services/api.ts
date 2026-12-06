@@ -1,3 +1,4 @@
+import { stockMessages } from './stock-messages'
 import { issuanceFailureMessage, signingErrors } from './report-signing'
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '')
@@ -58,11 +59,12 @@ async function readResponse<T>(
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
       const rectification = /^\/reports\/[^/]+\/(rectifications|rectification-pdf)(?:\?|$)/.test(path)
+      const stock = path.startsWith('/inventory')
       const collectionRoute = path.startsWith('/collection-routes')
       const managingUser = (path === '/users' && init.method === 'POST') ||
         (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
       const managingPlatform = /^\/(laboratories|subscriptions|plans)(?:[/?]|$)/.test(path)
-      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || a1Configuration || sampleWorkflow || rectification || collectionRoute ? await response.json().catch(() => null) : null
+      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || a1Configuration || sampleWorkflow || rectification || collectionRoute || stock ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
@@ -137,7 +139,8 @@ async function readResponse<T>(
         REPORT_SOURCE_CONFLICT: 'O vínculo das amostras deste rascunho não pode ser alterado.',
         REPORT_RESULTS_REQUIRED: 'Registre os resultados antes de enviar à revisão.',
       } as Record<string,string>)[detail?.code] : undefined
-      const message = orderDraftMessage ?? platformMessage ?? collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
+      const stockMessage = stock ? stockMessages[detail?.code] : undefined
+      const message = stockMessage ?? orderDraftMessage ?? platformMessage ?? collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
         ? 'Já existe um laudo com esse número neste laboratório. Abra o laudo existente na lista ou informe outro número se este for um novo laudo.'
         : known ? issuance ? issuanceFailureMessage(detail.code) : signingErrors[detail.code] : undefined) ?? {
         401: path === '/sessions' ? 'E-mail ou senha inválidos.' : 'Sessão expirada. Entre novamente.',

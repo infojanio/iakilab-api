@@ -76,7 +76,7 @@ export class PrismaCollectionPreparationRepository implements CollectionPreparat
     record: snapshotJson({ responsible, inputs, condition, author: actor }),
    }
    if (!id) return tx.bottlePrepLot.create({ data: { laboratoryId: lab, ...record } })
-   const changed = await tx.bottlePrepLot.updateMany({ where: { laboratoryId: lab, id }, data: record })
+   const changed = await tx.bottlePrepLot.updateMany({ where: { laboratoryId: lab, id, stage: 'LEGACY' }, data: record })
    if (!changed.count) throw new AppError(404, 'RECORD_NOT_FOUND')
    return tx.bottlePrepLot.findUnique({ where: { laboratoryId_id: { laboratoryId: lab, id } } })
   })

@@ -1,3 +1,5 @@
+import type { InventoryRepository } from '../../repositories/prisma/Iprisma/inventory-repository.js'
+import { makeManageInventoryUseCase } from './make-manage-inventory-use-case.js'
 import type { AnalysisWorklistRepository } from '../../repositories/prisma/Iprisma/analysis-worklist-repository.js'
 import { makeAnalysisWorklistsUseCase } from './make-analysis-worklists-use-case.js'
 import type { PigmentAnalysisRepository } from '../../repositories/prisma/Iprisma/pigment-analysis-repository.js'
@@ -45,6 +47,7 @@ import { makeSaveSampleAnalysisUseCase } from './make-save-sample-analysis-use-c
 import { makeArchiveSampleUseCase } from './make-archive-sample-use-case.js'
 
 type LaboratoryRepositories = {
+  inventory?: InventoryRepository
   analysisWorklists?: AnalysisWorklistRepository
   clients: ClientsRepository
   samples: SamplesRepository
@@ -64,6 +67,7 @@ export function makeLaboratoryUseCases(
 ) {
   const pigmentAnalysis = repositories.pigmentAnalysis && makeManagePigmentAnalysisUseCase(auth, repositories.pigmentAnalysis, getLaboratoryProfile)
   return {
+    inventory: repositories.inventory && makeManageInventoryUseCase(auth, repositories.inventory),
     analysisWorklists: repositories.analysisWorklists && makeAnalysisWorklistsUseCase(auth, repositories.analysisWorklists),
     orders: orders && {
       pigmentAnalysis,

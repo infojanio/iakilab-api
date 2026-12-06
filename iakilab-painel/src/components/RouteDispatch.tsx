@@ -152,7 +152,7 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
   } finally { setPending(false) }
  }
  const blocked = evaluation?.issues.some(issue => issue.action === 'BLOCK')
- const lotOptions = catalog?.lots.map(lot => <option key={lot.id} value={lot.id}>{lot.code} · {lot.bottleType}</option>)
+ const lotOptions = catalog?.lots.filter(lot => lot.stage !== 'DRAFT' && lot.stage !== 'REVERSED').map(lot => <option key={lot.id} value={lot.id}>{lot.code} · {lot.bottleType}</option>)
  return <Modal title="Registrar saída" onClose={repair?()=>void returnToDispatch():onClose}>
   {repair&&<PreparationCatalog lab={lab} canConfigure={user?.role==='ADMIN'} inline initialEditor={repair} onClose={()=>void returnToDispatch()}/>}
   <div hidden={Boolean(repair)}>
@@ -211,7 +211,7 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
       }
       return [<button key={device.id} type="button" className="button small" onClick={()=>setRepair(target)}>Regularizar {device.code}</button>]
      })}
-     {catalog?.lots.filter(lot=>evaluation?.bottles.some(bottle=>bottle.lotId===lot.id&&bottle.conditions.some(issue=>issue.action==='BLOCK'))).map(lot=>
+     {catalog?.lots.filter(lot=>!catalog.stockEnabled&&(!lot.stage||lot.stage==='LEGACY')&&evaluation?.bottles.some(bottle=>bottle.lotId===lot.id&&bottle.conditions.some(issue=>issue.action==='BLOCK'))).map(lot=>
       <button key={lot.id} type="button" className="button small" onClick={()=>setRepair({kind:'lot',lot})}>Regularizar lote {lot.code}</button>)}
     </div>
    </section>}

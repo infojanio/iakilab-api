@@ -68,6 +68,8 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  stockItems StockItem[]
+  stockSettings StockSettings?
   id String @id @default(uuid()) @db.Uuid
   slug String @unique
   name String
@@ -479,7 +481,17 @@ model FieldDeviceEvent {
   @@index([laboratoryId, deviceId, occurredAt])
 }
 
+enum BottlePrepStage {
+  LEGACY
+  DRAFT
+  FINALIZED
+  REVERSED
+}
+
 model BottlePrepLot {
+  stage BottlePrepStage @default(LEGACY)
+  revision Int @default(1)
+  stockMovements StockMovement[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   code String
@@ -536,4 +548,67 @@ model SoilAnalysis {
   sample Sample @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
 
   @@id([laboratoryId, sampleId, kind, version])
+}
+
+enum StockMovementKind {
+  ENTRY
+  CONSUMPTION
+  LOSS
+  ADJUSTMENT
+  REVERSAL
+}
+
+model StockSettings {
+  laboratoryId String @id @db.Uuid
+  warningDays Int @default(30)
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+}
+
+model StockItem {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  name String
+  unit String
+  minimum Decimal @db.Decimal(24, 6)
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  lots StockLot[]
+
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, name])
+}
+
+model StockLot {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  itemId String @db.Uuid
+  code String
+  balance Decimal @db.Decimal(24, 6)
+  receivedOn DateTime @db.Date
+  expiresOn DateTime? @db.Date
+  unitCost Decimal? @db.Decimal(24, 6)
+  item StockItem @relation(fields: [laboratoryId, itemId], references: [laboratoryId, id], onDelete: Restrict)
+  movements StockMovement[]
+
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, itemId, code])
+}
+
+model StockMovement {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  lotId String @db.Uuid
+  preparationId String? @db.Uuid
+  kind StockMovementKind
+  quantity Decimal @db.Decimal(24, 6)
+  unitCost Decimal? @db.Decimal(24, 6)
+  occurredOn DateTime @db.Date
+  recordedAt DateTime @default(now())
+  actorId String @db.Uuid
+  actorName String
+  reason String?
+  lot StockLot @relation(fields: [laboratoryId, lotId], references: [laboratoryId, id], onDelete: Restrict)
+  preparation BottlePrepLot? @relation(fields: [laboratoryId, preparationId], references: [laboratoryId, id], onDelete: Restrict)
+
+  @@index([laboratoryId, occurredOn, recordedAt])
+  @@index([laboratoryId, preparationId])
 }

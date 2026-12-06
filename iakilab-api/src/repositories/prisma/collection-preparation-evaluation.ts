@@ -40,7 +40,7 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
   tx.fieldDevice.findMany({ where: { laboratoryId: lab, id: { in: selection.deviceIds } }, include: {
    events: { where: { occurredAt: { lte: at } }, orderBy: [{ occurredAt: 'desc' }, { recordedAt: 'desc' }, { id: 'desc' }] },
   } }),
-  tx.bottlePrepLot.findMany({ where: { laboratoryId: lab, id: { in: [...lotCounts.keys()] } } }),
+  tx.bottlePrepLot.findMany({ where: { laboratoryId: lab, id: { in: [...lotCounts.keys()] }, stage: { in: ['LEGACY', 'FINALIZED'] } } }),
   tx.dispatchRule.findMany({ where: { laboratoryId: lab }, orderBy: { id: 'asc' } }),
  ])
  if (devices.length !== selection.deviceIds.length || lots.length !== lotCounts.size)
@@ -107,8 +107,11 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
   const firstIssue = issues.length
   if (!lot) apply('LOT_MISSING', subject, 'Frasco sem lote de preparo.', applies, true)
   if (lot && lot.expiresAt && lot.expiresAt <= at) apply('LOT_EXPIRED', subject, 'Lote ' + lot.code + ' vencido.', applies, true)
-  if (lot && (!lot.available || lot.preparedAt > at || lot.used + (lotCounts.get(lot.id) ?? 0) > lot.quantity))
-   apply('LOT_UNAVAILABLE', subject, 'Lote ' + lot.code + ' indisponível ou com saldo insuficiente.', applies, true)
+  if (lot && (!lot.available || lot.preparedAt > at || lot.used + (lotCounts.get(lot.id) ?? 0) > lot.quantity)) {
+   const reason = 'Lote ' + lot.code + ' indisponível ou com saldo insuficiente.'
+   if (lot.stage === 'FINALIZED') issues.push({ condition: 'LOT_UNAVAILABLE', subject, reason, action: 'BLOCK' })
+   else apply('LOT_UNAVAILABLE', subject, reason, applies, true)
+  }
   return { ...bottle, lotId: lotId ?? null, conditions: issues.slice(firstIssue) }
  })
  return {

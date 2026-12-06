@@ -144,3 +144,20 @@ No painel, abra a ficha no detalhe de uma amostra de água coletada ou na grade 
 - A formatação condicional usa os limites estritos abaixo de 0,1 e acima de 1,0 em B7:M7 e também em B8:B10. Durante a homologação, o alerta operacional aplica a faixa a 664 nm antes, na leitura original e na leitura após diluição. Os resultados da ficha conservam precisão intermediária e usam duas casas na apresentação.
 - Na primeira coluna, A = −0,064 e D = −0,130. A clorofila bruta é positiva, mas A e D não positivos fazem a planilha reportar zero. A feofitina também zera pelo limite mínimo. A API guarda os resultados brutos e os motivos dessas duas regras.
 - O responsável técnico precisa confirmar quais leituras devem ser controladas, os limites e as fronteiras, o procedimento de diluição e o reporte de zeros e negativos. A aprovação atual libera a prévia de homologação. A emissão oficial depende de uma versão homologada do método e do vínculo da ficha aprovada ao rascunho oficial antes da assinatura.
+
+## Estoque de reagentes e insumos
+
+Ative a integração para o LabMoura com `STOCK_PILOT_LAB_ID=<UUID do laboratório>` após a migration `202612060001_inventory` no ambiente local de homologação. A migração mantém os preparos existentes como históricos e conserva tanto as descrições originais dos insumos quanto os vínculos com coletas. Os preparos históricos continuam consultáveis. A ativação direciona novos lançamentos do piloto ao formulário integrado.
+
+A lista, os alertas e as movimentações usam os lotes do laboratório autorizado. As unidades de controle disponíveis são un, mL, L, g e kg. A unidade fica fixa após o cadastro. As operações usam a unidade do item e aceitam até seis casas decimais nas unidades fracionárias. Entradas, perdas e ajustes geram movimentos com autor e data. Perdas, ajustes, configuração da janela e estornos exigem perfil ADMIN. Analistas podem cadastrar itens e entradas, salvar e finalizar preparos.
+
+A validade do estoque é uma data de calendário de São Paulo. Um lote é utilizável até o fim da data de validade. O saldo utilizável soma os saldos dentro da validade. O aviso de validade próxima começa com 30 dias e pode ser regulado de 1 a 365 dias. O custo unitário é opcional e é copiado para a movimentação; o total e o custo por frasco ficam registrados no preparo. Lotes com custo ausente deixam o total pendente e preservam o subtotal conhecido.
+
+### Conferência no piloto
+
+1. Em **Operações do laboratório → Estoque de reagentes e insumos → Itens**, cadastre um frasco em `un` com mínimo 10. Em **Lotes**, registre entrada de 28 com custo unitário de R$ 0,60 e validade nos próximos 15 dias.
+2. Em **Operações do laboratório → Preparo de frascos**, registre 24 frascos aptos e consumo de 25 desse lote. Salve o rascunho e confira que o saldo continua 28. Reabra pelo botão **Editar preparo** e finalize. Confira saldo 3, alerta de estoque baixo, custo de R$ 15,00 e custo por frasco de R$ 0,625.
+3. Na tela do estoque, abra **Movimentações**, filtre por Consumo e siga o atalho para o preparo. Antes de vincular os frascos a uma coleta, um ADMIN pode estornar com justificativa. O estorno acrescenta movimentos de devolução e conserva o consumo e o custo originais. Para corrigir o preparo estornado, registre um novo preparo com código próprio. Uma associação já registrada em coleta ou o uso dos frascos bloqueia o estorno.
+4. Para validar vencimento, registre outro lote com entrada histórica e validade anterior à data atual. Confira o lote no card **Lote vencido** e o histórico de entrada. Esse saldo fica fora do saldo utilizável e a API impede a finalização de um rascunho que tente usá-lo.
+
+Cada gravação do estoque usa a mesma trava transacional por laboratório do despacho. A API soma quantidades por lote antes de validar a baixa. O rascunho usa revisão otimista e a finalização repetida com a mesma revisão retorna o resultado consolidado. Rascunhos e estornos não podem ser associados a frascos de uma coleta.

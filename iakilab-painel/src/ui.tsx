@@ -1,3 +1,4 @@
+import Inventory from './pages/Inventory'
 import { AnalysisWorkPage } from './pages/AnalysisWorklists'
 import { LaboratoryOperations } from './pages/LaboratoryOperations'
 import {Navigate,Route,Routes,Outlet,useLocation} from 'react-router-dom'
@@ -28,5 +29,6 @@ export default function App(){return <AuthProvider><Routes><Route path="/" eleme
  <Route path="pigment-analysis/batch" element={<AnalysisWorkPage kind="pigments" view="batch"/>}/>
  <Route path="pigment-analysis/:sampleId" element={<AnalysisWorkPage kind="pigments" view="sample"/>}/>
  <Route path="equipment-calibration" element={<LaboratoryOperations routine="calibration"/>}/>
+ <Route path="inventory" element={<Inventory/>}/>
  <Route path="bottle-preparation" element={<LaboratoryOperations routine="bottles"/>}/>
  </Route></Route></Route><Route element={<PrivateRoute roles={['SUPER_ADMIN']}/>}><Route path="/platform" element={<Layout/>}>{platformRoutes(true)}</Route></Route><Route path="*" element={<Navigate to="/login" replace/>}/></Routes></AuthProvider>}

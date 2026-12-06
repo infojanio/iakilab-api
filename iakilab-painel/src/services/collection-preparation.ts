@@ -14,7 +14,12 @@ export type DeviceEvent = {
 export type Device = { id: string; code: string; name: string; type: string; serial?: string; active: boolean; events: DeviceEvent[] }
 export type PrepLot = {
  id: string; code: string; bottleType: string; quantity: number; used: number; preparedAt: string; expiresAt?: string; available: boolean
- record: { responsible: string; inputs: Material[]; condition?: string }
+ stage?: 'LEGACY' | 'DRAFT' | 'FINALIZED' | 'REVERSED'; revision?: number
+ record: {
+  responsible: string; inputs: (Material & { lotId?: string; cost?: string | null })[]; condition?: string
+  cost?: { known: string; total: string | null; perBottle: string | null }
+  reversal?: { reason: string; at: string; actor: { name: string } }
+ }
 }
 export const conditions = {
  DEVICE_INACTIVE: 'Aparelho inativo',
@@ -42,7 +47,7 @@ export type Evaluation = {
  issues: Issue[]
  rules: Rule[]
 }
-type Catalog = { devices: Device[]; lots: PrepLot[]; rules: Rule[] }
+type Catalog = { devices: Device[]; lots: PrepLot[]; rules: Rule[]; stockEnabled?: boolean }
 const scope = (lab?: string) => lab ? '?' + new URLSearchParams({ laboratoryId: lab }) : ''
 const path = '/collection-routes/preparation'
 function send<T>(url: string, lab?: string, method = 'GET', data?: unknown) {

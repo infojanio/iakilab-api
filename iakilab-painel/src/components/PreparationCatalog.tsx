@@ -1,3 +1,5 @@
+import { ReversePreparation, StockPreparationForm } from './StockPreparationForm'
+import { stockCost } from '../services/inventory'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Modal } from './common'
 import { conditions, preparationService, type Device, type DeviceEvent, type EventKind, type Material, type PrepLot, type Rule } from '../services/collection-preparation'
@@ -109,7 +111,16 @@ export function LotDetails({ lot }: { lot: PrepLot }) {
   <p>{fieldDateTime(lot.preparedAt)} · {lot.record.responsible}</p>
   {lot.expiresAt && <p>Validade {fieldDateTime(lot.expiresAt)}</p>}
   {lot.record.condition && <p>{lot.record.condition}</p>}
-  <strong>Insumos consumidos no preparo</strong><Materials rows={lot.record.inputs}/>
+  {lot.stage === 'DRAFT' ? <p>{lot.record.inputs.length} insumo(s) no rascunho.</p> : <>
+   <strong>Insumos consumidos no preparo</strong><Materials rows={lot.record.inputs}/>
+   {lot.record.cost && <div>
+    {lot.record.inputs.map((line, index) => <p key={index}>{line.name} · {line.lot} · {line.cost == null ? 'Custo pendente' : stockCost(line.cost)}</p>)}
+    <p>{lot.record.cost.total === null ? 'Custo total pendente · subtotal conhecido ' + stockCost(lot.record.cost.known)
+     : 'Custo dos insumos ' + stockCost(lot.record.cost.total)}</p>
+    {lot.record.cost.perBottle !== null && <p>Custo por frasco apto {stockCost(lot.record.cost.perBottle)}</p>}
+   </div>}
+  </>}
+  {lot.record.reversal && <p>Estornado por {lot.record.reversal.actor.name} em {fieldDateTime(lot.record.reversal.at)} · {lot.record.reversal.reason}</p>}
  </div>
 }
 
@@ -238,7 +249,9 @@ export function PreparationCatalog({ lab, canConfigure, onClose, inline, initial
   </Form>}
   {editor?.kind === 'event' && <><h3>{editor.original ? 'Corrigir evento' : 'Registrar evento'} · {editor.device.code}</h3>
    <EventForm device={editor.device} original={editor.original} lab={lab} initialKind={editor.eventKind} adjustmentId={editor.adjustmentId} saved={saved}/></>}
-  {editor?.kind === 'lot' && <LotForm lot={lot} lab={lab} saved={saved}/>}
+  {editor?.kind === 'lot' && catalog && (catalog.stockEnabled
+   ? <StockPreparationForm key={lot?.id} lot={lot} lab={lab} saved={saved}/>
+   : <LotForm lot={lot} lab={lab} saved={saved}/>)}
   {editor?.kind === 'rules' && catalog && <RulesForm initial={catalog.rules} lab={lab} saved={saved}/>}
   {!editor && catalog && <>
    <div className="collection-actions">
@@ -269,7 +282,9 @@ export function PreparationCatalog({ lab, canConfigure, onClose, inline, initial
    {catalog.lots.map(lot => <details className="preparation-record" key={lot.id}>
     <summary>{lot.code} · {lot.bottleType}</summary>
     <LotDetails lot={lot}/>
-    <button className="button small" onClick={() => setEditor({kind:'lot',lot})}>Editar lote</button>
+    {(lot.stage === 'DRAFT' && catalog.stockEnabled || !catalog.stockEnabled && (!lot.stage || lot.stage === 'LEGACY')) &&
+     <button className="button small" onClick={() => setEditor({kind:'lot',lot})}>Editar lote</button>}
+    {canConfigure && catalog.stockEnabled && <ReversePreparation lot={lot} lab={lab} saved={saved}/>}
    </details>)}
   </>}
  </>

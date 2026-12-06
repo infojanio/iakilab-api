@@ -5,7 +5,7 @@ import type { AuthService } from '../auth/auth-service.js'
 import type { Scope } from '../laboratory/scope.js'
 
 export class ManageCollectionPreparationUseCase {
- constructor(private auth: AuthService, private repository: CollectionPreparationRepository, private storage: LocalPdfStorage) {}
+ constructor(private auth: AuthService, private repository: CollectionPreparationRepository, private storage: LocalPdfStorage, private stockPilot?: string) {}
 
  execute(scope: Scope, command: Extract<PreparationCommand, { action: 'evidence' }>): Promise<Buffer>
  execute(scope: Scope, command: PreparationCommand): Promise<unknown>
@@ -16,9 +16,11 @@ export class ManageCollectionPreparationUseCase {
   const { id, name } = scope.actor.user
   const actor = { id, name }
   switch (command.action) {
-   case 'catalog': return this.repository.catalog(lab)
+   case 'catalog': return { ...await this.repository.catalog(lab) as object, stockEnabled: lab === this.stockPilot }
    case 'device': return this.repository.saveDevice(lab, command.id, command.data)
-   case 'lot': return this.repository.saveLot(lab, command.id, command.data, actor)
+   case 'lot':
+    if (lab === this.stockPilot) throw new AppError(409, 'STOCK_PREPARATION_REQUIRED')
+    return this.repository.saveLot(lab, command.id, command.data, actor)
    case 'rules': return this.repository.saveRules(lab, command.data)
    case 'preview': case 'prepare': return this.repository.evaluate(lab, command.id, command.data, command.action === 'prepare')
    case 'evidence': return this.download(lab, command.id)
