@@ -1,3 +1,4 @@
+import { confirmOrderCollection, receiveServiceOrder } from './receive-service-order.js'
 import { pigmentAnalysis } from '../samples/pigment-analysis.js'
 import type { FastifyInstance } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
@@ -26,6 +27,8 @@ export async function serviceOrderRoutes(
     app.post(path, secure, pigmentAnalysis(operations.pigmentAnalysis, 'batch'))
   }
   app.get('/service-orders/:id', secure, getServiceOrder(operations.getServiceOrder))
+  app.post('/service-orders/:id/collection-confirmation', secure, confirmOrderCollection(operations.receiveServiceOrder))
+  app.post('/service-orders/:id/reception', secure, receiveServiceOrder(operations.receiveServiceOrder))
   app.post(
     '/service-orders/:id/visit/complete',
     secure,

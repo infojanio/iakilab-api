@@ -3,6 +3,7 @@ export type OrderDraftSource = {
   sampleIds: string[]
   requestId: string
   bench: Record<string, string>
+  calculations?: Record<string, number>
 }
 
 export function orderDraftSource(data: unknown): OrderDraftSource | undefined {

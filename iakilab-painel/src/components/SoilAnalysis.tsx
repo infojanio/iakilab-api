@@ -23,7 +23,7 @@ function parse(input: Inputs) {
  return { entries, invalid }
 }
 
-export function SoilAnalysis({ sampleId, laboratoryId }: { sampleId: string; laboratoryId?: string }) {
+export function SoilAnalysis({ sampleId, laboratoryId, onApproved }: { sampleId: string; laboratoryId?: string; onApproved?: () => void }) {
  const api = useMemo(() => soilAnalysisService(sampleId, laboratoryId), [sampleId, laboratoryId])
  const [enabled, setEnabled] = useState(false)
  const [canReview, setCanReview] = useState(false)
@@ -114,7 +114,10 @@ export function SoilAnalysis({ sampleId, laboratoryId }: { sampleId: string; lab
    setEditing(false)
    setDirty(false)
    setNote('')
-   if (result.stage === 'APPROVED') setApproved(result.version)
+   if (result.stage === 'APPROVED') {
+    setApproved(result.version)
+    onApproved?.()
+   }
    setMessage({ save: 'Rascunho salvo.', submit: 'Ficha encaminhada para revisão.',
     approve: 'Ficha aprovada para homologação.', return: 'Ficha devolvida para ajuste.' }[action])
   })

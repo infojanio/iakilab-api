@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { collectedForServiceOrder } from '../../use-cases/service-orders/service-order-next-step.js'
 import { AppError } from '../../domain.js'
+import { approvedCalculation } from '../../use-cases/reports/approved-calculation.js'
 import { orderDraftSource, reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import type {
@@ -26,12 +27,12 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
         const existing = await db.report.findUnique({ where: { laboratoryId_id: { laboratoryId, id } } })
         if (existing) {
           const previous = orderDraftSource(existing.draftData)
-          if (existing.kind !== data.kind || previous?.orderId !== source.orderId ||
+          if (existing.kind !== data.kind || previous?.orderId !== source.orderId || Boolean(previous?.calculations) !== Boolean(source.calculations) ||
             JSON.stringify(previous.sampleIds) !== JSON.stringify(source.sampleIds))
             throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
           return existing
         }
-        await this.validateSamples(db, laboratoryId, data.kind, source)
+        await this.validateSamples(db, laboratoryId, data.kind, source, data.draftData)
       }
       const report = await db.report.create({
         data: {
@@ -66,12 +67,13 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
     laboratoryId: string,
     kind: string,
     source: NonNullable<ReturnType<typeof orderDraftSource>>,
+    draft: Prisma.InputJsonValue | Prisma.JsonValue,
     requireResults = false,
   ) {
     if (kind === 'WATER' && source.sampleIds.length !== 1) throw new AppError(422, 'REPORT_SOURCE_MATRIX')
     const order = await db.serviceOrder.findUnique({
       where: { laboratoryId_id: { laboratoryId, id: source.orderId } },
-      select: { id: true },
+      select: { id: true, operationalClosedAt: true },
     })
     if (!order) throw new AppError(404, 'RECORD_NOT_FOUND')
 
@@ -86,11 +88,56 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
     })
     if (samples.length !== source.sampleIds.length || samples.some(sample => !collectedForServiceOrder(sample))) throw new AppError(422, 'REPORT_SOURCE_SAMPLES')
     if (samples.some(sample => reportSampleKind(sample.type) !== kind)) throw new AppError(422, 'REPORT_SOURCE_MATRIX')
-    if (requireResults && samples.some(sample => !sample.analysisResult?.trim()))
+    if (source.calculations) {
+      await this.validateCalculations(db, laboratoryId, kind, source, draft, Boolean(order.operationalClosedAt))
+    }
+    if (requireResults && samples.some(sample => !sample.analysisResult?.trim() && !source.calculations?.[sample.id]))
       throw new AppError(422, 'REPORT_SOURCE_PENDING')
     if (Object.keys(source.bench).length !== samples.length ||
       samples.some(sample => source.bench[sample.id] !== (sample.analysisResult ?? '')))
       throw new AppError(422, 'REPORT_SOURCE_REFRESH')
+  }
+
+  private async validateCalculations(
+    db: Prisma.TransactionClient, laboratoryId: string, kind: string,
+    source: NonNullable<ReturnType<typeof orderDraftSource>>, draft: Prisma.InputJsonValue | Prisma.JsonValue, closed: boolean,
+  ) {
+    const versions = source.calculations ?? {}
+    if (!closed || Object.keys(versions).length !== source.sampleIds.length ||
+      source.sampleIds.some(id => !Object.hasOwn(versions, id))) throw new AppError(422, 'REPORT_CALCULATION_REQUIRED')
+    const sheets = await db.soilAnalysis.findMany({
+      where: { laboratoryId, stage: 'APPROVED', kind: kind === 'SOIL' ? 'SOIL' : 'PIGMENTS',
+        OR: source.sampleIds.map(sampleId => ({ sampleId, version: versions[sampleId] })) },
+    })
+    const snapshot = draft as {
+      waterResults?: { id: string; parameter: string; unit: string; method: string; group: string; result: string }[]
+      soilParameters?: { id: string; parameter: string; unit: string; method: string; group: string }[]
+      soilSamples?: { id: string; results: Record<string, string> }[]
+    }
+    const officialIds = new Set<string>()
+    for (const sampleId of source.sampleIds) {
+      const calculation = approvedCalculation(sheets.find(sheet => sheet.sampleId === sampleId))
+      if (!calculation) throw new AppError(422, 'REPORT_CALCULATION_REQUIRED')
+      const soil = kind === 'SOIL'
+      const rows = soil ? snapshot.soilParameters : snapshot.waterResults
+      const values = soil
+        ? snapshot.soilSamples?.find(sample => sample.id === sampleId)?.results
+        : Object.fromEntries(snapshot.waterResults?.map(row => [row.id, row.result]) ?? [])
+      const allowed = new Set(calculation.rows.map(row => row.id))
+      for (const id of allowed) officialIds.add(id)
+      if (!values || Object.keys(values).some(id => id.startsWith('os-calculo-') && !allowed.has(id)))
+        throw new AppError(422, 'REPORT_CALCULATION_REFRESH')
+      for (const expected of calculation.rows) {
+        const matching = rows?.filter(row => row.id === expected.id) ?? []
+        const [row] = matching
+        if (matching.length !== 1 || row.parameter !== expected.parameter || row.unit !== expected.unit ||
+          row.method !== calculation.method || row.group !== (soil ? 'SOIL' : 'PHYSICOCHEMICAL') ||
+          values[expected.id] !== expected.result) throw new AppError(422, 'REPORT_CALCULATION_REFRESH')
+      }
+    }
+    const parameters = kind === 'SOIL' ? snapshot.soilParameters : snapshot.waterResults
+    if (parameters?.some(row => row.id.startsWith('os-calculo-') && !officialIds.has(row.id)))
+      throw new AppError(422, 'REPORT_CALCULATION_REFRESH')
   }
 
   async transition(laboratoryId: string, id: string, change: DraftTransition) {
@@ -100,13 +147,13 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
         const source = orderDraftSource(current?.draftData)
         const next = orderDraftSource(change.draft?.draftData)
         if (change.draft && (source || next)) {
-          if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId ||
+          if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId || Boolean(source.calculations) !== Boolean(next.calculations) ||
             JSON.stringify(source.sampleIds) !== JSON.stringify(next.sampleIds))
             throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
         }
         if (source && current && current.revision === change.revision && current.stage === change.from) {
           if (current.serviceOrderId !== source.orderId) throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
-          await this.validateSamples(db, laboratoryId, current.kind, next ?? source, change.action === 'SUBMITTED')
+          await this.validateSamples(db, laboratoryId, current.kind, next ?? source, change.draft?.draftData ?? current.draftData, change.action === 'SUBMITTED')
         }
       }
       const updated = await db.report.updateMany({
@@ -130,6 +177,7 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
           reportId: id,
           actorId: change.actorId,
           action: change.action,
+          reason: change.reason,
           revision: report.revision,
         },
       })

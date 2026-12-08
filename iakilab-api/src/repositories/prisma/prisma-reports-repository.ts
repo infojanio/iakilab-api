@@ -48,7 +48,7 @@ export class PrismaReportsRepository implements ReportsRepository {
       where: { laboratoryId_id: { laboratoryId, id } },
       include: {
         versions: { orderBy: { number: 'desc' }, include: { files: true } },
-        events: { orderBy: { revision: 'asc' }, select: { action: true, createdAt: true } },
+        events: { orderBy: { revision: 'asc' }, select: { action: true, createdAt: true, reason: true } },
       },
     })
   }

@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { InspectSampleUseCase } from '../../../use-cases/samples/inspect-sample.js'
 import { identifier, scope } from '../request-scope.js'
 
-const inspection = z
+export const inspection = z
   .object({
     decision: z.enum(['ACCEPTED', 'ACCEPTED_WITH_RESERVATION', 'REJECTED']),
     condition: z.string().trim().min(1).max(2000),

@@ -32,7 +32,7 @@ export function SampleLabels({ ids, laboratoryId, onClose }: {
    : [label])} onClose={onClose}/>
 }
 
-type PrintableLabel = SampleLabel & { location?: string; bottleNumber?: number }
+export type PrintableLabel = SampleLabel & { location?: string; bottleNumber?: number }
 
 export function LabelPrint({title, labels, error, onClose}: {
  title: string; labels?: PrintableLabel[]; error?: string; onClose: () => void
@@ -41,7 +41,18 @@ export function LabelPrint({title, labels, error, onClose}: {
   {error && <p role="alert" className="error">{error}</p>}
   {!labels && !error && <p role="status">Carregando etiquetas…</p>}
   {labels && <>
-   <div className="sample-label-grid">
+   <SampleLabelCards labels={labels}/>
+   <div className="modal-actions">
+    <button className="button primary" onClick={() => window.print()}>
+     <Printer size={16}/>{labels.length === 1 ? 'Imprimir etiqueta' : 'Imprimir etiquetas'}
+    </button>
+   </div>
+  </>}
+ </Modal>
+}
+
+export function SampleLabelCards({labels,className='sample-label-grid'}:{labels:PrintableLabel[];className?:string}) {
+ return <div className={className}>
     {labels.map(label => <article className="sample-label" key={label.id}>
      <strong>{label.identification}</strong>
      {label.serviceOrderNumber && <p>OS: {label.serviceOrderNumber}</p>}
@@ -51,11 +62,4 @@ export function LabelPrint({title, labels, error, onClose}: {
      </p>}
     </article>)}
    </div>
-   <div className="modal-actions">
-    <button className="button primary" onClick={() => window.print()}>
-     <Printer size={16}/>{labels.length === 1 ? 'Imprimir etiqueta' : 'Imprimir etiquetas'}
-    </button>
-   </div>
-  </>}
- </Modal>
 }

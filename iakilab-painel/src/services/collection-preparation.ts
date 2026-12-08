@@ -2,16 +2,20 @@ import { request, requestReportPreview } from './api'
 
 export type Material = { name: string; lot: string; quantity?: string; unit?: string }
 export type Reading = { name: string; value: string; unit?: string; criterion?: string }
-export type EventKind = 'CALIBRATION' | 'ADJUSTMENT' | 'VERIFICATION'
+export type EventKind = 'CALIBRATION' | 'ADJUSTMENT' | 'VERIFICATION' | 'MAINTENANCE' | 'DOCUMENT' | 'RELEASE' | 'AUDIT'
 export type DeviceEvent = {
  id: string; kind: EventKind; occurredAt: string; recordedAt: string; hasEvidence: boolean; supersedesId?: string
  record: {
   responsible: string; procedure: string; notes?: string; standards: Material[]; correctionReason?: string
   certificate?: string; nextAt?: string; adjustment?: string; result?: 'APPROVED' | 'FAILED'; adjustmentId?: string
-  readings?: Reading[]; author: { name: string }
+  readings?: (Reading & { reference?: string })[]; stock?: Material[]
+  calibrationType?: string; provider?: string; uncertainty?: string; criterion?: string; outcome?: string; conformity?: string
+  reason?: string; before?: string; after?: string; followUp?: string
+  maintenanceType?: string; completedAt?: string; parts?: string; cost?: string; documentType?: string
+  author: { name: string }
  }
 }
-export type Device = { id: string; code: string; name: string; type: string; serial?: string; active: boolean; events: DeviceEvent[] }
+export type Device = { id: string; code: string; name: string; type: string; serial?: string; active: boolean; events: DeviceEvent[]; parameters?: { parameter: string }[]; state?: { blocking: boolean; operational?: string; calibrationStatus?: string; verificationPending?: boolean; maintenancePending?: boolean; metrological?: string }; profile?: {usage?: string} | null }
 export type PrepLot = {
  id: string; code: string; bottleType: string; quantity: number; used: number; preparedAt: string; expiresAt?: string; available: boolean
  stage?: 'LEGACY' | 'DRAFT' | 'FINALIZED' | 'REVERSED'; revision?: number
@@ -22,7 +26,7 @@ export type PrepLot = {
  }
 }
 export const conditions = {
- DEVICE_INACTIVE: 'Aparelho inativo',
+ DEVICE_INACTIVE: 'Equipamento inativo',
  CALIBRATION_MISSING: 'Calibração ausente',
  CALIBRATION_EXPIRED: 'Calibração vencida',
  VERIFICATION_MISSING: 'Verificação ausente',
@@ -39,6 +43,7 @@ export type Preparation = { deviceIds: string[]; assignments: Assignment[] }
 export type Issue = { condition: string; subject: string; reason: string; action: 'INFO' | 'WARN' | 'BLOCK' }
 export type Evaluation = {
  evaluatedAt: string
+ expectedParameters?: string[]
  devices: (Omit<Device,'events'> & {
   calibration?: DeviceEvent; verification?: DeviceEvent; adjustment?: DeviceEvent; postAdjustmentVerification?: DeviceEvent; conditions: Issue[]
  })[]

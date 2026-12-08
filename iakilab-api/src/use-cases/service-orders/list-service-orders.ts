@@ -13,7 +13,7 @@ export class ListServiceOrdersUseCase {
     const orders = await this.repository.listOrders(await this.auth.tenant(scope.actor, scope.laboratoryId))
     return orders.map((order) => {
       const { samples, reports, ...summary } = order
-      return { ...summary, nextStep: serviceOrderNextStep({ visitCompletedAt: summary.visitCompletedAt, sampleOrigin: summary.sampleOrigin, samples, reports }) }
+      return { ...summary, nextStep: serviceOrderNextStep({ visitCompletedAt: summary.visitCompletedAt, sampleOrigin: summary.sampleOrigin, operationalClosedAt: summary.operationalClosedAt, samples, reports }) }
     })
   }
 }

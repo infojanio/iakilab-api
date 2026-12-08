@@ -1,7 +1,7 @@
 import type { Report, ReportVersion, ReportFile, ReportEvent } from '@prisma/client'
 export type ReportRecord = Report & {
   versions: (ReportVersion & { files: ReportFile[] })[]
-  events?: Pick<ReportEvent, 'action' | 'createdAt'>[]
+  events?: (Pick<ReportEvent, 'action' | 'createdAt'> & Partial<Pick<ReportEvent, 'reason'>>)[]
 }
 export type ReportFilters = {
   page: number

@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+ bottleOptions, comparableBottleName, preparationSuggestions, suggestedMaterials, type BottleOption, type PreparationSuggestion,
+} from '../data/bottle-preparation'
 import type { PrepLot } from '../services/collection-preparation'
 import {
  decimalInput, inventoryService, stockCost, stockDate, stockNumber, type Inventory,
@@ -21,15 +24,19 @@ function quantity(value: bigint): string {
  return text.slice(0, -6) + (fraction ? ',' + fraction : '')
 }
 
+type PreparationLine = { key: number; itemId?: string; lotId: string; quantity: string; suggested?: boolean }
+
 export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?: string; saved: () => Promise<void> }) {
  const api = useMemo(() => inventoryService(lab), [lab])
  const [id] = useState(() => lot?.id ?? crypto.randomUUID())
  const [stock, setStock] = useState<Inventory>()
- const [lines, setLines] = useState(() => (lot?.record.inputs ?? []).map((line, index) => ({
+ const [lines, setLines] = useState<PreparationLine[]>(() => (lot?.record.inputs ?? []).map((line, index) => ({
   key: index, lotId: line.lotId ?? '', quantity: line.quantity ?? '',
  })))
  const [next, setNext] = useState(lines.length)
- const [lineItems, setLineItems] = useState<Record<number, string>>({})
+ const [bottleType, setBottleType] = useState(lot?.bottleType ?? '')
+ const [bottleChoice, setBottleChoice] = useState<string>()
+ const [suggestion, setSuggestion] = useState<PreparationSuggestion>('identification')
  const [dirty, setDirty] = useState(false)
  const [confirming, setConfirming] = useState(false)
  const [busy, setBusy] = useState(false)
@@ -41,6 +48,13 @@ export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?:
   return () => { active = false }
  }, [api])
 
+ const items = stock?.items ?? []
+ const options = bottleOptions(items)
+ const currentChoice = bottleChoice ?? (bottleType ? options.find(option =>
+  comparableBottleName(option.name) === comparableBottleName(bottleType) ||
+  (option.item && comparableBottleName(option.item.name) === comparableBottleName(bottleType)))?.key ?? 'custom' : '')
+ const bottle = options.find(option => option.key === currentChoice)
+ const materials = currentChoice ? suggestedMaterials(items, bottle, suggestion) : []
  const byLot = new Map(stock?.items.flatMap(item => item.lots.map(lot => [lot.id, { lot, item }] as const)))
  const lotTotals = new Map<string, bigint>()
  const itemTotals = new Map<string, bigint>()
@@ -51,9 +65,29 @@ export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?:
   lotTotals.set(line.lotId, (lotTotals.get(line.lotId) ?? 0n) + consumed)
   itemTotals.set(found.item.id, (itemTotals.get(found.item.id) ?? 0n) + consumed)
  }
- function change(key: number, value: { lotId?: string; quantity?: string }) {
+ function markChanged() {
   setDirty(true)
-  setLines(current => current.map(line => line.key === key ? { ...line, ...value } : line))
+  setConfirming(false)
+ }
+
+ function change(key: number, value: Partial<Pick<PreparationLine, 'itemId' | 'lotId' | 'quantity'>>) {
+  markChanged()
+  setLines(current => current.map(line => line.key === key ? { ...line, ...value, suggested: false } : line))
+ }
+
+ function fillSuggestions(choice: BottleOption | undefined, preset: PreparationSuggestion, replace = false) {
+  const kept = replace ? lines.filter(line => !line.suggested) : lines
+  const present = new Set(kept.map(line => byLot.get(line.lotId)?.item.id ?? line.itemId))
+  const added: PreparationLine[] = []
+  for (const { item } of suggestedMaterials(items, choice, preset)) {
+   if (!item || present.has(item.id) || kept.length + added.length >= 100) continue
+   present.add(item.id)
+   added.push({ key: next + added.length, itemId: item.id, lotId: '', quantity: '', suggested: true })
+  }
+  if (!added.length && kept.length === lines.length) return
+  setLines([...kept, ...added])
+  setNext(next + added.length)
+  markChanged()
  }
  async function run(action: () => Promise<unknown>) {
   if (busy) return
@@ -67,19 +101,42 @@ export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?:
   event.preventDefault()
   const data = new FormData(event.currentTarget)
   const text = (name: string) => String(data.get(name) ?? '').trim()
+  if (!bottleType.trim()) {
+   setError('Informe o tipo de frasco.')
+   return
+  }
   const timestamp = (name: string) => text(name) ? new Date(text(name)).toISOString() : undefined
   void run(() => api.draft(id, {
-   expected: lot?.revision ?? null, code: text('code'), bottleType: text('bottleType'), quantity: Number(text('quantity')),
+   expected: lot?.revision ?? null, code: text('code'), bottleType: bottleType.trim(), quantity: Number(text('quantity')),
    preparedAt: timestamp('preparedAt'), expiresAt: timestamp('expiresAt'), responsible: text('responsible'),
    condition: text('condition') || undefined, inputs: lines.map(({ lotId, quantity }) => ({ lotId, quantity })),
   }))
  }
- return <form className="collection-form" onSubmit={save} onChange={() => { setDirty(true); setConfirming(false) }}>
+ return <form className="collection-form" onSubmit={save} onChange={markChanged}>
   {!stock && !error && <p role="status">Carregando lotes de estoque…</p>}
   <fieldset disabled={busy || !stock}>
-   <div className="collection-fields">
+   <div className="collection-fields stock-preparation-fields">
     <label className="field">Código do lote preparado<input name="code" defaultValue={lot?.code} required maxLength={500}/></label>
-    <label className="field">Tipo de frasco<input name="bottleType" defaultValue={lot?.bottleType} required maxLength={500}/></label>
+    <label className="field stock-bottle-type">Tipo de frasco<select name="bottleTypeChoice" value={currentChoice} required onChange={event => {
+     const choice = event.target.value
+     const selected = options.find(option => option.key === choice)
+     setBottleChoice(choice)
+     setBottleType(selected?.name ?? '')
+     const preset = selected?.key === 'frasco-esteril-100ml' ? 'identification' : suggestion
+     setSuggestion(preset)
+     if (choice) fillSuggestions(selected, preset, true)
+     else setLines(current => current.filter(line => !line.suggested))
+    }}>
+     <option value="">Selecione</option>
+     <optgroup label="Tipos comuns">{options.filter(option => !option.fromStock)
+      .map(option => <option key={option.key} value={option.key}>{option.name}</option>)}</optgroup>
+     {options.some(option => option.fromStock) && <optgroup label="Outros frascos do estoque">
+      {options.filter(option => option.fromStock).map(option => <option key={option.key} value={option.key}>{option.name}</option>)}
+     </optgroup>}
+     <option value="custom">Outro tipo de frasco</option>
+    </select></label>
+    {currentChoice === 'custom' && <label className="field">Descrição do frasco<input name="bottleType" value={bottleType}
+     onChange={event => setBottleType(event.target.value)} required maxLength={500}/></label>}
     <label className="field">Frascos aptos produzidos<input name="quantity" type="number" min={0} max={100000} defaultValue={lot?.quantity} required/></label>
     <label className="field">Data e hora do preparo<input name="preparedAt" type="datetime-local" defaultValue={localInput(lot?.preparedAt)} required/></label>
     <label className="field">Validade do preparo<input name="expiresAt" type="datetime-local" defaultValue={lot?.expiresAt ? localInput(lot.expiresAt) : ''}/></label>
@@ -88,33 +145,53 @@ export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?:
    </div>
    <fieldset>
     <legend>Insumos consumidos no preparo</legend>
+    <div className="stock-actions">
+     <label className="field">Sugestões por tipo de preparo<select name="preparationSuggestion" value={suggestion} onChange={event => {
+      event.stopPropagation()
+      const preset = event.target.value as PreparationSuggestion
+      setSuggestion(preset)
+      if (currentChoice) fillSuggestions(bottle, preset, true)
+     }}>
+      {Object.entries(preparationSuggestions)
+       .filter(([key]) => bottle?.key !== 'frasco-esteril-100ml' || key === 'identification')
+       .map(([key, preset]) => <option key={key} value={key}>{preset.label}</option>)}
+     </select></label>
+     <button type="button" className="button" disabled={!currentChoice || !items.length || lines.length >= 100}
+      onClick={() => fillSuggestions(bottle, suggestion)}>Preencher sugestões</button>
+    </div>
+    {currentChoice && <p>Confira os itens sugeridos e informe o lote e o consumo real de cada insumo usado.</p>}
+    {materials.some(material => !material.item) && <p role="status">Sem correspondência no estoque: {
+     materials.filter(material => !material.item).map(material => material.name).join(', ')
+    }.</p>}
     {lines.map(line => {
      const selected = byLot.get(line.lotId)
+     const item = selected?.item ?? items.find(item => item.id === line.itemId)
+     const lots = item?.lots.filter(lot => lot.id === line.lotId || lot.status === 'AVAILABLE' || lot.status === 'EXPIRING') ?? []
      return <div key={line.key} className="stock-preparation-line">
       <label className="field">Item
-       <select value={selected?.item.id ?? lineItems[line.key] ?? ''} required onChange={event => {
-        const itemId = event.target.value
-        setLineItems(current => ({ ...current, [line.key]: itemId }))
-        change(line.key, { lotId: '' })
+       <select value={item?.id ?? ''} required onChange={event => {
+        change(line.key, { itemId: event.target.value, lotId: '', quantity: '' })
        }}>
-        <option value="">Selecione</option>{stock?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <option value="">Selecione</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
        </select>
       </label>
       <label className="field">Lote de origem
        <select value={line.lotId} required onChange={event => change(line.key, { lotId: event.target.value })}>
         <option value="">Selecione</option>
-        {stock?.items.find(item => item.id === (selected?.item.id ?? lineItems[line.key]))?.lots
-         .filter(lot => lot.id === line.lotId || lot.status === 'AVAILABLE' || lot.status === 'EXPIRING')
-         .map(lot => <option key={lot.id} value={lot.id}>
-          {lot.code} · {stockNumber(lot.balance)} {stock?.items.find(item => item.id === lot.itemId)?.unit} · validade {stockDate(lot.expiresOn)}
-         </option>)}
+        {lots.map(lot => <option key={lot.id} value={lot.id}>
+         {lot.code} · {stockNumber(lot.balance)} {item?.unit} · validade {stockDate(lot.expiresOn)}
+        </option>)}
        </select>
       </label>
-      <label className="field">Consumo real{selected && ' (' + selected.item.unit + ')'}
+      <label className="field">Consumo real{item && ' (' + item.unit + ')'}
        <input inputMode="decimal" value={stockNumber(line.quantity)} required onChange={event =>
         change(line.key, { quantity: decimalInput(event.target.value) })}/>
       </label>
-      <button type="button" className="button small" onClick={() => { setDirty(true); setLines(current => current.filter(row => row.key !== line.key)) }}>Remover</button>
+      <button type="button" className="button small" onClick={() => {
+       markChanged()
+       setLines(current => current.filter(row => row.key !== line.key))
+      }}>Remover</button>
+      {item && !lots.length && <p className="error">Sem lote com saldo disponível para {item.name}.</p>}
       {selected && <p>{selected.lot.unitCost === null ? 'Custo pendente'
        : 'Custo da linha ' + stockCost(String(Number(amount(line.quantity) * amount(selected.lot.unitCost)) / 1e12))}</p>}
       {selected?.lot.status === 'EXPIRED' && <p className="error">Lote vencido.</p>}
@@ -122,7 +199,7 @@ export function StockPreparationForm({ lot, lab, saved }: { lot?: PrepLot; lab?:
      </div>
     })}
     <button type="button" className="button" disabled={!stock?.items.length || lines.length >= 100} onClick={() => {
-     setLines(current => [...current, { key: next, lotId: '', quantity: '' }]); setNext(n => n + 1); setDirty(true)
+     setLines(current => [...current, { key: next, lotId: '', quantity: '' }]); setNext(n => n + 1); markChanged()
     }}>Adicionar insumo</button>
     {!stock?.items.length && <p>Cadastre os itens e registre os lotes na página de estoque.</p>}
    </fieldset>

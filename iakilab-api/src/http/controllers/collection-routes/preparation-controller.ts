@@ -1,12 +1,26 @@
+import { z } from 'zod'
 import { AppError } from '../../../domain.js'
 import { readPdfUpload } from '../report-drafts/report-pdf-upload.js'
 import type { FastifyReply, FastifyRequest } from 'fastify'
-import { deviceEventInput, deviceInput, lotInput, preparationInput, rulesInput } from '../../../lib/collection-preparation-input.js'
+import { deviceEventInput, deviceInput, equipmentImportInput, lotInput, preparationInput, rulesInput } from '../../../lib/collection-preparation-input.js'
 import type { ManageCollectionPreparationUseCase } from '../../../use-cases/collection-routes/manage-collection-preparation.js'
 import { identifier, scope } from '../request-scope.js'
 
 export function preparationController(useCase: ManageCollectionPreparationUseCase) {
  return {
+  equipmentCatalog: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'equipment-catalog' }),
+  importEquipment: (request: FastifyRequest) => useCase.execute(scope(request), {
+   action: 'import-equipment', ...equipmentImportInput.parse(request.body),
+  }),
+  equipment: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'equipment' }),
+  device: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'equipment', id: identifier(request) }),
+  category: (request: FastifyRequest) => useCase.execute(scope(request), {
+   action: 'category', ...z.object({ name: z.string().trim().min(1).max(500) }).strict().parse(request.body),
+  }),
+  returnDevice: (request: FastifyRequest) => useCase.execute(scope(request), {
+   action: 'return-device', id: identifier(request),
+   ...z.object({ routeId: z.uuid(), condition: z.string().trim().min(1).max(500), damage: z.boolean() }).strict().parse(request.body),
+  }),
   catalog: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'catalog' }),
   createDevice: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'device', data: deviceInput.parse(request.body) }),
   updateDevice: (request: FastifyRequest) => useCase.execute(scope(request), { action: 'device', id: identifier(request), data: deviceInput.parse(request.body) }),

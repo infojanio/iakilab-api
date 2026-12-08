@@ -53,95 +53,87 @@ export function CollectionSheet({ route, stop, profile }: { route: Route; stop: 
   }
   const extraParameters = [...new Set([...(profile?.parameters.map(row => row.name) ?? []), ...measurements.map(row => row.parameter)])]
    .filter(name => !standardParameters.has(normalize(name)))
-  const pageCount = extraParameters.length ? 3 : 2
   const pointRows = [
    ['Material', sample?.type || stop.collectionType], ['Local', stop.location], ['Município', stop.locality],
    ['Ponto de referência', stop.referencePoint], ['Tipo de coleta', stop.collectionType],
   ]
 
-  return <div key={sample?.id || stop.id}>
-   <article className="collection-sheet">
-    <header><strong>{laboratory}</strong><h2>Ficha de coleta para análises em laboratório</h2></header>
-    <table>
-     <tbody>
-      <tr><th colSpan={2}>Dados do ponto de coleta</th><th>Programação</th></tr>
-      {pointRows.map(([label, value], index) => <tr key={label}>
-       <th scope="row">{label}</th><td>{value}</td>
-       {index === 0 && <td rowSpan={pointRows.length}>
-        <div>{[route.name, date(route.plannedDate)].filter(Boolean).join(' · ')}</div>
-        <div><strong>Nº da amostra</strong> {identification}</div>
-        <div><strong>Nº de protocolo</strong> {stop.protocol}</div>
-        {stop.orderNumber && <div><strong>Ordem de serviço</strong> {stop.orderNumber}</div>}
-       </td>}
+  return <article className="collection-sheet" key={sample?.id || stop.id}>
+   <header><strong>{laboratory}</strong><h2>Ficha de coleta para análises em laboratório</h2></header>
+   <table>
+    <tbody>
+     <tr><th colSpan={2}>Dados do ponto de coleta</th><th>Programação</th></tr>
+     {pointRows.map(([label, value], index) => <tr key={label}>
+      <th scope="row">{label}</th><td>{value}</td>
+      {index === 0 && <td rowSpan={pointRows.length}>
+       <div>{[route.name, date(route.plannedDate)].filter(Boolean).join(' · ')}</div>
+       <div><strong>Nº da amostra</strong> {identification}</div>
+       <div><strong>Nº de protocolo</strong> {stop.protocol}</div>
+       {stop.orderNumber && <div><strong>Ordem de serviço</strong> {stop.orderNumber}</div>}
+      </td>}
+     </tr>)}
+    </tbody>
+   </table>
+   <table className="collection-sheet-values">
+    <thead>
+     <tr><th colSpan={7}>Dados da coleta</th></tr>
+     <tr>{['Data', 'Hora', 'Temperatura ambiente (°C)', 'Temperatura da amostra (°C)', 'Choveu no dia?',
+      'Choveu no dia anterior?', 'Cloro residual (mg/L)'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
+    </thead>
+    <tbody><tr>
+     <td>{localDate(stop.collectedAt)}</td><td>{localTime(stop.collectedAt)}</td>
+     <td>{result(fieldParameters[0])}</td><td>{result(fieldParameters[1])}</td>
+     <td><Rain value={record?.rainToday}/></td><td><Rain value={record?.rainYesterday}/></td>
+     <td>{result(fieldParameters[2])}</td>
+    </tr></tbody>
+   </table>
+   <table>
+    <tbody>
+     <tr><th scope="row">Interessado</th><td>{stop.interestedParty}</td></tr>
+     <tr><th scope="row">Coletor</th><td>{record?.collectorName || (route.collector && `Designado: ${route.collector}`)}</td></tr>
+     <tr><th scope="row">Frascos</th><td>{bottleNumbers.map(formatBottleNumber).join(', ')}</td></tr>
+     {stop.outcome && <tr><th scope="row">Execução</th><td>{outcomeLabels[stop.outcome]}
+      {bottles.some(bottle => bottle.collected) && ' · Frascos coletados: ' + bottles.filter(bottle => bottle.collected).map(bottle => formatBottleNumber(bottle.number)).join(', ')}
+     </td></tr>}
+     <tr><th colSpan={2}>Observação</th></tr>
+     <tr><td colSpan={2} className="collection-sheet-notes">
+      {stop.pointCode && <div><strong>Código do ponto</strong> {stop.pointCode}</div>}
+      {sample?.externalIdentification && <div><strong>Identificação externa</strong> {sample.externalIdentification}</div>}
+      <div>{[stop.reason, stop.observations, record?.conditions].filter(Boolean).join(' · ')}</div>
+     </td></tr>
+    </tbody>
+   </table>
+   <table>
+    <thead><tr><th colSpan={3}>Chegada no laboratório</th></tr></thead>
+    <tbody><tr>
+     <td><strong>Data</strong> {localDate(receipt?.arrivedAt)}</td>
+     <td><strong>Hora</strong> {localTime(receipt?.arrivedAt)}</td>
+     <td><strong>Recebida por</strong> {receipt?.author?.name}</td>
+    </tr></tbody>
+   </table>
+   <h3>Resultados das análises</h3>
+   <div className="collection-sheet-analyses">
+    {parameterGroups.map((groups, index) => <table key={index}>
+     <thead><tr>{['Parâmetro', 'Resultado', 'Data da análise', 'Analista'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+     {groups.map(([group, ...names]) => <tbody key={group}>
+      {group && <tr><th colSpan={4}>{group}</th></tr>}
+      {names.map(name => <tr key={name}>
+       <td>{name}</td><td>{result(name)}</td><td>{localDate(measurement(name)?.measuredAt)}</td><td>{measurement(name)?.author?.name}{measurement(name)?.equipment && ' · '+measurement(name)?.equipment?.code}</td>
       </tr>)}
-     </tbody>
-    </table>
-    <table className="collection-sheet-values">
-     <thead>
-      <tr><th colSpan={7}>Dados da coleta</th></tr>
-      <tr>{['Data', 'Hora', 'Temperatura ambiente (°C)', 'Temperatura da amostra (°C)', 'Choveu no dia?',
-       'Choveu no dia anterior?', 'Cloro residual (mg/L)'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
-     </thead>
-     <tbody><tr>
-      <td>{localDate(stop.collectedAt)}</td><td>{localTime(stop.collectedAt)}</td>
-      <td>{result(fieldParameters[0])}</td><td>{result(fieldParameters[1])}</td>
-      <td><Rain value={record?.rainToday}/></td><td><Rain value={record?.rainYesterday}/></td>
-      <td>{result(fieldParameters[2])}</td>
-     </tr></tbody>
-    </table>
-    <table>
-     <tbody>
-      <tr><th scope="row">Interessado</th><td>{stop.interestedParty}</td></tr>
-      <tr><th scope="row">Coletor</th><td>{record?.collectorName || (route.collector && `Designado: ${route.collector}`)}</td></tr>
-      <tr><th scope="row">Frascos</th><td>{bottleNumbers.map(formatBottleNumber).join(', ')}</td></tr>
-      {stop.outcome && <tr><th scope="row">Execução</th><td>{outcomeLabels[stop.outcome]}
-       {bottles.some(bottle => bottle.collected) && ' · Frascos coletados: ' + bottles.filter(bottle => bottle.collected).map(bottle => formatBottleNumber(bottle.number)).join(', ')}
-      </td></tr>}
-      <tr><th colSpan={2}>Observação</th></tr>
-      <tr><td colSpan={2} className="collection-sheet-notes">
-       {stop.pointCode && <div><strong>Código do ponto</strong> {stop.pointCode}</div>}
-       {sample?.externalIdentification && <div><strong>Identificação externa</strong> {sample.externalIdentification}</div>}
-       <div>{[stop.reason, stop.observations, record?.conditions].filter(Boolean).join(' · ')}</div>
-      </td></tr>
-     </tbody>
-    </table>
-    <table>
-     <thead><tr><th colSpan={3}>Chegada no laboratório</th></tr></thead>
-     <tbody><tr>
-      <td><strong>Data</strong> {localDate(receipt?.arrivedAt)}</td>
-      <td><strong>Hora</strong> {localTime(receipt?.arrivedAt)}</td>
-      <td><strong>Recebida por</strong> {receipt?.author?.name}</td>
-     </tr></tbody>
-    </table>
-    <footer>Página 1 de {pageCount}</footer>
-   </article>
-   <article className="collection-sheet">
-    <header><strong>{laboratory}</strong><h2>Resultados das análises · Amostra {identification}</h2></header>
-    <div className="collection-sheet-analyses">
-     {parameterGroups.map((groups, index) => <table key={index}>
-      <thead><tr>{['Parâmetro', 'Resultado', 'Data da análise', 'Analista'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-      {groups.map(([group, ...names]) => <tbody key={group}>
-       {group && <tr><th colSpan={4}>{group}</th></tr>}
-       {names.map(name => <tr key={name}>
-        <td>{name}</td><td>{result(name)}</td><td>{localDate(measurement(name)?.measuredAt)}</td><td>{measurement(name)?.author?.name}</td>
-       </tr>)}
-      </tbody>)}
-     </table>)}
-    </div>
-    <footer>Página 2 de {pageCount}</footer>
-   </article>
-   {extraParameters.length > 0 && <article className="collection-sheet">
-    <header><strong>{laboratory}</strong><h2>Medições complementares · Amostra {identification}</h2></header>
+     </tbody>)}
+    </table>)}
+   </div>
+   {extraParameters.length > 0 && <>
+    <h3>Medições complementares</h3>
     <table>
      <thead>
       <tr>{['Parâmetro', 'Resultado', 'Data da medição', 'Responsável'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
      </thead>
      <tbody>{extraParameters.map(name => <tr key={name}>
-      <td>{name}</td><td>{result(name)}</td><td>{localDate(measurement(name)?.measuredAt)}</td><td>{measurement(name)?.author?.name}</td>
+      <td>{name}</td><td>{result(name)}</td><td>{localDate(measurement(name)?.measuredAt)}</td><td>{measurement(name)?.author?.name}{measurement(name)?.equipment && ' · '+measurement(name)?.equipment?.code}</td>
      </tr>)}</tbody>
     </table>
-    <footer>Página 3 de {pageCount}</footer>
-   </article>}
-  </div>
+   </>}
+  </article>
  })
 }

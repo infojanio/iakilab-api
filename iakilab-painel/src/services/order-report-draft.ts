@@ -1,5 +1,5 @@
 import { createStructuredDraft, waterCatalog } from '../data/report-templates'
-import type { OrderDraftSource, ParameterDefinition, StructuredReportDraftDTO } from '../types/report-draft'
+import type { DraftResult, OrderDraftSource, ParameterDefinition, StructuredReportDraftDTO } from '../types/report-draft'
 import { conditionOptions } from './field-operations'
 import type { SampleDTO } from '../types/report'
 import { clientsService, samplesService } from './resources'
@@ -63,23 +63,32 @@ function benchRows(sample:SampleDTO) {
  return [{name:'Registro de bancada',value,unit:''}]
 }
 
+export function isCalculationResult(id:string) {
+ return id.startsWith('os-calculo-')
+}
+
 export function isSourceResult(id:string) {
- return id.startsWith('os-bancada-')
+ return id.startsWith('os-bancada-') || isCalculationResult(id)
 }
 
 export async function loadOrderDraft(
- orderId:string, sampleIds:string[], kind:OrderReportKind, lab:string, requestId:string=newOrderDraftRequestId(),
+ orderId:string, sampleIds:string[], kind:OrderReportKind, lab:string, requestId:string=newOrderDraftRequestId(), useCalculations=false,
 ):Promise<StructuredReportDraftDTO> {
  const order=await ordersService.detail(orderId,lab)
  if(!sampleIds.length||sampleIds.length>100||(kind==='WATER'&&sampleIds.length!==1)||
    sampleIds.some(id=>!order.samples.some(sample=>sample.id===id&&!orderSampleRestriction(sample)&&orderSampleKind(sample.type)===kind)))
   throw new Error('A seleção contém amostras indisponíveis ou de outra matriz.')
+ const calculations=order.samples.filter(sample=>sampleIds.includes(sample.id)&&sample.approvedCalculation)
+ if(useCalculations&&(!order.operationalClosedAt||calculations.length!==sampleIds.length||
+  calculations.some(sample=>sample.approvedCalculation?.kind!==(kind==='SOIL'?'SOIL':'PIGMENTS'))))
+  throw new Error('Confira se a OS está encerrada e se todas as amostras selecionadas têm cálculos aprovados e aptos para o laudo.')
  const [samples,client]=await Promise.all([
   Promise.all(sampleIds.map(id=>samplesService.byId(id,lab))),
   order.client?.id?clientsService.byId(order.client.id,lab).catch(()=>undefined):undefined,
  ])
  if(samples.some(sample=>sample.serviceOrderId!==orderId))throw new Error('Uma amostra não está mais vinculada à ordem.')
  const source:OrderDraftSource={orderId,requestId,sampleIds,bench:Object.fromEntries(samples.map(sample=>[sample.id,sample.analysisResult??'']))}
+ if(useCalculations)source.calculations=Object.fromEntries(calculations.map(sample=>[sample.id,sample.approvedCalculation!.version]))
  const sample=samples[0]
  const visit=sample.fieldVisits?.[0]
  const point=order.samples.find(row=>row.id===sample.id)?.collectionOrigin
@@ -137,11 +146,45 @@ export async function loadOrderDraft(
    return {id:row.id,analyticalCode:row.identification,identification:row.plot||row.externalIdentification||row.identification,
     originalIdentification:row.externalIdentification??'',property:row.property??'',depth:row.depth??'',receivedDate:day(row.receivedAt),results}
   })
-  if(parameters.size>300) {
+  if(parameters.size>(useCalculations?285:300)) {
    const id=sourceKey('Registro de bancada','')+'-0'
    draft.soilParameters=[{id,parameter:'Registro de bancada',unit:'',method:'',reference:'',group:'SOIL'}]
    draft.soilSamples=draft.soilSamples.map(row=>({...row,results:{[id]:source.bench[row.id]}}))
   }else draft.soilParameters=[...parameters.values()]
+ }
+ if(useCalculations) {
+  if(kind==='WATER') {
+   const calculation=calculations[0].approvedCalculation!
+   const official: DraftResult[]=calculation.rows.map(row=>({
+    ...row, method:calculation.method, reference:'', group:'PHYSICOCHEMICAL', assayDate:'',
+   }))
+   const names=new Set(official.map(row=>normalize(row.parameter)))
+   const bench=draft.waterResults.filter(row=>row.result.trim()&&!names.has(normalize(row.parameter)))
+   draft.waterResults=[...official,...(bench.length>298?[{
+    ...bench[0],id:sourceKey('Registro de bancada','')+'-0',parameter:'Registro de bancada',
+    result:source.bench[sample.id],unit:'',group:'PHYSICOCHEMICAL' as const,
+   }]:bench)]
+  } else {
+   const official=new Map<string,ParameterDefinition>()
+   draft.soilSamples=draft.soilSamples.map(row=>{
+    const calculation=calculations.find(sample=>sample.id===row.id)!.approvedCalculation!
+    const results={...row.results}
+    for(const item of calculation.rows) {
+     const {result,...parameter}=item
+     official.set(item.id,{...parameter,method:calculation.method,reference:'',group:'SOIL'})
+     results[item.id]=result
+    }
+    return {...row,results}
+   })
+   const names=new Set([...official.values()].map(row=>normalize(row.parameter)))
+   const duplicates=new Set(draft.soilParameters.filter(row=>names.has(normalize(row.parameter))).map(row=>row.id))
+   draft.soilParameters=[...official.values(),...draft.soilParameters.filter(row=>!duplicates.has(row.id)&&
+    draft.soilSamples.some(sample=>sample.results[row.id]?.trim()))]
+   const kept=new Set(draft.soilParameters.map(row=>row.id))
+   draft.soilSamples=draft.soilSamples.map(row=>({...row,results:Object.fromEntries(
+    Object.entries(row.results).filter(([id])=>kept.has(id)),
+   )}))
+  }
  }
  return draft
 }
@@ -152,7 +195,7 @@ export function refreshOrderDraft(data:StructuredReportDraftDTO,fresh:Structured
   next.waterResults=[...fresh.waterResults.map(row=>{
    const byName=data.waterResults.filter(item=>isSourceResult(item.id)&&normalize(item.parameter)===normalize(row.parameter))
    const previous=data.waterResults.find(item=>item.id===row.id)??(byName.length===1?byName[0]:undefined)
-   return previous?{...row,method:previous.method,reference:previous.reference,assayDate:previous.assayDate}:row
+   return previous?{...row,method:isCalculationResult(row.id)?row.method:previous.method,reference:previous.reference,assayDate:previous.assayDate}:row
   }),...data.waterResults.filter(row=>!isSourceResult(row.id))]
  }else{
   next.soilParameters=[...fresh.soilParameters,...data.soilParameters.filter(row=>!isSourceResult(row.id))]

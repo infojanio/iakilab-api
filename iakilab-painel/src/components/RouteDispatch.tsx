@@ -1,14 +1,30 @@
 import { useAuth } from '../context/AuthContext'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Modal } from './common'
+import { Link } from 'react-router-dom'
+import { Modal, usePaths } from './common'
 import { EventDetails, LotDetails, PreparationCatalog, eventNames, type PreparationEditor } from './PreparationCatalog'
-import { bottleAssignmentKey, preparationService, type Assignment, type Evaluation, type Issue, type Preparation } from '../services/collection-preparation'
+import { bottleAssignmentKey, preparationService, type Assignment, type Device, type Evaluation, type Issue, type Preparation } from '../services/collection-preparation'
 import { collectionRoutesService, dispatchLabels, formatBottleNumber, type Route } from '../services/collection-routes'
 import { fieldDateTime } from '../services/field-operations'
 
 const issueLabel = { BLOCK:'Bloqueio', WARN:'Alerta', INFO:'Condição' }
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
 const empty: Preparation = { deviceIds: [], assignments: [] }
+
+function deviceRestriction(device:Device) {
+ const state=device.state
+ if(device.profile?.usage==='LABORATORY')return 'Uso exclusivo no laboratório'
+ if(!device.active||state?.operational==='INACTIVE')return 'Cadastro inativo'
+ if(state?.operational==='IN_USE')return 'Em uso · devolução pendente'
+ if(state?.operational==='MAINTENANCE')return 'Em manutenção'
+ if(state?.operational==='UNAVAILABLE')return 'Indisponível · liberação pendente'
+ if(!state?.blocking)return undefined
+ if(state.calibrationStatus==='MISSING')return 'Calibração obrigatória pendente'
+ if(state.calibrationStatus==='EXPIRED')return 'Calibração vencida'
+ if(state.verificationPending)return 'Verificação pendente'
+ if(state.maintenancePending)return 'Manutenção pendente'
+ return 'Controle metrológico pendente'
+}
 
 function Issues({ rows, subject = false }: { rows: Issue[]; subject?: boolean }) {
  return rows.length > 0 && <ul>{rows.map((row,index) => <li key={index}>
@@ -17,15 +33,17 @@ function Issues({ rows, subject = false }: { rows: Issue[]; subject?: boolean })
 }
 
 export function PreparationHistory({ snapshot, route, lab }: { snapshot?: Evaluation | null; route: Route; lab?: string }) {
- if (!snapshot) return <p>Rastreabilidade de aparelhos e lotes · Não registrado</p>
+ const { base } = usePaths()
+ if (!snapshot) return <p>Rastreabilidade de equipamentos e lotes · Não registrado</p>
  const codes = new Map(snapshot.lots.map(lot => [lot.id,lot.code]))
  return <section className="preparation-record">
   <p>Condições avaliadas em {fieldDateTime(snapshot.evaluatedAt)}</p>
   <Issues rows={snapshot.issues.filter(issue => issue.action !== 'INFO')} subject/>
-  <h3>Aparelhos</h3>
-  {!snapshot.devices.length && <p>Nenhum aparelho selecionado.</p>}
+  <h3>Equipamentos</h3>
+  {!snapshot.devices.length && <p>Nenhum equipamento selecionado.</p>}
   {snapshot.devices.map(device => <details className="preparation-record" key={device.id}>
    <summary>{device.code} · {device.name} · {device.conditions.length ? 'Com pendências' : 'Sem pendências'}</summary>
+   <p><Link to={base+'/equipment/'+device.id+'?tab=usage'}>Consultar retiradas e devoluções</Link></p>
    <p>{device.type}{device.serial && ' · Série '+device.serial}</p>
    <Issues rows={device.conditions}/>
    {[device.calibration,device.adjustment,device.verification,device.postAdjustmentVerification]
@@ -76,6 +94,8 @@ function plannedBottles(route: Route) {
 
 export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; lab?: string; onClose: () => void; onSaved: (route: Route) => void }) {
  const [catalog,setCatalog] = useState<Awaited<ReturnType<typeof preparationService.catalog>>>()
+ const [catalogError,setCatalogError]=useState('')
+ const [catalogRetry,setCatalogRetry]=useState(0)
  const [selection,setSelection] = useState(route.preparation ?? empty)
  const [evaluation,setEvaluation] = useState<Evaluation>()
  const [evaluating,setEvaluating] = useState(true)
@@ -85,6 +105,7 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
  const [status,setStatus] = useState('')
  const [repair,setRepair] = useState<PreparationEditor>()
  const {user}=useAuth()
+ const {base}=usePaths()
  async function returnToDispatch() {
   try { setCatalog(await preparationService.catalog(lab)) }
   catch (reason) { change({ ...selection }); setError(errorText(reason)); setRepair(undefined); return }
@@ -92,13 +113,15 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
   setRepair(undefined)
  }
  const groups = plannedBottles(route)
+ const bottles=groups.flatMap(group=>group.bottles)
  const assignments = new Map(selection.assignments.map(row => [bottleAssignmentKey(row),row]))
  useEffect(() => {
   let active = true
+  setCatalogError('')
   preparationService.catalog(lab).then(data => { if (active) setCatalog(data) })
-   .catch(reason => { if (active) setError(errorText(reason)) })
+   .catch(reason => { if (active) setCatalogError(errorText(reason)) })
   return () => { active = false }
- },[lab])
+ },[lab,catalogRetry])
  useEffect(() => {
   let active = true
   const timer = window.setTimeout(() => {
@@ -139,8 +162,9 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
   if (pending || !evaluation) return
   const form = new FormData(event.currentTarget)
   const items = Object.fromEntries(Object.keys(dispatchLabels).map(key => [key,String(form.get(key) ?? '').trim()]).filter(([,item]) => item))
+  if (bottles.length && form.has('checkedBottles')) items.bottles = bottles.length+' frasco(s) conferido(s)'
   if (!Object.keys(items).length && !selection.deviceIds.length && !selection.assignments.length) {
-   setError('Informe os itens entregues, os aparelhos ou os lotes utilizados.')
+   setError('Informe os itens entregues, os equipamentos ou os lotes utilizados.')
    return
   }
   setPending(true)
@@ -153,48 +177,72 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
  }
  const blocked = evaluation?.issues.some(issue => issue.action === 'BLOCK')
  const lotOptions = catalog?.lots.filter(lot => lot.stage !== 'DRAFT' && lot.stage !== 'REVERSED').map(lot => <option key={lot.id} value={lot.id}>{lot.code} · {lot.bottleType}</option>)
- return <Modal title="Registrar saída" onClose={repair?()=>void returnToDispatch():onClose}>
+ return <Modal title="Conferir preparo e registrar saída" onClose={repair?()=>void returnToDispatch():onClose}>
   {repair&&<PreparationCatalog lab={lab} canConfigure={user?.role==='ADMIN'} inline initialEditor={repair} onClose={()=>void returnToDispatch()}/>}
   <div hidden={Boolean(repair)}>
   <form className="collection-form" onSubmit={dispatch}>
+   {catalogError&&<p role="alert" className="error">{catalogError} <button type="button" className="text-button" onClick={()=>setCatalogRetry(value=>value+1)}>Recarregar catálogo</button></p>}
+   {!!evaluation?.expectedParameters?.length && <p>Parâmetros previstos · {evaluation.expectedParameters.join(', ')}</p>}
    <fieldset disabled={pending || !catalog} className="collection-form">
-    <legend>Itens entregues em campo</legend>
-    <div className="collection-fields">
-     {Object.entries(dispatchLabels).map(([key,label]) => <label key={key} className="field">
-      {key === 'reagents' ? 'Reagentes entregues para uso em campo' : key === 'devices' ? 'Outros aparelhos ou observações' : label}
-      <input name={key} maxLength={200}/>
-     </label>)}
-    </div>
+    <legend>{route.name||'Rota de coleta'}</legend>
+    <p>{route.stops.length} ponto(s) · {bottles.length} frasco(s). A saída será registrada para a rota inteira.</p>
     <fieldset>
-     <legend>Aparelhos cadastrados</legend>
-     {!catalog?.devices.length && <p>Nenhum aparelho cadastrado.</p>}
-     <button type="button" className="button small" onClick={()=>setRepair({kind:'device'})}>Cadastrar aparelho</button>
-     {catalog?.devices.map(device => <label className="preparation-choice" key={device.id}>
-      <input type="checkbox" checked={selection.deviceIds.includes(device.id)} onChange={event => change({
-       ...selection, deviceIds:event.target.checked ? [...selection.deviceIds,device.id] : selection.deviceIds.filter(id => id !== device.id),
-      })}/> {device.code} · {device.name} · {device.type}{!device.active && ' · Inativo'}
-     </label>)}
+     <legend>Equipamentos</legend>
+     {!catalog&&!catalogError&&<p role="status">Carregando equipamentos…</p>}
+     {catalog?.devices.length===0&&<p>Nenhum equipamento cadastrado neste laboratório.</p>}
+     {catalog&&catalog.devices.length>0&&<div className="table-wrap"><table className="dispatch-equipment">
+      <thead><tr><th scope="col">Levar</th><th scope="col">Equipamento</th><th scope="col">Disponibilidade</th></tr></thead>
+      <tbody>{[...catalog.devices].sort((a,b)=>Number(Boolean(deviceRestriction(a)))-Number(Boolean(deviceRestriction(b)))).map(device=>{
+       const restriction=deviceRestriction(device)
+       const checked=selection.deviceIds.includes(device.id)
+       return <tr key={device.id}>
+        <td><input type="checkbox" aria-label={'Levar '+device.name} disabled={!checked&&Boolean(restriction)}
+         checked={checked} onChange={event=>change({...selection,deviceIds:event.target.checked?
+          [...selection.deviceIds,device.id]:selection.deviceIds.filter(id=>id!==device.id)})}/></td>
+        <th scope="row">{device.name}<small className="cell-sub">{device.code} · {device.type}</small></th>
+        <td>{restriction?<Link target="_blank" rel="noopener" to={base+'/equipment/'+device.id+(device.state?.operational==='IN_USE'?'?tab=usage':'')}>
+         {restriction}</Link>:'Disponível'}</td>
+       </tr>
+      })}</tbody>
+     </table></div>}
+     {catalog&&user?.role==='ADMIN'&&<button type="button" className="button small" onClick={()=>setRepair({kind:'device'})}>Cadastrar equipamento</button>}
     </fieldset>
     <fieldset>
-     <legend>Lotes dos frascos planejados</legend>
-     <button type="button" className="button small" onClick={()=>setRepair({kind:'lot'})}>Preparar lote</button>
+     <legend>Frascos</legend>
+     <p>{assignments.size} de {bottles.length} frascos com lote vinculado.</p>
+     {!!bottles.length&&<label className="preparation-choice"><input type="checkbox" name="checkedBottles" required/>
+      Conferi os {bottles.length} frascos previstos para a rota
+     </label>}
      <div className="collection-actions">
-      <label className="field">Lote para aplicar em grupo<select value={batch} onChange={event => setBatch(event.target.value)}>
-       <option value="">Sem lote</option>{lotOptions}
+      <label className="field">Lote de preparo<select value={batch} onChange={event => setBatch(event.target.value)}>
+       <option value="">Selecione o lote, se aplicável</option>{lotOptions}
       </select></label>
-      <button type="button" className="button small" onClick={() => assign(groups.flatMap(group => group.bottles),batch)}>Aplicar a toda a rota</button>
+      <button type="button" className="button small" disabled={!batch||!bottles.length} onClick={() => assign(bottles,batch)}>Aplicar a todos os frascos</button>
      </div>
-     {groups.filter(group => group.bottles.length).map(({stop,bottles}) => <details className="preparation-record" key={stop.id}>
-      <summary>{stop.location} · {bottles.filter(bottle => assignments.has(bottleAssignmentKey(bottle))).length}/{bottles.length} com lote</summary>
-      <button type="button" className="button small" onClick={() => assign(bottles,batch)}>Aplicar lote ao ponto</button>
-      {bottles.map(bottle => <label className="field" key={bottleAssignmentKey(bottle)}>
-       Amostra {bottle.sample} · Frasco {formatBottleNumber(bottle.number)}
-       <select value={assignments.get(bottleAssignmentKey(bottle))?.lotId ?? ''} onChange={event => assign([bottle],event.target.value)}>
-        <option value="">Sem lote</option>{lotOptions}
-       </select>
-      </label>)}
-     </details>)}
+     <details className="preparation-record">
+      <summary>Usar lotes diferentes ou corrigir atribuições</summary>
+      <button type="button" className="button small" onClick={()=>setRepair({kind:'lot'})}>Preparar lote</button>
+      {groups.filter(group => group.bottles.length).map(({stop,bottles}) => <details className="preparation-record" key={stop.id}>
+       <summary>{stop.location} · {bottles.filter(bottle => assignments.has(bottleAssignmentKey(bottle))).length}/{bottles.length} com lote</summary>
+       <button type="button" className="button small" disabled={!batch} onClick={() => assign(bottles,batch)}>Aplicar lote ao ponto</button>
+       {bottles.map(bottle => <label className="field" key={bottleAssignmentKey(bottle)}>
+        {bottle.sample} · Frasco {formatBottleNumber(bottle.number)}
+        <select value={assignments.get(bottleAssignmentKey(bottle))?.lotId ?? ''} onChange={event => assign([bottle],event.target.value)}>
+         <option value="">Sem lote</option>{lotOptions}
+        </select>
+       </label>)}
+      </details>)}
+     </details>
     </fieldset>
+    <label className="field">Caixa usada no transporte<input name="cooler" maxLength={200}/></label>
+    <details>
+     <summary>Outros materiais e observações</summary>
+     <div className="collection-fields">
+      {Object.entries(dispatchLabels).filter(([key])=>key!=='cooler'&&(key!=='bottles'||!bottles.length)).map(([key,label])=><label key={key} className="field">
+       {key==='devices'?'Outros equipamentos':label}<input name={key} maxLength={200}/>
+      </label>)}
+     </div>
+    </details>
    </fieldset>
    {evaluating && <p role="status">Avaliando condições…</p>}
    {blocked&&<section role="alert">
@@ -215,11 +263,12 @@ export function RouteDispatch({ route, lab, onClose, onSaved }: { route: Route; 
       <button key={lot.id} type="button" className="button small" onClick={()=>setRepair({kind:'lot',lot})}>Regularizar lote {lot.code}</button>)}
     </div>
    </section>}
-   {evaluation && <PreparationHistory snapshot={evaluation} route={route} lab={lab}/>}
+   {evaluation && <details><summary>Ver conferência e rastreabilidade do preparo</summary>
+    <PreparationHistory snapshot={evaluation} route={route} lab={lab}/></details>}
    {error && <p className="error" role="alert">{error}</p>}
    {status && <p role="status">{status}</p>}
    <div className="collection-actions">
-    <button type="button" className="button" disabled={pending || evaluating} onClick={() => change({ ...selection })}>Reavaliar condições</button>
+    <button type="button" className="button" disabled={pending} onClick={onClose}>Cancelar</button>
     <button type="button" className="button" disabled={pending || evaluating || !evaluation} onClick={() => void savePreparation()}>Salvar preparação</button>
     <button className="button primary" disabled={pending || evaluating || !evaluation || blocked || !catalog}>Confirmar saída</button>
    </div>

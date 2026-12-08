@@ -27,6 +27,7 @@ export const draft = z
       requestId: z.uuid(),
       sampleIds: z.array(z.uuid()).min(1).max(100).refine(ids => new Set(ids).size === ids.length),
       bench: z.record(z.uuid(),text),
+      calculations: z.record(z.uuid(), z.number().int().positive()).optional(),
     }).strict().optional(),
     customerName: required,
     waterResults: z

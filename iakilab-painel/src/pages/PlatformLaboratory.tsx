@@ -12,6 +12,7 @@ type Registration = LaboratoryProfile & {
   slug: string
   document: string | null
   active: boolean
+  stockEnabled: boolean
 }
 
 type LaboratoryDetail = Registration & {
@@ -82,6 +83,7 @@ function LaboratoryDetailPage({ id }: { id: string }) {
         method: 'PATCH',
         body: JSON.stringify({
           name: registration.name, slug: registration.slug, active: registration.active,
+          stockEnabled: registration.stockEnabled === detail?.stockEnabled ? undefined : registration.stockEnabled,
           document: registration.document?.trim() || null,
           ...laboratoryProfilePayload(new FormData(event.currentTarget)),
         }),
@@ -133,6 +135,13 @@ function LaboratoryDetailPage({ id }: { id: string }) {
               <option value="active">Ativo</option>
               <option value="suspended">Suspenso</option>
             </select></label>
+            <label className="field">Estoque de reagentes e insumos
+              <select value={registration.stockEnabled ? 'enabled' : 'disabled'}
+                onChange={(event) => setRegistration({ ...registration, stockEnabled: event.target.value === 'enabled' })}>
+                <option value="disabled">Desabilitado</option>
+                <option value="enabled">Habilitado</option>
+              </select>
+            </label>
             <button className="button primary">Salvar cadastro</button>
           </fieldset>
         </form>

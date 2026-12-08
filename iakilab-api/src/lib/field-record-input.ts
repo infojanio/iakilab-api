@@ -15,8 +15,8 @@ export const fieldRecord = z.object({
  collectorId:uuid,conditions:text.optional(),rainToday:condition,rainYesterday:condition,
  measurements:z.array(z.object({
   parameter:text,sampleId:uuid.optional(),value:decimal.optional(),notApplicable:z.literal(true).optional(),
-  measuredAt:instant.optional(),
- }).strict().refine(row=>row.notApplicable?!row.value&&!row.measuredAt:row.value!==undefined&&!!row.measuredAt)).max(300),
+  measuredAt:instant.optional(), equipmentId:uuid.optional(),
+ }).strict().refine(row=>row.notApplicable?!row.value&&!row.measuredAt&&!row.equipmentId:row.value!==undefined&&!!row.measuredAt)).max(300),
 }).strict()
 export const boxReceipt = z.object({
  arrivedAt:instant,temperature:decimal.optional(),condition:text,storage:text,

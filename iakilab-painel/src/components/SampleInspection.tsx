@@ -1,8 +1,9 @@
+import { equipmentService, metrologicalLabels, type Equipment } from '../services/equipment'
 import { Link } from 'react-router-dom'
 import { formatBottleNumber } from '../services/collection-routes'
 import { FieldCorrections } from './FieldCorrections'
 import { fieldDateTime } from '../services/field-operations'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Panel, usePaths } from './common'
 import { useAuth } from '../context/AuthContext'
 import { samplesService } from '../services/resources'
@@ -24,6 +25,16 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
 
+ const [equipment,setEquipment] = useState<Equipment[]>([])
+ const [equipmentError,setEquipmentError] = useState('')
+ useEffect(()=>{
+  if (!sample.analysisStartedAt || sample.analysisResult) return
+  let active = true
+  equipmentService(laboratoryId).read().then(data=>{
+   if(active)setEquipment(data.devices.filter(row=>!row.state.blocking && row.profile?.usage!=='FIELD'))
+  }).catch(error=>{if(active)setEquipmentError(error.message)})
+  return ()=>{active=false}
+ },[sample.analysisStartedAt,sample.analysisResult,laboratoryId])
  const visits=sample.fieldVisits??[]
  const boxes=visits.filter(visit=>visit.route.boxReceipt)
  const [selectedRoute,setSelectedRoute]=useState(()=>boxes.find(visit=>visit.route.id===routeId)?.route.id||boxes[0]?.route.id||'')
@@ -57,8 +68,10 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
 
  function finish(event: FormEvent<HTMLFormElement>) {
   event.preventDefault()
-  const result=String(new FormData(event.currentTarget).get('result')||'').trim()
-  void save(()=>samplesService.saveAnalysis(sample.id,laboratoryId,result))
+  const form=new FormData(event.currentTarget)
+  const result=read(form,'result')
+  const selections=form.getAll('equipment').map(id=>({deviceId:String(id),parameter:read(form,'parameter.'+id)||undefined}))
+  void save(()=>samplesService.saveAnalysis(sample.id,laboratoryId,result,selections.length?selections:undefined))
  }
 
  return <>
@@ -119,6 +132,11 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
    {sample.inspectionReason&&<p>Observação da inspeção: {sample.inspectionReason}</p>}
    {sample.analysisResult ? <>
     <p style={{whiteSpace:'pre-wrap'}}>{sample.analysisResult}</p>
+    {!!sample.analysisEquipment?.length&&<ul>{sample.analysisEquipment.map((trace,index)=><li key={index}>
+     <Link to={base+'/equipment/'+trace.id}>{trace.code} · {trace.name}</Link>
+     {' · '}{trace.parameter ?? 'Bancada'} · {metrologicalLabels[trace.state.metrological as keyof typeof metrologicalLabels]}
+     {' · '}{trace.analyst?.name} · {new Date(trace.at).toLocaleString('pt-BR')}
+    </li>)}</ul>}
     {user?.role==='ADMIN'&&(correction===undefined
      ? <button className="button" disabled={busy} onClick={()=>setCorrection(sample.analysisResult!)}>Corrigir resultado de bancada</button>
      : <form className="report-form" onSubmit={event=>{
@@ -146,6 +164,15 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
      <label className="field">Resultado<textarea name="result" required maxLength={10000} disabled={busy}/>
       <small>Para separar parâmetro, valor e unidade no laudo, use uma linha por ensaio no formato Parâmetro: valor | unidade.</small>
      </label>
+     {equipmentError&&<p role="alert">Equipamentos · {equipmentError}</p>}
+     {!!equipment.length&&<fieldset><legend>Equipamentos utilizados</legend>
+      {equipment.map(row=><div key={row.id} className="collection-fields">
+       <label><input type="checkbox" name="equipment" value={row.id}/> {row.code} · {row.name}</label>
+       {!!row.parameters.length&&<label className="field">Parâmetro<select name={'parameter.'+row.id}>
+        <option value="">Geral</option>{row.parameters.map(({parameter})=><option key={parameter}>{parameter}</option>)}
+       </select></label>}
+      </div>)}
+     </fieldset>}
      <button className="button primary" disabled={busy}>Registrar resultado</button>
     </form> :
     <button className="button primary" disabled={busy} onClick={()=>void save(()=>samplesService.startAnalysis(sample.id,laboratoryId))}>Iniciar análise</button>}

@@ -12,7 +12,7 @@ export class ReturnReportUseCase {
     private reports: Pick<ReportsRepository, 'find'>,
   ) {}
 
-  async execute(scope: Scope, id: string, revision: number) {
+  async execute(scope: Scope, id: string, revision: number, reason?: string) {
     requireLaboratoryAdmin(scope)
     const laboratoryId = await this.auth.tenant(scope.actor, scope.laboratoryId)
     await requireReportRevision(this.reports, laboratoryId, id, revision, 'AWAITING_VALIDATION')
@@ -20,6 +20,7 @@ export class ReturnReportUseCase {
       from: 'AWAITING_VALIDATION',
       to: 'DRAFT',
       action: 'RETURNED',
+      reason,
       revision,
       actorId: scope.actor.user.id,
       draft: undefined,

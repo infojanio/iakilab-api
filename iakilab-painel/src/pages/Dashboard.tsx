@@ -1,3 +1,4 @@
+import { EquipmentAlerts } from './EquipmentManagement'
 import './dashboard.css'
 import {useEffect,useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -98,8 +99,10 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
   return colors[index%colors.length]+' '+start+'% '+offset+'%'
  }).join(',')
  return <>
+  <EquipmentAlerts lab={laboratoryId}/>
   <Heading title="Visão geral" description="Acompanhe a operação do seu laboratório."
-   action={<Link className="button primary" to={base+'/reports/new'}><Plus size={18}/>Novo laudo</Link>}/>
+   action={<div className="stock-actions"><Link className="button primary" to={base+'/service-orders/new'}><Plus size={18}/>Novo atendimento</Link>
+    <Link className="button" to={base+'/reports/new'}>Novo laudo</Link></div>}/>
   {error?<Panel title="Indicadores indisponíveis"><p role="alert">{error}</p>
     <button className="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button>
    </Panel>:!overview||!stats||!summary?<p role="status">Carregando indicadores…</p>:<>

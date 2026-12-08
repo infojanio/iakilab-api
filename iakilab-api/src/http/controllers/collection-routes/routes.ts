@@ -25,6 +25,12 @@ export async function collectionRoutes(app: FastifyInstance, auth: AuthService, 
   if (preparation) {
     const prep = preparationController(preparation)
     app.get('/collection-routes/preparation', secure, prep.catalog)
+    app.get('/collection-routes/preparation/equipment-catalog', secure, prep.equipmentCatalog)
+    app.post('/collection-routes/preparation/equipment-catalog/import', secure, prep.importEquipment)
+    app.get('/collection-routes/preparation/devices', secure, prep.equipment)
+    app.get('/collection-routes/preparation/devices/:id', secure, prep.device)
+    app.post('/collection-routes/preparation/device-categories', secure, prep.category)
+    app.post('/collection-routes/preparation/devices/:id/returns', secure, prep.returnDevice)
     app.post('/collection-routes/preparation/devices', secure, prep.createDevice)
     app.put('/collection-routes/preparation/devices/:id', secure, prep.updateDevice)
     app.post('/collection-routes/preparation/devices/:id/events', secure, prep.event)
@@ -37,6 +43,8 @@ export async function collectionRoutes(app: FastifyInstance, auth: AuthService, 
   }
   if (planning) {
     const field=planningController(planning)
+    app.get('/collection-routes/planning-options',secure,field.options)
+    app.post('/service-orders/:id/field-execution',secure,field.batch)
     app.get('/collection-routes/collectors',secure,field.collectors)
     app.get('/collection-routes/plans',secure,field.plans)
     app.post('/collection-routes/plans',secure,field.savePlan)

@@ -10,6 +10,7 @@ const registration = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80),
   document: z.string().trim().min(1).max(32).nullable(),
   active: z.boolean(),
+  stockEnabled: z.boolean().optional(),
 }).strict()
 
 export const getLaboratoryDetail = (service: ManageLaboratoryRegistrationUseCase) =>

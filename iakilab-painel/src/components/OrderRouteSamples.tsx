@@ -62,8 +62,9 @@ export function OrderRouteSamples({laboratoryId, initialRouteId, onLink, onClose
   } finally {setBusy(false)}
  }
 
- return <Modal title="Vincular amostras de rota" onClose={()=>{if(!busy)onClose()}}>
+ return <Modal title="Vincular rota existente" onClose={()=>{if(!busy)onClose()}}>
   <form onSubmit={submit}>
+   <p>Escolha a rota e marque as amostras que pertencem a esta OS.</p>
    <fieldset disabled={busy} className="order-link-fields">
     <div className="form-grid">
      <label className="field">Mês da rota
@@ -99,7 +100,7 @@ export function OrderRouteSamples({laboratoryId, initialRouteId, onLink, onClose
     <div className="modal-actions">
      <button type="button" className="button" onClick={onClose}>Cancelar</button>
      <button type="submit" className="button primary" disabled={!selected.length||selected.length>500}>
-      {busy?'Vinculando…':`Vincular seleção (${selected.length})`}
+      {busy?'Vinculando…':`Vincular rota (${selected.length})`}
      </button>
     </div>
    </fieldset>

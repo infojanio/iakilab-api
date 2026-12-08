@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { draftInput, entryInput, itemInput, movementFilters, movementInput, reverseInput, revision, settingsInput } from '../../../use-cases/inventory/input.js'
+import { catalogImportInput, draftInput, entryInput, itemInput, movementFilters, movementInput, reverseInput, revision, settingsInput } from '../../../use-cases/inventory/input.js'
 import type { ManageInventoryUseCase } from '../../../use-cases/inventory/manage-inventory.js'
 import { identifier, scope } from '../request-scope.js'
 
@@ -12,6 +12,10 @@ export function inventoryController(service: ManageInventoryUseCase) {
    const { laboratoryId, ...query } = z.object({ laboratoryId: z.uuid().optional() }).passthrough().parse(request.query)
    return service.execute({ actor: request.actor, laboratoryId }, { action: 'movements', filters: movementFilters.parse(query) })
   },
+  catalog: (request: FastifyRequest) => service.execute(scope(request), { action: 'catalog' }),
+  importCatalog: (request: FastifyRequest) => service.execute(scope(request), {
+   action: 'importCatalog', data: catalogImportInput.parse(request.body),
+  }),
   createItem: (request: FastifyRequest) => service.execute(scope(request), { action: 'item', data: itemInput.parse(request.body) }),
   updateItem: (request: FastifyRequest) => service.execute(scope(request), { action: 'item', id: identifier(request), data: itemInput.parse(request.body) }),
   entry: (request: FastifyRequest) => service.execute(scope(request), { action: 'entry', data: entryInput.parse(request.body) }),

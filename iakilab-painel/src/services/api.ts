@@ -68,6 +68,15 @@ async function readResponse<T>(
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
+        ORDER_BULK_POINTS_CHANGED: 'Um dos pontos não pertence a esta OS ou já mudou. Atualize a página e confira a seleção.',
+        ORDER_ROUTES_CHANGED: 'As rotas desta OS mudaram. Atualize a lista e confira antes de continuar.',
+        ORDER_DISPATCH_PENDING: 'Registre a saída de todas as rotas antes de confirmar os impressos.',
+        ORDER_PRINTING_REQUIRED: 'Confirme a impressão da OS, das fichas e das etiquetas antes do recebimento.',
+        ORDER_RECEPTION_CHANGED: 'O recebimento mudou. Reabra a OS para conferir as caixas e amostras pendentes.',
+        ORDER_COLLECTION_PENDING: 'Registre a execução dos pontos da rota antes de concluir o recebimento.',
+        ORDER_RECEPTION_EMPTY: 'Esta OS não tem amostras para receber.',
+        ORDER_ALREADY_CLOSED: 'Esta ordem de serviço já foi encerrada.',
+        ORDER_PLANNING_UNAVAILABLE: 'Esta ordem de serviço não está disponível para planejar coleta.',
         FIELD_BOX_RECEIPT_REQUIRED: 'Registre a chegada da caixa e selecione-a antes da inspeção.',
         FIELD_RECEIVED_BOTTLES_INVALID: 'Confira os frascos. Se houver falta, informe a divergência e registre ressalva ou rejeição.',
         SAMPLE_ALREADY_INSPECTED: 'A inspeção já foi registrada. Confira o histórico da amostra.',
@@ -135,6 +144,8 @@ async function readResponse<T>(
         REPORT_SOURCE_SAMPLES: 'Uma ou mais amostras estão indisponíveis para este laudo.',
         REPORT_SOURCE_PENDING: 'Registre os resultados pendentes na bancada e atualize o rascunho antes de enviá-lo à revisão.',
         REPORT_SOURCE_REQUIRED: 'Confira datas, identificação e resultados obrigatórios de cada amostra antes de enviar à revisão.',
+        REPORT_CALCULATION_REQUIRED: 'Confira se a OS foi encerrada e se todas as amostras têm uma ficha de cálculo aprovada e apta.',
+        REPORT_CALCULATION_REFRESH: 'Os resultados do laudo devem corresponder à ficha aprovada. Atualize da origem e confira os cálculos.',
         REPORT_SOURCE_REFRESH: 'Os resultados da origem mudaram. Abra a edição, use Atualizar da origem e salve o rascunho.',
         REPORT_SOURCE_CONFLICT: 'O vínculo das amostras deste rascunho não pode ser alterado.',
         REPORT_RESULTS_REQUIRED: 'Registre os resultados antes de enviar à revisão.',

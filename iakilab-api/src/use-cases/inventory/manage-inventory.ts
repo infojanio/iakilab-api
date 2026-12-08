@@ -9,7 +9,7 @@ export class ManageInventoryUseCase {
  async execute(scope: Scope, command: InventoryCommand | { action: 'availability' }) {
   const lab = await this.auth.tenant(scope.actor, scope.laboratoryId)
   if (!['ADMIN', 'ANALISTA'].includes(scope.actor.role)) throw new AppError(403, 'ROLE_NOT_ALLOWED')
-  const enabled = lab === this.pilot
+  const enabled = await this.auth.stockEnabled(lab, this.pilot)
   if (command.action === 'availability') return { enabled }
   if (!enabled) throw new AppError(404, 'RECORD_NOT_FOUND')
   if (['settings', 'movement', 'reverse'].includes(command.action) && scope.actor.role !== 'ADMIN')

@@ -2,7 +2,7 @@ import { request } from './api'
 
 export type Parameter={name:string;unit:string;required:boolean;level:'POINT'|'SAMPLE'}
 export type FieldProfile={collectionType:string;parameters:Parameter[]}
-export type Measurement={parameter:string;sampleId?:string;value?:string;notApplicable?:true;measuredAt?:string;unit?:string;author?:{name:string}}
+export type Measurement={parameter:string;sampleId?:string;value?:string;notApplicable?:true;measuredAt?:string;equipmentId?:string;equipment?:{id:string;code:string;name:string};unit?:string;author?:{name:string}}
 export type FieldRecord={
  collectorName?:string;conditions?:string;rainToday:string;rainYesterday:string;measurements:Measurement[]
 }

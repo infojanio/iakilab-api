@@ -1,3 +1,4 @@
+import { equipmentStatus } from '../../lib/equipment.js'
 import { Prisma } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import type { Preparation } from '../../lib/collection-preparation-input.js'
@@ -36,12 +37,15 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
  const assignments = new Map(selection.assignments.map(row => [key(row), row.lotId]))
  const lotCounts = new Map<string, number>()
  for (const { lotId } of selection.assignments) lotCounts.set(lotId, (lotCounts.get(lotId) ?? 0) + 1)
- const [devices, lots, rules] = await Promise.all([
+ const [devices, lots, rules, profiles] = await Promise.all([
   tx.fieldDevice.findMany({ where: { laboratoryId: lab, id: { in: selection.deviceIds } }, include: {
+   parameters: true,
+   allocations: { take: 1, orderBy: { deliveredAt: 'desc' }, select: { deliveredAt: true, returnedAt: true } },
    events: { where: { occurredAt: { lte: at } }, orderBy: [{ occurredAt: 'desc' }, { recordedAt: 'desc' }, { id: 'desc' }] },
   } }),
   tx.bottlePrepLot.findMany({ where: { laboratoryId: lab, id: { in: [...lotCounts.keys()] }, stage: { in: ['LEGACY', 'FINALIZED'] } } }),
   tx.dispatchRule.findMany({ where: { laboratoryId: lab }, orderBy: { id: 'asc' } }),
+  tx.fieldProfile.findMany({ where: { laboratoryId: lab, collectionType: { in: route.stops.flatMap(stop => stop.collectionType ? [stop.collectionType] : []) } } }),
  ])
  if (devices.length !== selection.deviceIds.length || lots.length !== lotCounts.size)
   throw new AppError(404, 'PREPARATION_REFERENCE_NOT_FOUND')
@@ -55,7 +59,8 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
   if (observed && !matched.length) issues.push({ condition, subject, reason, action: 'INFO' })
  }
 
- const deviceSnapshots = devices.map(({ events, ...device }) => {
+ const expectedParameters = [...new Set(profiles.flatMap(profile => (profile.parameters as { name: string }[]).map(row => row.name)))]
+ const deviceSnapshots = devices.map(({ events, allocations, ...device }) => {
   const firstIssue = issues.length
   const superseded = new Set(events.map(event => event.supersedesId))
   const current = events.filter(event => !superseded.has(event.id))
@@ -77,6 +82,10 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
   const nextAt = (calibration?.record as { nextAt?: string } | undefined)?.nextAt
   const calibrationExpired = Boolean(nextAt && Date.parse(nextAt) <= at.getTime())
   const subject = device.code + ' · ' + device.name
+  const allocated = allocations.some(row=>!row.returnedAt)
+  const state = equipmentStatus(device, events, allocated, at, allocations[0]?.deliveredAt)
+  if (allocated || state.operational === 'MAINTENANCE' || device.profile && (state.blocking || (device.profile as { usage?: string }).usage === 'LABORATORY'))
+   issues.push({ condition: 'EQUIPMENT_UNAVAILABLE', subject, reason: 'Equipamento indisponível para esta coleta.', action: 'BLOCK' })
   const applies = (rule: Rule) =>
    (!rule.deviceType || normalize(rule.deviceType) === normalize(device.type)) &&
    (!rule.collectionType || route.stops.some(stop => normalize(stop.collectionType) === normalize(rule.collectionType)))
@@ -116,7 +125,7 @@ export async function evaluatePreparation(tx: Prisma.TransactionClient, lab: str
  })
  return {
   snapshot: {
-   evaluatedAt: at.toISOString(),
+   evaluatedAt: at.toISOString(), expectedParameters,
    devices: deviceSnapshots,
    lots: lots.map(lot => ({ ...lot, assigned: lotCounts.get(lot.id) })),
    bottles: bottleSnapshots,

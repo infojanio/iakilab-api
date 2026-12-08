@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Heading, Modal, Panel, usePaths } from '../components/common'
+import { StockCatalog } from '../components/StockCatalog'
 import { StockAlerts } from '../components/StockAlerts'
 import { useAuth } from '../context/AuthContext'
 import { ApiError } from '../services/api'
@@ -12,7 +13,7 @@ import './inventory.css'
 
 const views = { items: 'Itens', lots: 'Lotes', movements: 'Movimentações' }
 type View = keyof typeof views
-type Editor = { action: 'item'; item?: StockItem } | { action: 'entry' } |
+type Editor = { action: 'item'; item?: StockItem } | { action: 'entry'; itemId?: string } |
  { action: 'movement'; lot?: StockLot } | { action: 'settings' }
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Falha ao consultar o estoque.'
 const lotLabels = { AVAILABLE: 'Disponível', EMPTY: 'Sem saldo', EXPIRED: 'Vencido', EXPIRING: 'Validade próxima' }
@@ -29,6 +30,7 @@ function InventoryContent({ lab, admin }: { lab?: string; admin: boolean }) {
  const view: View = rawView === 'lots' || rawView === 'movements' ? rawView : 'items'
  const alert = params.get('alert')
  const [stock, setStock] = useState<Stock>()
+ const [catalogOpen, setCatalogOpen] = useState(false)
  const [editor, setEditor] = useState<Editor>()
  const [refresh, setRefresh] = useState(0)
  const [error, setError] = useState('')
@@ -37,7 +39,7 @@ function InventoryContent({ lab, admin }: { lab?: string; admin: boolean }) {
   let active = true
   setError('')
   api.overview().then(value => { if (active) setStock(value) }).catch(error => {
-   if (active) setError(error instanceof ApiError && error.status === 404 ? 'Estoque indisponível para este laboratório.' : errorText(error))
+   if (active) setError(error instanceof ApiError && error.status === 404 ? 'Estoque indisponível para este laboratório. A administração da plataforma pode habilitá-lo no cadastro do laboratório.' : errorText(error))
   })
   return () => { active = false }
  }, [api, refresh])
@@ -59,7 +61,10 @@ function InventoryContent({ lab, admin }: { lab?: string; admin: boolean }) {
     {alert && <button type="button" className="button" onClick={() => setParams({ view })}>Limpar filtro de alerta</button>}
    </div>
    <Panel title={views[view]} action={view === 'items'
-    ? <button className="button primary" onClick={() => open({ action: 'item' })}>Cadastrar item</button>
+    ? <div className="stock-actions">
+     <button className="button" onClick={() => setCatalogOpen(true)}>Importar do catálogo</button>
+     <button className="button primary" onClick={() => open({ action: 'item' })}>Cadastrar item</button>
+    </div>
     : view === 'lots' ? <button className="button primary" disabled={!stock.items.length} onClick={() => open({ action: 'entry' })}>Registrar entrada</button>
     : admin && <button className="button primary" disabled={!stock.items.some(item => item.lots.length)}
       onClick={() => open({ action: 'movement' })}>Registrar perda ou ajuste</button>}>
@@ -71,14 +76,27 @@ function InventoryContent({ lab, admin }: { lab?: string; admin: boolean }) {
       <td><button className="button small" onClick={() => open({ action: 'item', item })}>Editar</button></td></tr>)}</tbody>
     </table></div> : <p>Nenhum item para este filtro.</p>)}
     {view === 'lots' && (visibleLots.length ? <div className="table-wrap"><table>
-     <thead><tr><th>Lote</th><th>Item</th><th>Saldo</th><th>Entrada</th><th>Validade</th><th>Custo unitário</th><th>Situação</th>{admin && <th>Ação</th>}</tr></thead>
+     <thead><tr><th>Lote</th><th>Item</th><th>Fornecedor</th><th>Saldo</th><th>Entrada</th><th>Validade</th><th>Custo unitário</th><th>Situação</th>{admin && <th>Ação</th>}</tr></thead>
      <tbody>{visibleLots.map(({ lot, item }) => <tr key={lot.id}><th scope="row">{lot.code}</th><td>{item.name}</td>
-      <td>{stockNumber(lot.balance)} {item.unit}</td><td>{stockDate(lot.receivedOn)}</td><td>{stockDate(lot.expiresOn)}</td>
+      <td>{lot.supplier ?? '—'}</td><td>{stockNumber(lot.balance)} {item.unit}</td><td>{stockDate(lot.receivedOn)}</td><td>{stockDate(lot.expiresOn)}</td>
       <td>{lot.unitCost === null ? '—' : stockCost(lot.unitCost)}</td><td>{lotLabels[lot.status]}</td>
       {admin && <td><button className="button small" onClick={() => open({ action: 'movement', lot })}>Perda ou ajuste</button></td>}</tr>)}</tbody>
     </table></div> : <p>Nenhum lote para este filtro.</p>)}
     {view === 'movements' && <Movements stock={stock} api={api} refresh={refresh}/>}
    </Panel>
+   {catalogOpen && <StockCatalog api={api} close={() => setCatalogOpen(false)}
+    reload={async () => { setStock(await api.overview()) }}
+    openLocal={async (id, action) => {
+     let item = stock.items.find(row => row.id === id)
+     if (!item) {
+      const latest = await api.overview()
+      item = latest.items.find(row => row.id === id)
+      if (!item) throw new Error('Cadastro local indisponível.')
+      setStock(latest)
+     }
+     setCatalogOpen(false)
+     open(action === 'item' ? { action, item } : { action, itemId: id })
+    }}/>}
    {editor && <StockEditor editor={editor} stock={stock} api={api} close={() => setEditor(undefined)} saved={saved}/>}
   </>}
  </>
@@ -120,7 +138,7 @@ function Movements({ stock, api, refresh }: { stock: Stock; api: ReturnType<type
      <td>{row.lot.item.name} · {row.lot.code}</td><td>{stockNumber(row.quantity)} {row.lot.item.unit}</td>
      <td>{stockDate(row.occurredOn)}</td><td>{row.actorName}</td>
      <td>{row.preparation ? <Link to={base + '/bottle-preparation?' + new URLSearchParams({ preparo: row.preparation.id })}>
-      Preparo {row.preparation.code}</Link> : 'Registro de estoque'}</td><td>{row.reason ?? '—'}</td></tr>)}</tbody>
+      Preparo {row.preparation.code}</Link> : row.deviceEvent ? <Link to={base+'/equipment/'+row.deviceEvent.device.id+'?tab='+row.deviceEvent.kind}>Equipamento {row.deviceEvent.device.code}</Link> : 'Registro de estoque'}</td><td>{row.reason ?? '—'}</td></tr>)}</tbody>
    </table></div>}
   {(page > 1 || result?.hasNext) && <div className="stock-actions">
    <button className="button" disabled={page < 2} onClick={() => setPage(n => n - 1)}>Anterior</button>
@@ -138,7 +156,7 @@ function StockEditor({ editor, stock, api, close, saved }: {
  const [kind, setKind] = useState<'LOSS' | 'ADJUSTMENT'>('LOSS')
  const item = editor.action === 'item' ? editor.item : undefined
  function chooseItem(): ReactNode {
-  return <label className="field">Item<select name="itemId" required defaultValue="">
+  return <label className="field">Item<select name="itemId" required defaultValue={editor.action === 'entry' ? editor.itemId ?? '' : ''}>
    <option value="">Selecione</option>{stock.items.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
   </select></label>
  }
@@ -155,7 +173,7 @@ function StockEditor({ editor, stock, api, close, saved }: {
      break
     case 'entry':
      await api.entry({ itemId: text('itemId'), code: text('code'), quantity: decimalInput(form.get('quantity')),
-      receivedOn: text('receivedOn'), expiresOn: text('expiresOn') || undefined, unitCost: decimalInput(form.get('unitCost')) || undefined })
+      receivedOn: text('receivedOn'), supplier: text('supplier') || undefined, expiresOn: text('expiresOn') || undefined, unitCost: decimalInput(form.get('unitCost')) || undefined })
      break
     case 'movement': {
      const entered = decimalInput(form.get('quantity'))
@@ -185,6 +203,7 @@ function StockEditor({ editor, stock, api, close, saved }: {
     <label className="field">Código do lote<input name="code" required maxLength={500}/></label>
     <label className="field">Quantidade na unidade de controle<input name="quantity" inputMode="decimal" required/></label>
     <label className="field">Data de entrada<input name="receivedOn" type="date" required defaultValue={stock.today} max={stock.today}/></label>
+    <label className="field">Fornecedor<input name="supplier" maxLength={500}/></label>
     <label className="field">Validade<input name="expiresOn" type="date"/></label>
     <label className="field">Custo unitário em R$<input name="unitCost" inputMode="decimal"/></label>
    </>}

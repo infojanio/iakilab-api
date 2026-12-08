@@ -13,6 +13,7 @@ export type DraftTransition = {
   revision: number
   actorId: string
   action: 'EDITED' | 'SUBMITTED' | 'VALIDATED' | 'RETURNED' | 'RECTIFICATION_PDF_REPLACED'
+  reason?: string
   draft?: DraftData
   original?: OriginalPdf
 }

@@ -67,7 +67,7 @@ function canEdit(column: Column) {
  return column.sheet?.stage !== 'IN_REVIEW' && (column.sheet?.stage !== 'APPROVED' || column.newRevision)
 }
 
-export function PigmentAnalysis({ laboratoryId, ...mode }: Mode & { laboratoryId?: string }) {
+export function PigmentAnalysis({ laboratoryId, onApproved, ...mode }: Mode & { laboratoryId?: string; onApproved?: () => void }) {
  const api = useMemo(() => pigmentAnalysisService(laboratoryId), [laboratoryId])
  const { sample, orderId, samplePath, sampleIds } = mode
  const [columns, setColumns] = useState<Column[]>([])
@@ -182,7 +182,10 @@ export function PigmentAnalysis({ laboratoryId, ...mode }: Mode & { laboratoryId
     action === 'save' ? { entries: column.inputs } : action === 'return' ? { note } : {})
    setColumns([{ ...newColumn({ ...column, sheet }), newRevision: false }])
    setNote('')
-   if (action === 'approve') setApproved(sheet.version)
+   if (action === 'approve') {
+    setApproved(sheet.version)
+    onApproved?.()
+   }
    setStatus({ save: 'Rascunho salvo.', submit: 'Ficha encaminhada para revisão.',
     return: 'Ficha devolvida.', approve: 'Ficha aprovada para homologação.' }[action])
   })

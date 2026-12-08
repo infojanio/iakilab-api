@@ -33,6 +33,11 @@ export class AuthService {
     }
   }
 
+  async stockEnabled(laboratoryId: string, pilotId?: string) {
+    const laboratory = await this.repo.laboratory(laboratoryId)
+    return laboratory?.stockEnabled ?? laboratoryId === pilotId
+  }
+
   async tenant(actor: Actor, requested?: string) {
     const id = requested ?? actor.laboratoryId
     if (!id) throw new AppError(400, 'LABORATORY_REQUIRED')

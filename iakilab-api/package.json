@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
+    "db:seed:equipment-catalog": "tsx scripts/seed-equipment-catalog.ts",
+    "db:seed:stock-catalog": "tsx scripts/seed-stock-catalog.ts",
     "db:migrate:homolog": "tsx scripts/migrate-homolog.ts",
     "bootstrap:homolog": "tsx scripts/bootstrap.ts"
   },

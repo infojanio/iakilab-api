@@ -7,7 +7,7 @@ export const outcomeLabels: Record<Outcome, string> = {
  COLLECTED: 'Coletada', PARTIAL: 'Coleta parcial', NOT_COLLECTED: 'Não realizada',
 }
 export const dispatchLabels = {
- cooler: 'Caixa térmica', bottles: 'Frascos', reagents: 'Reagentes', sheets: 'Fichas', devices: 'Aparelhos',
+ cooler: 'Caixa térmica', bottles: 'Frascos', reagents: 'Reagentes', sheets: 'Fichas', devices: 'Equipamentos',
 }
 export type DispatchItems = Partial<Record<keyof typeof dispatchLabels, string>>
 export type Plan = { plannedDate: string; collector: string; collectorId?: string }
@@ -57,12 +57,13 @@ function routeRequest<T>(path: string, lab?: string, method = 'GET', data?: obje
 }
 
 export const collectionRoutesService = {
+ options: (lab?:string) => routeRequest<{services:string[];sampleTypes:string[]}>('/planning-options',lab),
  collectors: (lab?:string) => routeRequest<Collector[]>('/collectors',lab),
  plans: (lab?:string) => routeRequest<SavedPlan[]>('/plans',lab),
  savePlan: (data:RecurringPlan,lab?:string,id?:string) =>
   routeRequest<SavedPlan>('/plans'+(id?'/'+id:''),lab,id?'PATCH':'POST',data),
  generate: (id:string,month:string,lab?:string) => routeRequest<{created:number}>('/plans/'+id+'/generate',lab,'POST',{month}),
- createField: (data:FieldPlan,lab?:string) => routeRequest<{id:string}>('/field',lab,'POST',data),
+ createField: (data:FieldPlan & {orderId?:string},lab?:string) => routeRequest<{id:string}>('/field',lab,'POST',data),
  fieldExecution: (id:string,stopId:string,data:object,lab?:string) => routeRequest<void>('/'+id+'/stops/'+stopId+'/field-execution',lab,'POST',data),
  linkOrder: (id:string,orderId:string,sampleIds:string[],lab?:string) => routeRequest<void>('/'+id+'/link-order',lab,'POST',{orderId,sampleIds}),
  complete: (id:string,lab?:string) => routeRequest<void>('/'+id+'/complete',lab,'POST'),

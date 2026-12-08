@@ -26,7 +26,7 @@ export function requireReportResults(kind: string, data: unknown) {
   const soilReady = kind === 'SOIL' && snapshot.soilSamples?.some(sample => hasResults(sample.results))
   const source = orderDraftSource(data)
   if (source) {
-    if (source.sampleIds.some(id => !source.bench[id]?.trim())) {
+    if (source.sampleIds.some(id => !source.bench[id]?.trim() && !source.calculations?.[id])) {
       throw new AppError(422, 'REPORT_SOURCE_PENDING')
     }
     const samples = snapshot.soilSamples

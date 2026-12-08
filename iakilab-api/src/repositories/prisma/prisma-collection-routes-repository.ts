@@ -137,6 +137,12 @@ export class PrismaCollectionRoutesRepository implements CollectionRoutesReposit
       for (const [lotId, count] of lotCounts) await tx.bottlePrepLot.update({
         where: { laboratoryId_id: { laboratoryId, id: lotId } }, data: { used: { increment: count } },
       })
+      if (selection.deviceIds.length) {
+        const route = await tx.collectionRoute.findUniqueOrThrow({ where: { laboratoryId_id: { laboratoryId, id } } })
+        await tx.fieldDeviceAllocation.createMany({ data: selection.deviceIds.map(deviceId => ({
+          laboratoryId, deviceId, routeId: id, deliveredAt: dispatchedAt, deliveredBy: actor.name, receivedBy: route.collector,
+        })) })
+      }
       await tx.collectionRoute.update({
         where: { laboratoryId_id: { laboratoryId, id } },
         data: {

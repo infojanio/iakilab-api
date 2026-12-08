@@ -1,3 +1,5 @@
+import { equipmentTrace } from './equipment-trace.js'
+import { lockPreparation, snapshotJson } from './collection-preparation-evaluation.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import type { CreateSampleData, SamplesRepository, SampleData, SampleWorkflow } from './Iprisma/samples-repository.js'
@@ -83,10 +85,10 @@ export class PrismaSamplesRepository implements SamplesRepository {
       return this.db.sample.create({ data: { ...data, laboratoryId } })
 
     return this.db.$transaction(async (tx) => {
-      const order = await tx.serviceOrder.findUnique({
-        where: { laboratoryId_id: { laboratoryId, id: data.serviceOrderId } },
-        select: { sampleOrigin: true },
-      })
+      const [order] = await tx.$queryRaw<{ sampleOrigin: string | null; operationalClosedAt: Date | null }[]>`
+        SELECT "sampleOrigin", "operationalClosedAt" FROM "ServiceOrder"
+        WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${data.serviceOrderId}::uuid FOR UPDATE`
+      if (order?.operationalClosedAt) throw new AppError(409, 'ORDER_ALREADY_CLOSED')
       if (!order) return null
       const origin = order.sampleOrigin === 'OWN_COLLECTION' ? 'Coleta própria'
         : order.sampleOrigin === 'EXTERNAL_DELIVERY' ? 'Entrega externa' : 'Não informado'
@@ -144,48 +146,7 @@ export class PrismaSamplesRepository implements SamplesRepository {
     let where: Prisma.SampleWhereInput
     let data: Prisma.SampleUpdateManyMutationInput
     if (change.action === 'receive') {
-      const { decision, condition, reason } = change.inspection
-      where = { ...target, inspectionDecision: null }
-      return this.db.$transaction(async tx=>{
-        const { arrival }=change.inspection
-        const bottles=await tx.collectionBottle.findMany({
-          where:{laboratoryId,sampleId:id,collected:true},select:{number:true,stop:{select:{
-            routeId:true,fieldRecord:true,route:{select:{boxReceipt:true}},
-          }}},
-        })
-        if(!arrival&&bottles.some(row=>row.stop.fieldRecord))
-          throw new AppError(409,'FIELD_BOX_RECEIPT_REQUIRED')
-        if(arrival){
-          const fromRoute=bottles.filter(row=>row.stop.routeId===arrival.routeId)
-          const available=new Set(fromRoute.map(row=>row.number))
-          if(!fromRoute.length||!fromRoute[0].stop.route.boxReceipt)
-            throw new AppError(409,'FIELD_BOX_RECEIPT_REQUIRED')
-          if(arrival.receivedBottles.some(number=>!available.has(number))||
-            (arrival.receivedBottles.length!==available.size&&(!arrival.discrepancy||decision==='ACCEPTED')))
-            throw new AppError(400,'FIELD_RECEIVED_BOTTLES_INVALID')
-        }
-        const now=new Date()
-        const updated=await tx.sample.updateMany({where,data:{
-          inspectionDecision:decision,arrivalCondition:condition,inspectionReason:reason??null,
-          receivedAt:now,receivedById:change.userId,receivedByName:change.userName,
-          status:decision==='REJECTED'?'Rejeitada':'Recebida',receptionData:arrival,
-        }})
-        if(updated.count!==1)return false
-        if(decision!=='REJECTED'){
-          await tx.$executeRaw`
-            WITH RECURSIVE ancestors AS (
-              SELECT p.id,p."recollectionOfId" FROM "Sample" s JOIN "Sample" p
-              ON p.id=s."recollectionOfId" AND p."laboratoryId"=s."laboratoryId"
-              WHERE s.id=${id}::uuid AND s."laboratoryId"=${laboratoryId}::uuid
-              UNION ALL SELECT s.id,s."recollectionOfId" FROM "Sample" s JOIN ancestors a ON s.id=a."recollectionOfId"
-              WHERE s."laboratoryId"=${laboratoryId}::uuid
-            )
-            UPDATE "Sample" SET "recollectionResolvedAt"=${now}
-            WHERE "laboratoryId"=${laboratoryId}::uuid AND id IN (SELECT id FROM ancestors)
-          `
-        }
-        return true
-      })
+      return this.db.$transaction(tx => receiveSample(tx, laboratoryId, id, change))
     } else {
       where = {
         ...target,
@@ -198,6 +159,68 @@ export class PrismaSamplesRepository implements SamplesRepository {
           ? { analysisStartedAt: new Date(), status: 'Em análise' }
           : { analysisResult: change.result, status: 'Concluída' }
     }
+    if (change.action === 'result' && change.equipment?.length) {
+      const selections = change.equipment
+      return this.db.$transaction(async tx => {
+        await lockPreparation(tx, laboratoryId)
+        const at = new Date()
+        const traces = await Promise.all(selections.map(async selection => ({
+          ...await equipmentTrace(tx, laboratoryId, { ...selection, at }), analyst: change.analyst,
+        })))
+        const saved = await tx.sample.updateMany({ where, data: { ...data, analysisEquipment: snapshotJson(traces) } })
+        if (!saved.count) return false
+        await tx.fieldDeviceEvent.createMany({ data: [...new Set(traces.map(row => row.id))].map(deviceId => ({
+          laboratoryId, deviceId, kind: 'BENCH_USE', occurredAt: at,
+          record: snapshotJson({ sampleId: id, author: change.analyst }),
+        })) })
+        return true
+      })
+    }
     return (await this.db.sample.updateMany({ where, data })).count === 1
   }
+}
+
+export async function receiveSample(
+  tx: Prisma.TransactionClient, laboratoryId: string, id: string, change: Extract<SampleWorkflow, { action: 'receive' }>,
+) {
+  const { decision, condition, reason } = change.inspection
+  const where = { laboratoryId, id, active: true, collectedAt: { not: null }, inspectionDecision: null }
+  const { arrival }=change.inspection
+  const bottles=await tx.collectionBottle.findMany({
+    where:{laboratoryId,sampleId:id,collected:true},select:{number:true,stop:{select:{
+      routeId:true,fieldRecord:true,route:{select:{boxReceipt:true}},
+    }}},
+  })
+  if(!arrival&&bottles.some(row=>row.stop.fieldRecord))
+    throw new AppError(409,'FIELD_BOX_RECEIPT_REQUIRED')
+  if(arrival){
+    const fromRoute=bottles.filter(row=>row.stop.routeId===arrival.routeId)
+    const available=new Set(fromRoute.map(row=>row.number))
+    if(!fromRoute.length||!fromRoute[0].stop.route.boxReceipt)
+      throw new AppError(409,'FIELD_BOX_RECEIPT_REQUIRED')
+    if(arrival.receivedBottles.some(number=>!available.has(number))||
+      (arrival.receivedBottles.length!==available.size&&(!arrival.discrepancy||decision==='ACCEPTED')))
+      throw new AppError(400,'FIELD_RECEIVED_BOTTLES_INVALID')
+  }
+  const now=new Date()
+  const updated=await tx.sample.updateMany({where,data:{
+    inspectionDecision:decision,arrivalCondition:condition,inspectionReason:reason??null,
+    receivedAt:now,receivedById:change.userId,receivedByName:change.userName,
+    status:decision==='REJECTED'?'Rejeitada':'Recebida',receptionData:arrival,
+  }})
+  if(updated.count!==1)return false
+  if(decision!=='REJECTED'){
+    await tx.$executeRaw`
+      WITH RECURSIVE ancestors AS (
+        SELECT p.id,p."recollectionOfId" FROM "Sample" s JOIN "Sample" p
+        ON p.id=s."recollectionOfId" AND p."laboratoryId"=s."laboratoryId"
+        WHERE s.id=${id}::uuid AND s."laboratoryId"=${laboratoryId}::uuid
+        UNION ALL SELECT s.id,s."recollectionOfId" FROM "Sample" s JOIN ancestors a ON s.id=a."recollectionOfId"
+        WHERE s."laboratoryId"=${laboratoryId}::uuid
+      )
+      UPDATE "Sample" SET "recollectionResolvedAt"=${now}
+      WHERE "laboratoryId"=${laboratoryId}::uuid AND id IN (SELECT id FROM ancestors)
+    `
+  }
+  return true
 }

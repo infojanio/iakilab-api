@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import type { InventoryCommand, InventoryDraft, InventoryRepository } from './Iprisma/inventory-repository.js'
 import type { PreparationActor } from './Iprisma/collection-preparation-repository.js'
+import { importStockCatalog, listStockCatalog } from './stock-catalog.js'
 import { lockPreparation, snapshotJson } from './collection-preparation-evaluation.js'
 
 const Decimal = Prisma.Decimal.clone({ precision: 50 })
@@ -39,6 +40,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
  constructor(private db: PrismaClient) {}
 
  async execute(lab: string, actor: PreparationActor, command: InventoryCommand) {
+  if (command.action === 'catalog') return listStockCatalog(this.db, lab)
   if (command.action === 'overview') return this.overview(lab)
   if (command.action === 'movements') return this.movements(lab, command.filters)
   try {
@@ -47,6 +49,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const occurredOn = today()
     const audit = { laboratoryId: lab, actorId: actor.id, actorName: actor.name, occurredOn }
     switch (command.action) {
+     case 'importCatalog': return importStockCatalog(tx, lab, command.data.items)
      case 'settings':
       return tx.stockSettings.upsert({
        where: { laboratoryId: lab }, create: { laboratoryId: lab, warningDays: command.warningDays },
@@ -63,14 +66,14 @@ export class PrismaInventoryRepository implements InventoryRepository {
       return tx.stockItem.update({ where: key, data: { name, minimum: amount } })
      }
      case 'entry': {
-      const { itemId, code, quantity, receivedOn, expiresOn, unitCost } = command.data
+      const { itemId, code, quantity, receivedOn, expiresOn, supplier, unitCost } = command.data
       const item = required(await tx.stockItem.findUnique({ where: { laboratoryId_id: { laboratoryId: lab, id: itemId } } }))
       const amount = new Decimal(quantity)
       checkUnit(amount, item.unit)
       if (day(receivedOn) > occurredOn) throw new AppError(422, 'STOCK_FUTURE_ENTRY')
       const lot = await tx.stockLot.create({ data: {
        laboratoryId: lab, itemId: item.id, code, balance: amount, receivedOn: day(receivedOn),
-       expiresOn: expiresOn ? day(expiresOn) : null, unitCost,
+       expiresOn: expiresOn ? day(expiresOn) : null, supplier, unitCost,
       } })
       await tx.stockMovement.create({ data: {
        ...audit, occurredOn: lot.receivedOn, lotId: lot.id, kind: 'ENTRY', quantity: amount, unitCost: lot.unitCost,
@@ -135,6 +138,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
    include: {
     lot: { select: { code: true, item: { select: { id: true, name: true, unit: true } } } },
     preparation: { select: { id: true, code: true } },
+    deviceEvent: { select: { id: true, kind: true, device: { select: { id: true, code: true } } } },
    },
    orderBy: [{ occurredOn: 'desc' }, { recordedAt: 'desc' }, { id: 'desc' }],
    take: 51, skip: (filters.page - 1) * 50,

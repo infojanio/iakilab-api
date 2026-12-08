@@ -10,6 +10,7 @@ import type { ServiceOrderRepository } from '../../repositories/prisma/Iprisma/s
 import { makeCreateServiceOrderUseCase } from './make-create-service-order-use-case.js'
 import { makeListServiceOrdersUseCase } from './make-list-service-orders-use-case.js'
 import { makeGetServiceOrderUseCase } from './make-get-service-order-use-case.js'
+import { makeReceiveServiceOrderUseCase } from './make-receive-service-order-use-case.js'
 import { makeCompleteServiceOrderVisitUseCase } from './make-complete-service-order-visit-use-case.js'
 import { makeAttachSampleToServiceOrderUseCase } from './make-attach-sample-to-service-order-use-case.js'
 import { makeDetachSampleFromServiceOrderUseCase } from './make-detach-sample-from-service-order-use-case.js'
@@ -74,6 +75,7 @@ export function makeLaboratoryUseCases(
       createServiceOrder: makeCreateServiceOrderUseCase(auth, orders),
       listServiceOrders: makeListServiceOrdersUseCase(auth, orders),
       getServiceOrder: makeGetServiceOrderUseCase(auth, orders),
+      receiveServiceOrder: makeReceiveServiceOrderUseCase(auth, orders),
       completeServiceOrderVisit: makeCompleteServiceOrderVisitUseCase(auth, orders),
       attachSampleToServiceOrder: makeAttachSampleToServiceOrderUseCase(
         auth,

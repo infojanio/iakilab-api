@@ -10,25 +10,37 @@ export class ManageCollectionPreparationUseCase {
  execute(scope: Scope, command: Extract<PreparationCommand, { action: 'evidence' }>): Promise<Buffer>
  execute(scope: Scope, command: PreparationCommand): Promise<unknown>
  async execute(scope: Scope, command: PreparationCommand) {
-  if (!['ADMIN','ANALISTA'].includes(scope.actor.role) || (command.action === 'rules' && scope.actor.role !== 'ADMIN'))
+  if (!['ADMIN','ANALISTA'].includes(scope.actor.role) || (['rules', 'device', 'category', 'equipment-catalog', 'import-equipment'].includes(command.action) && scope.actor.role !== 'ADMIN'))
    throw new AppError(403, 'ROLE_NOT_ALLOWED')
   const lab = await this.auth.tenant(scope.actor, scope.laboratoryId)
   const { id, name } = scope.actor.user
   const actor = { id, name }
   switch (command.action) {
-   case 'catalog': return { ...await this.repository.catalog(lab) as object, stockEnabled: lab === this.stockPilot }
-   case 'device': return this.repository.saveDevice(lab, command.id, command.data)
+   case 'catalog': return { ...await this.repository.catalog(lab) as object, stockEnabled: await this.auth.stockEnabled(lab, this.stockPilot) }
+   case 'equipment-catalog': return this.repository.equipmentCatalog(lab)
+   case 'import-equipment': return this.repository.importEquipment(lab, command.items, actor)
+   case 'equipment': return { ...await this.repository.equipment?.(lab, command.id) as object, stockEnabled: await this.auth.stockEnabled(lab, this.stockPilot),
+    canRelease: Boolean(process.env.EQUIPMENT_TECHNICAL_USER_IDS?.split(',').map(value => value.trim()).includes(id)) }
+   case 'category': return this.repository.saveCategory?.(lab, command.name)
+   case 'return-device': return this.repository.returnDevice?.(lab, command.id, command.routeId, command.condition, command.damage, actor)
+   case 'device': return this.repository.saveDevice(lab, command.id, command.data, actor)
    case 'lot':
-    if (lab === this.stockPilot) throw new AppError(409, 'STOCK_PREPARATION_REQUIRED')
+    if (await this.auth.stockEnabled(lab, this.stockPilot)) throw new AppError(409, 'STOCK_PREPARATION_REQUIRED')
     return this.repository.saveLot(lab, command.id, command.data, actor)
    case 'rules': return this.repository.saveRules(lab, command.data)
    case 'preview': case 'prepare': return this.repository.evaluate(lab, command.id, command.data, command.action === 'prepare')
    case 'evidence': return this.download(lab, command.id)
    case 'event': {
+    if (command.data.kind === 'DOCUMENT' && !command.attachment) throw new AppError(422, 'PDF_REQUIRED')
+    if (command.data.kind === 'RELEASE' && !process.env.EQUIPMENT_TECHNICAL_USER_IDS?.split(',').map(value => value.trim()).includes(id))
+     throw new AppError(403, 'ROLE_NOT_ALLOWED')
+    if (command.data.stock?.length && !(await this.auth.stockEnabled(lab, this.stockPilot))) throw new AppError(404, 'STOCK_LOT_NOT_FOUND')
     const file = command.attachment ? await this.storage.savePdf(lab, command.attachment) : undefined
     try {
      const evidence = file && { storageKey: file.storageKey, byteLength: file.byteLength, sha256: file.sha256 }
-     return await this.repository.addEvent(lab, command.id, command.data, actor, evidence)
+     const result = await this.repository.addEvent(lab, command.id, command.data, actor, evidence)
+     if (result && typeof result === 'object' && 'replayed' in result) await file?.discard().catch(() => undefined)
+     return result
     } catch (error) {
      await file?.discard().catch(() => undefined)
      throw error

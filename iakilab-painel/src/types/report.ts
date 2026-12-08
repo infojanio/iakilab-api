@@ -11,7 +11,7 @@ export type Report = {
  sampleType?: string; entryDate?: string; collectionDate?: string; collectionTime?: string;
  collectionAgent?: string; analysisResults?: AnalysisResult[] | unknown; notes?: string;
  sampleImageUrls?: string[]; signedPdfUrl?: string; originalPdfUrl?: string;
- validationHistory?: {date:string; description:string}[];
+ validationHistory?: {date:string; description:string; reason?:string}[];
 }
 export type ReportsPage = { reports: Report[]; totalPages: number; total?: number }
 export type ReportsFilter = { page?: number; perPage?: number; startDate?: string; endDate?: string; search?: string; status?: ReportStatus }
@@ -33,6 +33,7 @@ export type SampleDTO = {
  collectionPoint?:string|null; property?:string|null; plot?:string|null; depth?:string|null
  active?:boolean; serviceOrderId?:string|null; inspectionDecision?:InspectionDecision|null; receivedAt?:string|null
  receivedByName?:string|null; arrivalCondition?:string|null; inspectionReason?:string|null
+ analysisEquipment?: {id:string;code:string;name:string;parameter?:string;at:string;analyst?:{name:string};state:{metrological:string}}[] | null
  analysisStartedAt?:string|null; analysisResult?:string|null
 }
 export type LaboratoryDTO = {city?:string|null; phone?:string|null; avatarUrl?:string|null; id:string; name:string; document:string; responsible:string; planId:string; subscriptionStatus:string;active?:boolean}

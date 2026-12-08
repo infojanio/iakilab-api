@@ -10,6 +10,8 @@ export async function inventoryRoutes(app: FastifyInstance, auth: AuthService, s
  app.get('/inventory/availability', secure, controller.availability)
  app.get('/inventory', secure, controller.overview)
  app.get('/inventory/movements', secure, controller.movements)
+ app.get('/inventory/catalog', secure, controller.catalog)
+ app.post('/inventory/catalog/import', secure, controller.importCatalog)
  app.post('/inventory/items', secure, controller.createItem)
  app.put('/inventory/items/:id', secure, controller.updateItem)
  app.post('/inventory/lots', secure, controller.entry)

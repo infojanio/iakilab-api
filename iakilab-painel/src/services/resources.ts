@@ -26,8 +26,8 @@ export const samplesService = {
  startAnalysis(id: string, laboratoryId?: string) {
   return sampleWorkflow(id, laboratoryId, '/analysis/start')
  },
- saveAnalysis(id: string, laboratoryId: string | undefined, result: string) {
-  return sampleWorkflow(id, laboratoryId, '/analysis/result', {result})
+ saveAnalysis(id: string, laboratoryId: string | undefined, result: string, equipment?: { deviceId: string; parameter?: string }[]) {
+  return sampleWorkflow(id, laboratoryId, '/analysis/result', {result,equipment})
  },
  correctAnalysis(id:string, laboratoryId:string|undefined, data:{result:string;previous:string;reason:string}) {
   return request<SampleDTO>(samplePath(laboratoryId, '/'+encodeURIComponent(id)+'/analysis/result'), {

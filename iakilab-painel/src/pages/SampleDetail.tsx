@@ -46,7 +46,7 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
   section?.scrollIntoView({ block: 'start' })
  }, [hash, loaded])
  const orderPath = (state?.fromServiceOrder||state?.originOrder) && sample?.serviceOrderId
-  ? base+'/service-orders/'+sample.serviceOrderId : undefined
+  ? base+'/service-orders/'+sample.serviceOrderId+'#proxima-acao' : undefined
 
  return <>
   <Link className="back-link" to={state?.fromCollectionRoute?base+'/collection-routes/'+state.fromCollectionRoute+(state.originOrder?'?'+new URLSearchParams({os:state.originOrder}):''):orderPath||base+'/samples'}>{state?.fromCollectionRoute?'Voltar à rota':orderPath?'Voltar à ordem de serviço':'Voltar às amostras'}</Link>
@@ -78,7 +78,7 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
   {sample?.serviceOrderId&&(sample.analysisResult||
    (state?.fromServiceOrder&&hash==='#inspecao'&&sample.inspectionDecision)||
    (state?.fromServiceOrder&&hash==='#recoleta'&&sample.recollectionResolvedAt))&&<p>
-   <Link className="button primary" to={base+'/service-orders/'+sample.serviceOrderId}>Continuar na ordem de serviço</Link>
+   <Link className="button primary" to={base+'/service-orders/'+sample.serviceOrderId+'#proxima-acao'}>Continuar na ordem de serviço</Link>
   </p>}
   {sample?.fieldVisits?.map(visit=><Panel key={visit.route.id} title="Campo e chegada">
    <p><Link to={base+'/collection-routes/'+visit.route.id}>{visit.route.name||'Rota de coleta'}</Link> · {visit.location}</p>

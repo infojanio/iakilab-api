@@ -1,3 +1,4 @@
+import { orderDraftSource, reportSampleKind } from '../reports/order-draft-source.js'
 import type { ServiceOrderWorkflow } from '../../repositories/prisma/Iprisma/service-order-repository.js'
 
 export function collectedForServiceOrder(sample: Pick<ServiceOrderWorkflow['samples'][number], 'collectedAt' | 'collectionStops'>) {
@@ -6,6 +7,7 @@ export function collectedForServiceOrder(sample: Pick<ServiceOrderWorkflow['samp
 }
 
 export function serviceOrderNextStep(order: ServiceOrderWorkflow) {
+  if (order.operationalClosedAt) return 'COMPLETED'
   const active = order.samples.filter((sample) => sample.active)
   const samples = active.filter(collectedForServiceOrder)
   if (active.some((sample) => !collectedForServiceOrder(sample) &&
@@ -17,6 +19,11 @@ export function serviceOrderNextStep(order: ServiceOrderWorkflow) {
   if (samples.some((sample) => sample.inspectionDecision === 'REJECTED' && !sample.recollectionResolvedAt)) return 'REVIEW_RECOLLECTION'
   if (samples.some((sample) => sample.inspectionDecision !== 'REJECTED' && sample.analysisResult === null)) return 'ANALYZE_SAMPLES'
   if (!order.reports.length) return 'LINK_REPORT'
+  const sources = order.reports.map(report => orderDraftSource(report.draftData))
+  const covered = new Set(sources.flatMap(source => source?.sampleIds ?? []))
+  if (sources.every(source => source?.sampleIds.length) && samples.some(sample =>
+    sample.id && sample.type && reportSampleKind(sample.type) && sample.analysisResult !== null &&
+    sample.inspectionDecision !== 'REJECTED' && !covered.has(sample.id))) return 'LINK_REPORT'
   if (order.reports.some((report) => report.stage === 'DRAFT')) return 'PREPARE_REPORT'
   if (order.reports.some((report) => report.stage === 'AWAITING_VALIDATION')) return 'REVIEW_REPORT'
   if (order.reports.some((report) => report.stage !== 'ISSUED' ||

@@ -1,3 +1,4 @@
+import { makeGetSignerStatusUseCase } from '../src/use-cases/_factories/make-get-signer-status-use-case.js'
 import { PrismaCollectionPreparationRepository } from '../src/repositories/prisma/prisma-collection-preparation-repository.js'
 import { makeCollectionPreparationUseCase } from '../src/use-cases/_factories/make-collection-preparation-use-case.js'
 import { PrismaFieldOperationsRepository } from '../src/repositories/prisma/prisma-field-operations-repository.js'
@@ -62,6 +63,8 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       await db.reportFile.deleteMany({ where: { laboratoryId } })
       await db.reportVersion.deleteMany({ where: { laboratoryId } })
       await db.report.deleteMany({ where: { laboratoryId } })
+      await db.fieldDeviceAllocation.deleteMany({where:{laboratoryId}})
+      await db.fieldDeviceParameter.deleteMany({where:{laboratoryId}})
       await db.fieldDeviceEvent.deleteMany({where:{laboratoryId}})
       await db.fieldDevice.deleteMany({where:{laboratoryId}})
       await db.bottlePrepLot.deleteMany({where:{laboratoryId}})
@@ -139,7 +142,9 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       },
     } : undefined, true)
     const app = await buildApp({ jwtSecret: 'z'.repeat(64), origins: [origin], cookieSecure: false, storageRoot: storageDir }, {
-      issuance: { issue, publicReport: makePublicReportUseCases(issuance, storage), rectification: { startRectification: makeStartRectificationUseCase(auth, repo, issuance, true), rectificationHistory: makeRectificationHistoryUseCase(auth, repo, issuance, true) } },
+      issuance: { issue, getSignerStatus: makeGetSignerStatusUseCase(auth, id =>
+        id===ids[0] && realSigner ? {publicOrigin:origin,signer:realSigner} : undefined),
+        publicReport: makePublicReportUseCases(issuance, storage), rectification: { startRectification: makeStartRectificationUseCase(auth, repo, issuance, true), rectificationHistory: makeRectificationHistoryUseCase(auth, repo, issuance, true) } },
       collectionPreparation: makeCollectionPreparationUseCase(auth,new PrismaCollectionPreparationRepository(db),storage),
       fieldOperations: makeFieldOperationsUseCase(auth,new PrismaFieldOperationsRepository(db)),
       collectionPlanning: makeCollectionPlanningUseCase(auth,new PrismaCollectionPlanningRepository(db)),
@@ -670,7 +675,8 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       {
         const prepPath = '/preparation'
         const deviceInput = { code:'PH-12', name:'Medidor de pH', type:'pHmetro', serial:'S-12', active:true }
-        const deviceResponse = await postField(prepPath+'/devices',deviceInput)
+        expect((await postField(prepPath+'/devices',deviceInput)).statusCode).toBe(403)
+        const deviceResponse = await postField(prepPath+'/devices',deviceInput,admin)
         expect(deviceResponse.statusCode,deviceResponse.body).toBe(200)
         const deviceId = deviceResponse.json().id
         const foreignDevice = (await postField(prepPath+'/devices',deviceInput,other)).json().id
@@ -1376,6 +1382,168 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
         expect((await inject({url:pdfPath})).rawPayload.equals(signed.rawPayload)).toBe(true)
         const issuedDto=await inject({url:sourcedPath,headers:analyst})
         expect(issuedDto.json()).toMatchObject({status:'ASSINADO',draftData:{waterResults:refreshedDraft.waterResults}})
+      }
+
+      // Use an isolated LabMoura homologation fixture for both operational exercises.
+      await db.laboratory.update({ where: { id: ids[0] }, data: { name: 'LabMoura · homologação fictícia' } })
+      remoteAddress = '192.0.2.49'
+      const intake = { clientId: client.json().id, requestedService: 'Análise de água' }
+      const ownExercise = await createOrder(analyst, { ...intake, sampleOrigin: 'OWN_COLLECTION' })
+      const externalExercise = await createOrder(analyst, { ...intake, sampleOrigin: 'EXTERNAL_DELIVERY' })
+      expect(ownExercise.statusCode, ownExercise.body).toBe(201)
+      expect(externalExercise.statusCode, externalExercise.body).toBe(201)
+      const ownOrder = ownExercise.json()
+      const externalOrder = externalExercise.json()
+      console.log('OS LabMoura homologação · coleta própria %s · entrega do cliente %s', ownOrder.number, externalOrder.number)
+      const exerciseGuide = async (orderId: string) => {
+        const response = await inject({ url: '/service-orders/'+orderId, headers: analyst })
+        expect(response.statusCode, response.body).toBe(200)
+        return response.json().guide
+      }
+      const assertGuide = async (orderId: string, kind: string, target: object = {}) =>
+        expect((await exerciseGuide(orderId)).next).toMatchObject({ kind, ...target })
+      await assertGuide(ownOrder.id,'ADD')
+      await assertGuide(externalOrder.id,'ADD')
+
+      const receiveOrder=(orderId:string,payload:object,headers=analyst)=>
+        inject({method:'POST',url:'/service-orders/'+orderId+'/reception',headers,payload})
+      const confirmCollection=(orderId:string,checkpoint:string,routeIds:string[])=>
+        inject({method:'POST',url:'/service-orders/'+orderId+'/collection-confirmation',headers:analyst,payload:{checkpoint,routeIds}})
+      const externalSample = await createLinkedSample(analyst,{
+        serviceOrderId:externalOrder.id, identification:'ENTREGA GUIADA', type:'Água tratada', collectionPoint:'Entrega do cliente',
+      })
+      expect(externalSample.statusCode,externalSample.body).toBe(201)
+      const deliveredId = externalSample.json().id
+      await assertGuide(externalOrder.id,'INSPECT',{sampleId:deliveredId})
+      const deliveredReceipt={boxes:[],samples:[{sampleId:deliveredId,inspection:{decision:'ACCEPTED',condition:'Íntegra'}}],close:true}
+      expect((await receiveOrder(externalOrder.id,deliveredReceipt,other)).statusCode).toBe(404)
+      const receivedDelivery=await receiveOrder(externalOrder.id,deliveredReceipt)
+      expect(receivedDelivery.statusCode,receivedDelivery.body).toBe(200)
+      expect(receivedDelivery.json()).toMatchObject({nextStep:'COMPLETED',pending:{reception:[]}})
+      expect(receivedDelivery.json().operationalClosedAt).toBeTruthy()
+      expect((await receiveOrder(externalOrder.id,deliveredReceipt)).statusCode).toBe(409)
+      await assertGuide(externalOrder.id,'START',{sampleId:deliveredId})
+      expect((await analysis(deliveredId)).statusCode).toBe(200)
+      await assertGuide(externalOrder.id,'RESULT',{sampleId:deliveredId})
+
+      const guidedRoute = await postField('/field',{
+        name:'Rota de homologação da OS',collectorId:users[2],plannedDate:'2026-12-07',orderId:ownOrder.id,
+        points:['P01 — Captação','P02 — Saída do reservatório'].map(location=>({
+          locality:'Município fictício',location,collectionType:'Coleta guiada de água',
+          samples:[{type:'Água tratada',externalIdentification:location,bottles:1}],
+        })),
+      })
+      expect(guidedRoute.statusCode,guidedRoute.body).toBe(201)
+      const guidedRouteId=guidedRoute.json().id
+      const [p01,p02]=(await getField(guidedRouteId)).stops
+      const firstId=p01.plannedBottles[0].sample.id
+      const secondId=p02.plannedBottles[0].sample.id
+      expect(p01.plannedBottles[0].sample.serviceOrderId).toBe(ownOrder.id)
+      expect(p02.plannedBottles[0].sample.serviceOrderId).toBe(ownOrder.id)
+      expect((await confirmCollection(ownOrder.id,'planning',[secondId])).statusCode).toBe(409)
+      const confirmedPlan=await confirmCollection(ownOrder.id,'planning',[guidedRouteId])
+      expect(confirmedPlan.statusCode,confirmedPlan.body).toBe(200)
+      expect(confirmedPlan.json().collectionPlanConfirmedAt).toBeTruthy()
+      expect((await confirmCollection(ownOrder.id,'printing',[guidedRouteId])).statusCode).toBe(409)
+      await assertGuide(ownOrder.id,'DISPATCH',{routeId:guidedRouteId,stopId:p01.id})
+      expect((await postField('/'+guidedRouteId+'/dispatch',{cooler:'Caixa de teste'})).statusCode).toBe(200)
+      await assertGuide(ownOrder.id,'FIELD',{stopId:p01.id})
+      const guidedClock=new Date().toISOString()
+      const fieldEntry=(stop:{id:string},sampleId:string,number:number)=>({
+        routeId:guidedRouteId,stopId:stop.id,input:{outcome:'COLLECTED',collectedAt:guidedClock,bottles:[{sampleId,number}],
+          fieldRecord:{collectorId:users[2],rainToday:'NO',rainYesterday:'UNKNOWN',measurements:[]}},
+      })
+      const entries=[fieldEntry(p01,firstId,p01.plannedBottles[0].number),fieldEntry(p02,secondId,p02.plannedBottles[0].number)]
+      const executeOrderBatch=(payload:object,headers=analyst)=>inject({
+        method:'POST',url:'/service-orders/'+ownOrder.id+'/field-execution',headers,payload,
+      })
+      expect((await executeOrderBatch({entries},other)).statusCode).toBe(404)
+      expect((await executeOrderBatch({entries})).json().code).toBe('ORDER_PRINTING_REQUIRED')
+      const printedDocuments=await confirmCollection(ownOrder.id,'printing',[guidedRouteId])
+      expect(printedDocuments.statusCode,printedDocuments.body).toBe(200)
+      expect(printedDocuments.json().collectionDocumentsPrintedAt).toBeTruthy()
+      const invalidEntries=structuredClone(entries)
+      invalidEntries.sort((a,b)=>a.stopId.localeCompare(b.stopId))[1].input.bottles[0].number=20
+      expect((await executeOrderBatch({entries:invalidEntries})).statusCode).toBe(400)
+      expect((await getField(guidedRouteId)).stops.map((stop:{outcome:string|null})=>stop.outcome)).toEqual([null,null])
+      const savedFieldBatch=await executeOrderBatch({entries})
+      expect(savedFieldBatch.statusCode,savedFieldBatch.body).toBe(204)
+      expect((await getField(guidedRouteId)).stops.map((stop:{outcome:string|null})=>stop.outcome)).toEqual(['COLLECTED','COLLECTED'])
+      const options=await inject({url:'/collection-routes/planning-options',headers:analyst})
+      expect(options.statusCode,options.body).toBe(200)
+      expect(options.json()).toMatchObject({
+        services:expect.arrayContaining(['Análise de água']),sampleTypes:expect.arrayContaining(['Água tratada']),
+      })
+      await assertGuide(ownOrder.id,'BOX',{routeId:guidedRouteId})
+      const batchReceipt = {
+        boxes:[{routeId:guidedRouteId,receipt:{arrivedAt:guidedClock,condition:'Conferida',storage:'Geladeira de teste'}}],
+        samples:[{sampleId:firstId,number:p01.plannedBottles[0].number},{sampleId:secondId,number:p02.plannedBottles[0].number}]
+          .map(({sampleId,number})=>({sampleId,inspection:{decision:'ACCEPTED',condition:'Íntegra',arrival:{routeId:guidedRouteId,receivedBottles:[number]}}})),
+        close:true,
+      }
+      const inconsistent=structuredClone(batchReceipt)
+      inconsistent.samples[1].inspection.arrival.receivedBottles=[20]
+      expect((await receiveOrder(ownOrder.id,inconsistent)).statusCode).toBe(400)
+      expect((await getField(guidedRouteId)).boxReceipt).toBeNull()
+      expect((await readOrder(ownOrder.id)).pending.reception).toEqual(expect.arrayContaining([firstId,secondId]))
+      const receivedBatch=await receiveOrder(ownOrder.id,batchReceipt)
+      expect(receivedBatch.statusCode,receivedBatch.body).toBe(200)
+      expect(receivedBatch.json()).toMatchObject({nextStep:'COMPLETED',pending:{reception:[]}})
+      expect(receivedBatch.json().operationalClosedAt).toBeTruthy()
+      const ordersAfterReceipt=await inject({url:'/service-orders',headers:analyst})
+      expect(ordersAfterReceipt.json()).toContainEqual(expect.objectContaining({id:ownOrder.id,nextStep:'COMPLETED'}))
+      expect(ordersAfterReceipt.json()).toContainEqual(expect.objectContaining({id:externalOrder.id,nextStep:'COMPLETED'}))
+      expect((await getField(guidedRouteId)).boxReceipt.condition).toBe('Conferida')
+      expect((await getField(guidedRouteId)).completedAt).toBeTruthy()
+      expect((await analysis(firstId)).statusCode).toBe(200)
+      expect((await analysis(secondId)).statusCode).toBe(200)
+
+      for (const id of [firstId,secondId,deliveredId]) expect((await saveBench(id,'pH: 7')).statusCode).toBe(200)
+      await assertGuide(ownOrder.id,'CREATE_REPORT',{sampleId:firstId})
+      await assertGuide(externalOrder.id,'CREATE_REPORT',{sampleId:deliveredId})
+
+      const exerciseDraft = async (order: {id:string;number:string}, sampleId:string, suffix:string) => {
+        const response = await createSourced({
+          ...scopedDraft,identification:'GUIA-'+order.number+'-'+suffix,orderReference:order.number,
+          sampleCode:suffix,orderSource:{orderId:order.id,requestId:randomUUID(),sampleIds:[sampleId],bench:{[sampleId]:'pH: 7'}},
+          waterResults:[{...draft.waterResults[0],result:'7'}],
+        })
+        expect(response.statusCode,response.body).toBe(201)
+        return '/reports/'+response.json().id
+      }
+      const ownFirstReport=await exerciseDraft(ownOrder,firstId,'P01')
+      // A report for P01 must never suppress the unserved P02.
+      await assertGuide(ownOrder.id,'CREATE_REPORT',{sampleId:secondId})
+      const ownSecondReport=await exerciseDraft(ownOrder,secondId,'P02')
+      const externalReport=await exerciseDraft(externalOrder,deliveredId,'ENT')
+      await assertGuide(externalOrder.id,'DRAFT',{reportId:externalReport.split('/').at(-1)})
+      const changeReport=(url:string,action:string,revision:number,headers=admin,reason?:string) =>
+        inject({method:action==='validate'?'PATCH':'POST',url:url+'/'+action,headers,payload:{revision,reason}})
+      for (const url of [ownFirstReport,ownSecondReport,externalReport]) {
+        expect((await changeReport(url,'submit',1,analyst)).statusCode).toBe(200)
+        expect((await changeReport(url,'validate',2,analyst)).statusCode).toBe(403)
+      }
+      await assertGuide(externalOrder.id,'REVIEW')
+      expect((await changeReport(externalReport,'return',2,admin,'Conferir a identificação da amostra.')).statusCode).toBe(200)
+      await assertGuide(externalOrder.id,'RETURNED')
+      expect((await readOrder(externalOrder.id)).reports).toMatchObject([{returned:true,returnReason:'Conferir a identificação da amostra.'}])
+      expect((await changeReport(externalReport,'submit',3,analyst)).statusCode).toBe(200)
+      for (const [url,revision] of [[ownFirstReport,2],[ownSecondReport,2],[externalReport,4]] as const)
+        expect((await changeReport(url,'validate',revision)).statusCode).toBe(200)
+      await assertGuide(ownOrder.id,'ISSUE')
+      await assertGuide(externalOrder.id,'ISSUE')
+      const signerStatus=await inject({url:'/reports/a1/status',headers:admin})
+      expect(signerStatus.statusCode,signerStatus.body).toBe(200)
+      if (realSigner) {
+        activeSigner=realSigner
+        failNext=false
+        for (const [url,revision] of [[ownFirstReport,3],[ownSecondReport,3],[externalReport,5]] as const)
+          expect((await changeReport(url,'issue',revision)).statusCode).toBe(200)
+        await assertGuide(ownOrder.id,'OPEN_REPORT')
+        await assertGuide(externalOrder.id,'OPEN_REPORT')
+      } else {
+        expect(signerStatus.json().status).toBe('UNAVAILABLE')
+        console.log('OS LabMoura homologação · revisão concluída · assinatura indisponível (%s)', signerStatus.json().status)
       }
     } finally { await app.close() }
   }, 180000)

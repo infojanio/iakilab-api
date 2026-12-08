@@ -1,9 +1,10 @@
+import { PlanningOption, usePlanningOptions } from '../components/PlanningOption'
 import { PreparationCatalog } from '../components/PreparationCatalog'
 import { PreparationHistory, RouteDispatch } from '../components/RouteDispatch'
 import { CollectionSheet } from '../components/CollectionSheet'
 import { FieldCorrections } from '../components/FieldCorrections'
 import { conditionOptions, fieldOperations, type FieldProfile, type Measurement } from '../services/field-operations'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Heading, Modal, Panel, usePaths } from '../components/common'
 import { LabelPrint } from '../components/SampleLabels'
@@ -87,7 +88,7 @@ function ScheduleContent({base,lab,canConfigure}:{base:string; lab?:string;canCo
   {orderId&&<Link className="back-link" to={base+'/service-orders/'+orderId}>Voltar à ordem de serviço</Link>}
   <Heading title="Cronograma de coletas" description="Planeje as coletas e acompanhe as rotas em campo."
    action={<div className="collection-actions">
-    <button className="button" onClick={()=>setPreparing(true)}>Aparelhos, calibração e preparo de frascos</button>
+    <button className="button" onClick={()=>setPreparing(true)}>Equipamentos, calibração e preparo de frascos</button>
     <button className="button primary" onClick={()=>setFieldEditor({recurring:false})}>Planejar rota avulsa</button>
    </div>}/>
   <Panel title="Rotas do mês" action={<label className="field">Mês
@@ -125,12 +126,13 @@ function ScheduleContent({base,lab,canConfigure}:{base:string; lab?:string;canCo
      setRevision(value=>value+1)
     }else{
      const route=await collection.createField(data,lab)
-     navigate(base+'/collection-routes/'+route.id+(orderId?'?'+new URLSearchParams({os:orderId}):''))
+     navigate(orderId?base+'/service-orders/'+orderId+'?'+new URLSearchParams({vincularRota:route.id})+'#proxima-acao'
+      :base+'/collection-routes/'+route.id)
     }
    }}/>}
   {canConfigure&&<Panel title="Medições de campo"><button className="button" onClick={()=>setConfiguring(true)}>Configurar perfis</button></Panel>}
   {configuring&&<ProfileEditor lab={lab} onClose={()=>setConfiguring(false)}/>}
-  {planning&&<PlanEditor lab={lab} orderId={orderId} defaultDate={month===localDay().slice(0,7)?localDay():month+'-01'}
+  {planning&&<PlanEditor lab={lab} orderId={orderId} sampleId={params.get('amostra')} defaultDate={month===localDay().slice(0,7)?localDay():month+'-01'}
    onClose={()=>setPlanning(false)} onSave={route=>navigate(base+'/collection-routes/'+route.id+(orderId?'?'+new URLSearchParams({os:orderId}):''))}/>}
  </>
 }
@@ -181,12 +183,12 @@ function ActionForm({title, submitLabel, onClose, onSubmit, children}: {
  </Modal>
 }
 
-function PlanEditor({lab,orderId,defaultDate,onClose,onSave}:{
- lab?:string; orderId:string|null; defaultDate:string; onClose:()=>void; onSave:(route:Route)=>void
+function PlanEditor({lab,orderId,sampleId,defaultDate,onClose,onSave}:{
+ lab?:string; orderId:string|null; sampleId:string|null; defaultDate:string; onClose:()=>void; onSave:(route:Route)=>void
 }) {
  const [candidates,setCandidates]=useState<Candidate[]>()
  const [error,setError]=useState('')
- const [picked,setPicked]=useState('')
+ const [picked,setPicked]=useState(sampleId??'')
  const [filter,setFilter]=useState(Boolean(orderId))
  const [stops,setStops]=useState<PlannedStop[]>([])
  useEffect(()=>{
@@ -252,7 +254,6 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
  const {state}=useLocation()
  const orderId=params.get('os')
  const [edit,setEdit]=useState<Edit|undefined>(()=>state?.inspectionSample?{kind:'box'}:undefined)
- const {user}=useAuth()
  const [printing,setPrinting]=useState<'labels'|'sheets'>()
  const [selected,setSelected]=useState<string[]>([])
  const [completing,setCompleting]=useState(false)
@@ -262,6 +263,25 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
    .catch(error=>{if(active)setError(message(error))})
   return ()=>{active=false}
  },[id,lab])
+ const guidedAction=params.get('acao')
+ const guidedStop=params.get('ponto')
+ const openedGuide=useRef('')
+ useEffect(()=>{
+  if(!route||!guidedAction)return
+  const key=route.id+':'+guidedAction+':'+guidedStop
+  if(openedGuide.current===key)return
+  openedGuide.current=key
+  if(guidedAction==='despacho'&&!route.dispatchedAt)setEdit({kind:'dispatch'})
+  if(guidedAction==='caixa'&&!route.boxReceipt)setEdit({kind:'box'})
+  if(guidedAction==='remarcar'&&route.dispatchedAt){
+   const stop=route.stops.find(row=>row.id===guidedStop&&!row.nextStop&&(row.outcome==='NOT_COLLECTED'||row.outcome==='PARTIAL'))
+   if(stop)setEdit({kind:'reschedule',stop})
+  }
+  if(guidedAction==='campo'&&route.dispatchedAt){
+   const stop=route.stops.find(row=>row.id===guidedStop&&!row.outcome)
+   if(stop)setEdit({kind:'execution',stop})
+  }
+ },[route,guidedAction,guidedStop])
  const allExecuted=route?.stops.every(stop=>Boolean(stop.outcome))??false
  const complete=Boolean(route?.completedAt)||(!route?.name&&allExecuted)
  const printStops=route?.stops.filter(stop=>!selected.length||selected.includes(stop.id))??[]
@@ -274,7 +294,7 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
  const unlinkedSamples=collectedSamples.some(sample=>!sample.serviceOrderId)
  const routeState={fromCollectionRoute:id, originOrder:orderId}
  const inspectionPath=(sampleId:string)=>base+'/samples/'+sampleId+'#inspecao'
- const orderPath=orderId?base+'/service-orders/'+orderId:undefined
+ const orderPath=orderId?base+'/service-orders/'+orderId+'#proxima-acao':undefined
  const routeBack=base+'/collection-routes'+(route?'?month='+route.plannedDate.slice(0,7):'')
  async function finish(){
   if(completing)return
@@ -290,10 +310,10 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
   {error&&<p role="alert" className="error">{error}</p>}
   {!route&&!error&&<p role="status">Carregando rota…</p>}
   {route&&<>
-   {orderPath&&route.stops.some(stop=>stop.plannedBottles.some(({sample,collected})=>
+   {guidedAction!=='executar-rota'&&orderPath&&route.stops.some(stop=>stop.plannedBottles.some(({sample,collected})=>
     sample.active!==false&&!sample.serviceOrderId&&(collected||stop.outcome===null)))&&
-    <Link className="button" to={orderPath+'?vincularRota='+encodeURIComponent(route.id)}>Voltar à OS e selecionar amostras</Link>}
-   <Panel title="Próxima ação">
+    <Link className="button" to={base+'/service-orders/'+orderId+'?vincularRota='+encodeURIComponent(route.id)+'#proxima-acao'}>Voltar à OS e selecionar amostras</Link>}
+   {guidedAction!=='executar-rota'&&<Panel title="Próxima ação">
     {!route.dispatchedAt ?
      <button className="button primary" onClick={()=>setEdit({kind:'dispatch'})}>Registrar saída</button>
     : nextStop ?
@@ -307,13 +327,13 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
     : orderPath ? <Link className="button primary" to={orderPath}>Continuar na OS</Link>
     : nextInspection ? <Link className="button primary" to={inspectionPath(nextInspection.id)} state={routeState}>Conferir recebimento das amostras</Link>
     : <p>Execução registrada.</p>}
-   </Panel>
+   </Panel>}
    <Panel title="Planejamento" action={!route.dispatchedAt&&<button className="button" onClick={()=>setEdit({kind:'edit'})}>Editar planejamento</button>}>
     <p>{route.stops.length} ponto(s) · {route.stops.reduce((total,stop)=>total+sampleCount(stop),0)} amostra(s) · {route.stops.reduce((total,stop)=>total+stop.bottles,0)} frasco(s)</p>
     <div className="collection-actions">
      <button className="button" onClick={()=>setPrinting('labels')}>Imprimir etiquetas{selected.length?' da seleção':''}</button>
      <button className="button" onClick={()=>setPrinting('sheets')}>Imprimir fichas{selected.length?' da seleção':''}</button>
-     {unlinkedSamples&&!(orderId&&allExecuted&&route.boxReceipt)&&<button className="button" onClick={()=>setEdit({kind:'link'})}>Vincular amostras à OS</button>}
+     {guidedAction!=='executar-rota'&&unlinkedSamples&&!(orderId&&allExecuted&&route.boxReceipt)&&<button className="button" onClick={()=>setEdit({kind:'link'})}>Vincular amostras à OS</button>}
     </div>
    </Panel>
    <Panel title="Despacho">
@@ -323,10 +343,10 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
       <dt>{label}</dt><dd>{route.dispatchItems?.[key as keyof DispatchItems]||'Não registrado'}</dd>
      </div>)}
     </dl>:<p>Confira as fichas, os frascos e as etiquetas e registre os materiais entregues na saída.</p>}
-    {!route.dispatchedAt && route.preparation && <p>Preparação salva · {route.preparation.deviceIds.length} aparelho(s) · {route.preparation.assignments.length} frasco(s) com lote</p>}
+    {!route.dispatchedAt && route.preparation && <p>Preparação salva · {route.preparation.deviceIds.length} equipamento(s) · {route.preparation.assignments.length} frasco(s) com lote</p>}
     {route.dispatchedAt && <PreparationHistory snapshot={route.dispatchEvidence} route={route} lab={lab}/>}
    </Panel>
-   {collectedSamples.length>0&&<Panel title="Recebimento da caixa" action={!route.boxReceipt&&nextStop&&
+   {guidedAction!=='executar-rota'&&collectedSamples.length>0&&<Panel title="Recebimento da caixa" action={!route.boxReceipt&&nextStop&&
     <button className="button" onClick={()=>setEdit({kind:'box'})}>Receber caixa</button>}>
     {route.boxReceipt&&<p>Caixa {route.dispatchItems?.cooler||'do despacho'} · {dateTime(route.boxReceipt.arrivedAt)} · {route.boxReceipt.author?.name}
      {' · '}{route.boxReceipt.condition} · {route.boxReceipt.storage}
@@ -336,6 +356,7 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
      <Link to={inspectionPath(sample.id)} state={routeState}>{sample.identification} · {sample.inspectionDecision?'Ver recebimento':'Inspecionar amostra'}</Link>
     </li>)}</ul>}
    </Panel>}
+   {guidedAction==='executar-rota'&&orderPath&&allExecuted&&<Link className="button primary" to={orderPath}>Voltar à OS para o recebimento</Link>}
    <Panel title="Pontos e fichas previstas">
     {groupStops(route.stops).map((group,index)=><section key={index} className="collection-locality">
      <h3>{group.name}</h3><p>{group.stops.length} ponto(s) · {group.stops.reduce((sum,stop)=>sum+sampleCount(stop),0)} amostra(s) · {group.stops.reduce((sum,stop)=>sum+stop.bottles,0)} frasco(s)</p>
@@ -392,12 +413,8 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
     <label className="field">Condição da caixa<input name="condition" required maxLength={500}/></label>
     <label className="field">Local de armazenamento<input name="storage" required maxLength={500}/></label>
    </ActionForm>}
-   {edit?.kind==='execution'&&(edit.stop.plannedBottles.length>0?
-    <FieldExecutionEditor stop={edit.stop} lab={lab} collectorId={route.collectorId||user?.id} onClose={()=>setEdit(undefined)} onSave={async data=>{
-     await collection.fieldExecution(id,edit.stop.id,data,lab);setRoute(await collection.detail(id,lab))
-    }}/>:
-    <ExecutionEditor stop={edit.stop} onClose={()=>setEdit(undefined)}
-     onSave={async (outcome,reason)=>setRoute(await collection.execution(id,edit.stop.id,outcome,reason,lab))}/>)}
+   {edit?.kind==='execution'&&<RoutePointExecution route={route} stop={edit.stop} lab={lab}
+    onClose={()=>setEdit(undefined)} onSaved={async()=>setRoute(await collection.detail(id,lab))}/>}
    {edit?.kind==='link'&&<LinkOrder lab={lab} samples={collectedSamples} orderId={orderId} onClose={()=>setEdit(undefined)} onSave={async (orderId,sampleIds)=>{
     await collection.linkOrder(id,orderId,sampleIds,lab);setRoute(await collection.detail(id,lab))
    }}/>}
@@ -444,9 +461,24 @@ function EditRoute({route,lab,onClose,onSave}:{route:Route;lab?:string;onClose:(
  </ActionForm>
 }
 
+export function RoutePointExecution({route,stop,lab,onClose,onSaved}:{
+ route:Route; stop:Stop; lab?:string; onClose:()=>void; onSaved:()=>void|Promise<void>
+}) {
+ const {user}=useAuth()
+ if(stop.plannedBottles.length)return <FieldExecutionEditor equipment={route.dispatchEvidence?.devices??[]}
+  stop={stop} lab={lab} collectorId={route.collectorId||user?.id} onClose={onClose} onSave={async data=>{
+   await collection.fieldExecution(route.id,stop.id,data,lab)
+   await onSaved()
+  }}/>
+ return <ExecutionEditor stop={stop} onClose={onClose} onSave={async(outcome,reason)=>{
+  await collection.execution(route.id,stop.id,outcome,reason,lab)
+  await onSaved()
+ }}/>
+}
+
 function ExecutionEditor({stop,onClose,onSave}:{stop:Stop;onClose:()=>void;onSave:(outcome:Outcome,reason?:string)=>Promise<void>}) {
  const [outcome,setOutcome]=useState<Outcome|''>('')
- return <ActionForm title="Registrar execução" submitLabel="Salvar execução" onClose={onClose} onSubmit={async form=>{
+ return <ActionForm title={'Registrar execução · '+stop.location} submitLabel="Salvar execução" onClose={onClose} onSubmit={async form=>{
   if(!outcome)return
   await onSave(outcome,read(form,'reason')||undefined)
  }}>
@@ -506,25 +538,26 @@ const blankPoint=(locality=''):DraftPoint=>({
  key:crypto.randomUUID(),locality,location:'',collectionType:'Coleta de água',samples:[blankSample()],
 })
 
-function FieldPlanner({lab,recurring,existing,defaultDate,onClose,onSave}:{
- lab?:string;recurring:boolean;existing?:SavedPlan;defaultDate:string;onClose:()=>void
+export function FieldPlanner({lab,recurring,existing,defaultDate,onClose,onSave,orderNumber}:{
+ lab?:string;recurring:boolean;existing?:SavedPlan;orderNumber?:string;defaultDate:string;onClose:()=>void
  onSave:(plan:FieldPlan|RecurringPlan)=>Promise<void>
 }) {
  const [points,setPoints]=useState<DraftPoint[]>(()=>existing?
   existing.points.map(point=>({...point,key:crypto.randomUUID()})):[blankPoint()])
+ const {sampleTypes}=usePlanningOptions(lab)
  const [recurrence,setRecurrence]=useState<'MONTHLY'|'WEEKLY'>(existing?.recurrence??'MONTHLY')
  const days=['Domingo','Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado']
  function update(pointId:string,apply:(point:DraftPoint)=>DraftPoint){
   setPoints(current=>current.map(point=>point.key===pointId?apply(point):point))
  }
- return <ActionForm title={recurring?(existing?'Editar plano de coleta':'Novo plano de coleta'):'Planejar rota avulsa'}
-  submitLabel={recurring?'Salvar plano':'Criar rota'} onClose={onClose} onSubmit={async form=>{
+ return <ActionForm title={recurring?(existing?'Editar plano de coleta':'Novo plano de coleta'):orderNumber?'Planejar rota de coleta · OS '+orderNumber:'Planejar rota avulsa'}
+  submitLabel={recurring?'Salvar plano':orderNumber?'Criar e vincular rota':'Criar rota'} onClose={onClose} onSubmit={async form=>{
    const plan={name:read(form,'name'),collectorId:read(form,'collectorId'),
     points:points.map(({key,...point})=>point)}
    await onSave(recurring?{...plan,recurrence,day:Number(read(form,'day'))}:{...plan,plannedDate:read(form,'date')})
   }}>
-  <div className="collection-fields">
-   <label className="field">Nome da rota<input name="name" required maxLength={200} defaultValue={existing?.name}/></label>
+  <fieldset className="collection-fields planner-header"><legend>Dados da rota</legend>
+   <label className="field">Nome da rota<input name="name" required maxLength={200} defaultValue={existing?.name ?? (orderNumber ? 'Coleta · OS '+orderNumber : undefined)}/></label>
    <CollectorSelect lab={lab} initial={existing?.collectorId}/>
    {!recurring&&<label className="field">Data planejada<input name="date" type="date" required defaultValue={defaultDate}/></label>}
    {recurring&&<>
@@ -539,24 +572,28 @@ function FieldPlanner({lab,recurring,existing,defaultDate,onClose,onSave}:{
      </select>
     </label>}
    </>}
-  </div>
-  <ol className="collection-points">{points.map((point,index)=><li key={point.key}>
+  </fieldset>
+  <ol className="collection-points planner-points">{points.map((point,index)=><li key={point.key}>
+   <h3>Ponto {index+1}{point.location&&' · '+point.location}</h3>
    <div className="collection-fields">
     {(['locality','location','collectionType'] as const).map((key,i)=><label className="field" key={key}>
      {['Localidade','Ponto','Tipo de coleta'][i]}
      <input required maxLength={200} value={point[key]} onChange={event=>update(point.key,current=>({...current,[key]:event.target.value}))}/>
     </label>)}
    </div>
+   <details><summary>Referência, código e outros dados opcionais</summary>
    <div className="collection-fields">
     {(['referencePoint','pointCode','interestedParty','protocol'] as const).map((key,i)=><label className="field" key={key}>
      {['Ponto de referência','Código do ponto','Interessado','Protocolo'][i]}
      <input maxLength={200} value={point[key]??''} onChange={event=>update(point.key,current=>({...current,[key]:event.target.value||undefined}))}/>
     </label>)}
    </div>
+   </details>
+   <h4>Amostras e frascos</h4>
    <ul className="collection-samples">{point.samples.map((sample,sampleIndex)=><li key={sampleIndex}>
     <div className="collection-fields">
-     <label className="field">Tipo de amostra<input required maxLength={200} value={sample.type}
-      onChange={event=>update(point.key,current=>({...current,samples:current.samples.map((row,i)=>i===sampleIndex?{...row,type:event.target.value}:row)}))}/></label>
+     <PlanningOption label="Tipo de amostra" options={sampleTypes} value={sample.type} onChange={type=>
+      update(point.key,current=>({...current,samples:current.samples.map((row,i)=>i===sampleIndex?{...row,type}:row)}))}/>
      <label className="field">Identificação externa<input maxLength={200} value={sample.externalIdentification??''}
       onChange={event=>update(point.key,current=>({...current,samples:current.samples.map((row,i)=>i===sampleIndex?{...row,externalIdentification:event.target.value||undefined}:row)}))}/></label>
      <label className="field">Frascos<input type="number" min={1} max={20} required value={sample.bottles||''}
@@ -572,13 +609,13 @@ function FieldPlanner({lab,recurring,existing,defaultDate,onClose,onSave}:{
      [...current.slice(0,index+1),{...blankPoint(point.locality),collectionType:point.collectionType},...current.slice(index+1)])}>Adicionar ponto nesta localidade</button>
     {points.length>1&&<button className="text-button" type="button" onClick={()=>setPoints(current=>current.filter(row=>row.key!==point.key))}>Remover ponto</button>}
    </div>
-   <OrderButtons index={index} count={points.length} move={offset=>setPoints(current=>reorder(current,index,offset))}/>
+   {points.length>1&&<OrderButtons index={index} count={points.length} move={offset=>setPoints(current=>reorder(current,index,offset))}/>}
   </li>)}</ol>
-  <button className="button" type="button" disabled={points.length>=50} onClick={()=>setPoints(current=>[...current,blankPoint()])}>Adicionar localidade</button>
+  <button className="button" type="button" disabled={points.length>=50} onClick={()=>setPoints(current=>[...current,blankPoint()])}>Adicionar ponto em outra localidade</button>
  </ActionForm>
 }
 
-function FieldExecutionEditor({stop,lab,collectorId,onClose,onSave}:{stop:Stop;lab?:string;collectorId?:string;onClose:()=>void;onSave:(data:object)=>Promise<void>}) {
+function FieldExecutionEditor({stop,lab,collectorId,onClose,onSave,equipment}:{stop:Stop;equipment:{id:string;code:string;name:string;parameters?:{parameter:string}[]}[];lab?:string;collectorId?:string;onClose:()=>void;onSave:(data:object)=>Promise<void>}) {
  const [outcome,setOutcome]=useState<Outcome|''>('')
  const [collected,setCollected]=useState<string[]>([])
  const [profiles,setProfiles]=useState<FieldProfile[]>()
@@ -594,7 +631,7 @@ function FieldExecutionEditor({stop,lab,collectorId,onClose,onSave}:{stop:Stop;l
  const samples=[...new Map(picked.map(bottle=>[bottle.sample.id,bottle.sample])).values()]
  const params=(profiles?.find(profile=>profile.collectionType===stop.collectionType)?.parameters??[])
   .flatMap(parameter=>(parameter.level==='SAMPLE'?samples:[undefined]).map(sample=>({parameter,sample})))
- return <ActionForm title="Registrar execução" submitLabel="Salvar execução" onClose={onClose} onSubmit={async form=>{
+ return <ActionForm title={'Registrar execução · '+stop.location} submitLabel="Salvar execução" onClose={onClose} onSubmit={async form=>{
   if(!profiles)throw new Error(profileError||'Aguarde a configuração de medições.')
   const actual=outcome==='NOT_COLLECTED'?undefined:new Date(read(form,'collectedAt')).toISOString()
   const measurements=params.flatMap<Measurement>(({parameter,sample},index)=>{
@@ -606,7 +643,7 @@ function FieldExecutionEditor({stop,lab,collectorId,onClose,onSave}:{stop:Stop;l
    }
    if(!value)return []
    const timestamp=read(form,'measurementTime'+index)
-   return [{...base,value,measuredAt:timestamp?new Date(timestamp).toISOString():actual}]
+   return [{...base,value,measuredAt:timestamp?new Date(timestamp).toISOString():actual,equipmentId:read(form,'equipment'+index)||undefined}]
   })
   await onSave({
    outcome,reason:read(form,'reason')||undefined,observations:read(form,'observations')||undefined,
@@ -643,6 +680,11 @@ function FieldExecutionEditor({stop,lab,collectorId,onClose,onSave}:{stop:Stop;l
    <legend>{parameter.name}{sample&&' · '+sample.identification} {parameter.unit&&'('+parameter.unit+')'}</legend>
    <label className="field">Valor<input name={'measurement'+index} inputMode="decimal" required={parameter.required}/></label>
    <label className="field">Data e hora da medição (se diferente da coleta)<input type="datetime-local" name={'measurementTime'+index}/></label>
+   {equipment.length>0&&<label className="field">Equipamento utilizado<select name={'equipment'+index}>
+    <option value="">Selecione, quando aplicável</option>
+    {equipment.filter(device=>device.parameters?.some(row=>row.parameter.toLowerCase()===parameter.name.toLowerCase()))
+     .map(device=><option key={device.id} value={device.id}>{device.code} · {device.name}</option>)}
+   </select></label>}
    {!parameter.required&&<label><input type="checkbox" name={'na'+index}/> Não se aplica</label>}
   </fieldset>)}
   <label className="field">Observações<textarea name="observations" maxLength={2000}/></label>

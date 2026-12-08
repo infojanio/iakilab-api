@@ -66,6 +66,7 @@ export class PrismaLaboratoriesRepository implements LaboratoriesRepository {
     const blocked = subscriptions.find((subscription) => subscription.situation === 'LIMIT_EXCEEDED')
     return {
       ...lab,
+      stockEnabled: lab.stockEnabled ?? lab.id === process.env.STOCK_PILOT_LAB_ID,
       subscriptions,
       currentSubscriptionId: current?.id ?? null,
       usage: {
@@ -78,7 +79,11 @@ export class PrismaLaboratoriesRepository implements LaboratoriesRepository {
 
   async updateRegistration(id: string, data: LaboratoryUpdate) {
     try {
-      return await this.db.laboratory.update({ where: { id }, data })
+      const laboratory = await this.db.laboratory.update({ where: { id }, data })
+      return {
+        ...laboratory,
+        stockEnabled: laboratory.stockEnabled ?? id === process.env.STOCK_PILOT_LAB_ID,
+      }
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new AppError(404, 'LABORATORY_NOT_FOUND')

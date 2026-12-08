@@ -1,9 +1,11 @@
+import type { Arrival, BoxReceipt } from './field-operations'
+import type { InspectionDecision } from '../types/report'
 import { request } from './api'
 import type { SampleDTO } from '../types/report'
 
 export const sampleOriginLabels = {
  OWN_COLLECTION: 'Coleta própria',
- EXTERNAL_DELIVERY: 'Entrega externa',
+ EXTERNAL_DELIVERY: 'Entregue pelo cliente',
 }
 export type SampleOrigin = keyof typeof sampleOriginLabels
 export type ServiceOrderInput = {
@@ -16,6 +18,10 @@ export type ServiceOrderInput = {
 export type ServiceOrder = {
  id: string
  number: string
+ createdAt?: string
+ collectionPlanConfirmedAt?: string | null
+ collectionDocumentsPrintedAt?: string | null
+ operationalClosedAt?: string | null
  visitCompletedAt: string | null
  clientId?: string | null
  internalUnit?: string | null
@@ -28,6 +34,9 @@ export type OrderReport = {
  identification: string
  stage: 'DRAFT' | 'AWAITING_VALIDATION' | 'VALIDATED' | 'ISSUED'
  signatureVerified: boolean
+ sampleIds?: string[]
+ returned?: boolean
+ returnReason?: string | null
 }
 export type OrderNextStep = 'REGISTER_SAMPLES' | 'COMPLETE_VISIT' | 'RECEIVE_SAMPLES'
  | 'REVIEW_RECOLLECTION' | 'ANALYZE_SAMPLES' | 'LINK_REPORT' | 'PREPARE_REPORT'
@@ -39,18 +48,41 @@ export type ServiceOrderSummary = ServiceOrder & {
 export type WorkQueue = 'reception' | 'analysis' | 'recollection' | 'review'
 export type OrderCollectionRoute = {
  id: string; plannedDate: string; collector: string; name?: string | null; dispatchedAt?: string | null
+ boxReceived?: boolean
  executionPending?: boolean
+}
+export type OrderCalculation = {
+ kind: 'PIGMENTS'|'SOIL'; version: number; method: string
+ rows: { id: string; parameter: string; unit: string; result: string }[]
 }
 export type OrderSample = Omit<SampleDTO,'collectedAt' | 'collectionOrigin'> & {
  collectedAt: string | null
+ approvedCalculation?: OrderCalculation
  collectionOrigin?: {locality:string|null;location:string;outcome?:'COLLECTED'|'PARTIAL'|'NOT_COLLECTED'|null;route:Pick<OrderCollectionRoute,'id' | 'name'>}
 }
 
+export type GuideAction = {
+ kind: 'ADD'|'PLAN'|'DISPATCH'|'FIELD'|'BOX'|'RESCHEDULE'|'INSPECT'|'RECOLLECT'|'START'|'RESULT'|'VISIT'|'CREATE_REPORT'|
+  'DRAFT'|'RETURNED'|'REVIEW'|'ISSUE'|'OPEN_REPORT'|'CHECK_REPORT'|'NONE'
+ sampleId?: string; routeId?: string; stopId?: string; reportId?: string; detail?: string
+}
 export type ServiceOrderDetail = ServiceOrderSummary & {
+ client: (NonNullable<ServiceOrderSummary['client']> & { document?: string; email?: string; phone?: string; address?: string }) | null
+ laboratory?: { name: string; slug: string; document: string | null; phone: string | null; street: string | null
+  city: string | null; postalCode: string | null; avatarUrl: string | null }
+ guide: { next: GuideAction; samples: { sampleId: string; next: GuideAction }[]; progress: {
+  registered: number; collected: number; inspected: number; analyzed: number; issued: number
+ } }
  collectionRoutes?: OrderCollectionRoute[]
  samples: OrderSample[]
  reports: OrderReport[]
  pending: Record<WorkQueue, string[]>
+}
+
+export type OrderReceptionInput = {
+ boxes: {routeId:string;receipt:BoxReceipt}[]
+ samples: {sampleId:string;inspection:{condition:string;decision:InspectionDecision;reason?:string;arrival?:Arrival}}[]
+ close:boolean
 }
 
 function orderRequest<T>(path: string, laboratoryId?: string, method = 'GET', payload?: object) {
@@ -64,6 +96,11 @@ export const ordersService = {
  list: (lab?: string) => orderRequest<ServiceOrderSummary[]>('', lab),
  create: (data: ServiceOrderInput, lab?: string) => orderRequest<ServiceOrder>('', lab, 'POST', data),
  detail: (id: string, lab?: string) => orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(id), lab),
+ confirmCollection: (id: string, checkpoint: 'planning' | 'printing', routeIds: string[], lab?: string) =>
+  orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(id) + '/collection-confirmation', lab, 'POST', {checkpoint,routeIds}),
+ executeFieldBatch: (id: string, entries: {routeId:string;stopId:string;input:object}[], lab?: string) =>
+  orderRequest<void>('/' + encodeURIComponent(id) + '/field-execution', lab, 'POST', {entries}),
+ receive: (id: string, input: OrderReceptionInput, lab?: string) => orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(id) + '/reception', lab, 'POST', input),
  complete: (id: string, lab?: string) => orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(id) + '/visit/complete', lab, 'POST'),
  detachSample: (orderId: string, sampleId: string, lab?: string) =>
   orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(orderId) + '/samples/' + encodeURIComponent(sampleId), lab, 'DELETE'),

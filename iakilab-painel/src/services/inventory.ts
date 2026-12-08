@@ -5,11 +5,21 @@ export type StockStatus = 'LOW' | 'EMPTY' | 'OK'
 export type LotStatus = 'AVAILABLE' | 'EXPIRING' | 'EXPIRED' | 'EMPTY'
 export type StockLot = {
  id: string; itemId: string; code: string; balance: string; receivedOn: string
+ supplier?: string | null
  expiresOn: string | null; unitCost: string | null; status: LotStatus
 }
 export type StockItem = {
- id: string; name: string; unit: typeof inventoryUnits[number]; minimum: string; usable: string
+ id: string; name: string; catalogKey?: string | null; unit: typeof inventoryUnits[number]; minimum: string; usable: string
  status: StockStatus; lots: StockLot[]
+}
+export type CatalogItem = {
+ key: string; name: string; category: string; suggestedUnit: StockItem['unit']; active: boolean
+ localItemId: string | null; similarItems: Pick<StockItem, 'id' | 'name' | 'unit' | 'minimum'>[]
+}
+export type CatalogSelection = Pick<StockItem, 'name' | 'unit' | 'minimum'> & { catalogKey: string }
+export type CatalogResult = {
+ catalogKey: string; itemId?: string
+ status: 'CREATED' | 'ALREADY_IMPORTED' | 'NOT_FOUND' | 'INACTIVE' | 'NAME_CONFLICT' | 'WHOLE_UNITS_REQUIRED'
 }
 export type Inventory = { today: string; warningDays: number; items: StockItem[] }
 export const movementLabels = {
@@ -20,6 +30,7 @@ export type Movement = {
  occurredOn: string; actorName: string; reason: string | null
  lot: { code: string; item: Pick<StockItem, 'id' | 'name' | 'unit'> }
  preparation: { id: string; code: string } | null
+ deviceEvent?: { kind: string; device: { id: string; code: string } } | null
 }
 export type ConsumptionLine = { lotId: string; quantity: string }
 
@@ -33,6 +44,8 @@ export function inventoryService(lab?: string) {
  }
  return {
   availability: () => send<{ enabled: boolean }>('/availability'),
+  catalog: () => send<CatalogItem[]>('/catalog'),
+  importCatalog: (items: CatalogSelection[]) => send<{ results: CatalogResult[] }>('/catalog/import', 'POST', { items }),
   overview: () => send<Inventory>(),
   movements: (filters: Record<string, string>) => send<{ rows: Movement[]; hasNext: boolean }>('/movements', 'GET', undefined, filters),
   item: (body: object, id?: string) => send('/items' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),

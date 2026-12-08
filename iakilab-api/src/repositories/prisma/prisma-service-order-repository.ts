@@ -1,5 +1,10 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
-import type { ServiceOrderData, ServiceOrderRepository } from './Iprisma/service-order-repository.js'
+import { AppError } from '../../domain.js'
+import { receiveSample } from './prisma-samples-repository.js'
+import { lockPreparation } from './collection-preparation-evaluation.js'
+import { receiveCollectionBox } from './prisma-field-operations-repository.js'
+import { collectedForServiceOrder } from '../../use-cases/service-orders/service-order-next-step.js'
+import type { OrderCollectionCheckpoint, OrderReception, ServiceOrderData, ServiceOrderRepository } from './Iprisma/service-order-repository.js'
 
 const orderClient = { select: { id: true, name: true } } as const
 const orderReports = {
@@ -7,6 +12,7 @@ const orderReports = {
     id: true,
     identification: true,
     stage: true,
+    draftData: true,
     versions: { orderBy: { number: 'desc' }, take: 1, select: { signatureStatus: true } },
   },
   orderBy: { identification: 'asc' },
@@ -15,9 +21,26 @@ const orderReports = {
 const workflowBottles = { select: { stop: { select: { outcome: true } } } } as const
 
 const orderRoute = {
-  id: true, plannedDate: true, collector: true, name: true, dispatchedAt: true,
+  id: true, plannedDate: true, collector: true, name: true, dispatchedAt: true, boxReceipt: true,
   stops: { where: { outcome: null }, select: { id: true }, take: 1 },
 } satisfies Prisma.CollectionRouteSelect
+
+const stopLinkedToOrder = (id: string): Prisma.CollectionStopWhereInput => ({
+  OR: [
+    { serviceOrderId: id },
+    { sample: { serviceOrderId: id } },
+    { plannedBottles: { some: { sample: { serviceOrderId: id } } } },
+  ],
+})
+
+const pendingEquipmentRelease: Prisma.CollectionStopWhereInput = {
+  OR: [
+    { outcome: null },
+    { serviceOrder: { is: { operationalClosedAt: null } } },
+    { sample: { serviceOrder: { is: { operationalClosedAt: null } } } },
+    { plannedBottles: { some: { sample: { serviceOrder: { is: { operationalClosedAt: null } } } } } },
+  ],
+}
 
 export class PrismaServiceOrderRepository implements ServiceOrderRepository {
   constructor(private db: PrismaClient) {}
@@ -28,7 +51,7 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         client: orderClient,
-        samples: { where: { active: true }, select: { active: true, inspectionDecision: true, analysisResult: true,recollectionResolvedAt:true, collectedAt:true, collectionBottles:workflowBottles, collectionStops:{select:{outcome:true}} } },
+        samples: { where: { active: true }, select: { id: true, type: true, active: true, inspectionDecision: true, analysisResult: true,recollectionResolvedAt:true, collectedAt:true, collectionBottles:workflowBottles, collectionStops:{select:{outcome:true}} } },
         reports: orderReports,
       },
     })
@@ -38,16 +61,25 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
     return this.db.serviceOrder.findUnique({
       where: { laboratoryId_id: { laboratoryId, id } },
       include: {
-        client: orderClient,
+        client: { select: { ...orderClient.select, document: true, email: true, phone: true, address: true } },
+        laboratory: { select: { name: true, slug: true, document: true, phone: true, street: true, city: true, postalCode: true, avatarUrl: true } },
         samples: { orderBy: { identification: 'asc' }, include:{collectionBottles:{
-          select:{collected:true,stop:{select:{locality:true,location:true,outcome:true,
+          select:{collected:true,stop:{select:{id:true,locality:true,location:true,outcome:true,
             route:{select:orderRoute}}}}
-        },collectionStops:{select:{location:true,locality:true,outcome:true,route:{select:orderRoute}}}} },
+        },collectionStops:{select:{id:true,location:true,locality:true,outcome:true,route:{select:orderRoute}}},
+          soilAnalyses: {
+            where: { stage: 'APPROVED' }, orderBy: { version: 'desc' }, take: 1,
+            select: { kind: true, stage: true, calculation: true, version: true },
+          },
+        } },
         collectionStops: {
           orderBy: [{ route: { plannedDate: 'asc' } }, { routeId: 'asc' }],
-          select: { route: { select: orderRoute } },
+          select: { id: true, location: true, locality: true, outcome: true, route: { select: orderRoute } },
         },
-        reports: orderReports,
+        reports: { ...orderReports, select: { ...orderReports.select,
+          events: { where: { action: { in: ['RETURNED', 'SUBMITTED', 'VALIDATED'] } },
+            orderBy: { revision: 'desc' }, take: 1, select: { action: true, reason: true } },
+        } },
       },
     })
   }
@@ -78,6 +110,102 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
   }
 
+  async confirmCollection(laboratoryId: string, id: string, checkpoint: OrderCollectionCheckpoint, routeIds: string[]) {
+    await this.db.$transaction(async tx => {
+      const [order] = await tx.$queryRaw<{sampleOrigin: string; operationalClosedAt: Date | null}[]>`
+        SELECT "sampleOrigin", "operationalClosedAt" FROM "ServiceOrder"
+        WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${id}::uuid FOR UPDATE`
+      if (!order) throw new AppError(404, 'RECORD_NOT_FOUND')
+      if (order.operationalClosedAt || order.sampleOrigin !== 'OWN_COLLECTION')
+        throw new AppError(409, 'ORDER_PLANNING_UNAVAILABLE')
+      const routes = await tx.collectionRoute.findMany({
+        where: { laboratoryId, stops: { some: { OR: [
+          { serviceOrderId: id }, { plannedBottles: { some: { sample: { serviceOrderId: id } } } },
+        ] } } },
+        select: { id: true, dispatchedAt: true },
+      })
+      if (routes.length !== routeIds.length || routes.some(route => !routeIds.includes(route.id)))
+        throw new AppError(409, 'ORDER_ROUTES_CHANGED')
+      if (checkpoint === 'printing' && routes.some(route => !route.dispatchedAt))
+        throw new AppError(409, 'ORDER_DISPATCH_PENDING')
+      const now = new Date()
+      await tx.serviceOrder.update({
+        where: { laboratoryId_id: { laboratoryId, id } },
+        data: checkpoint === 'planning' ? { collectionPlanConfirmedAt: now } : { collectionDocumentsPrintedAt: now },
+      })
+    })
+  }
+
+  async receiveOrder(laboratoryId: string, id: string, input: OrderReception, actor: { id: string; name: string }) {
+    await this.db.$transaction(async tx => {
+      if (input.close) await lockPreparation(tx, laboratoryId)
+      await tx.$queryRaw`SELECT id FROM "ServiceOrder" WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${id}::uuid FOR UPDATE`
+      const order = await tx.serviceOrder.findUnique({
+        where: { laboratoryId_id: { laboratoryId, id } },
+        include: { samples: { where: { active: true }, include: {
+          collectionStops: { select: { outcome: true } },
+          collectionBottles: { include: { stop: { select: {
+            outcome: true, routeId: true, route: { select: { boxReceipt: true } },
+          } } } },
+        } } },
+      })
+      if (!order) throw new AppError(404, 'RECORD_NOT_FOUND')
+      if (order.operationalClosedAt) throw new AppError(409, 'ORDER_ALREADY_CLOSED')
+      if (order.sampleOrigin === 'OWN_COLLECTION' && !order.collectionDocumentsPrintedAt)
+        throw new AppError(409, 'ORDER_PRINTING_REQUIRED')
+      const samples = order.samples.filter(collectedForServiceOrder)
+      const pending = new Set(samples.filter(sample => !sample.inspectionDecision).map(sample => sample.id))
+      const routes = new Set(samples.flatMap(sample => sample.collectionBottles
+        .filter(row => row.collected && !row.stop.route.boxReceipt).map(row => row.stop.routeId)))
+      if (input.samples.length !== pending.size || input.samples.some(row => !pending.delete(row.sampleId)) ||
+          input.boxes.length !== routes.size || input.boxes.some(row => !routes.delete(row.routeId))) {
+        throw new AppError(409, 'ORDER_RECEPTION_CHANGED')
+      }
+      if (order.samples.some(sample => sample.collectionStops.some(stop => stop.outcome === null) ||
+        sample.collectionBottles.some(({ stop }) => stop.outcome === null))) {
+        throw new AppError(409, 'ORDER_COLLECTION_PENDING')
+      }
+      if (!samples.length && !order.samples.some(sample => sample.collectionBottles.length || sample.collectionStops.length)) throw new AppError(409, 'ORDER_RECEPTION_EMPTY')
+      for (const row of input.boxes) await receiveCollectionBox(tx, laboratoryId, row.routeId, row.receipt, actor)
+      for (const row of input.samples) {
+        const saved = await receiveSample(tx, laboratoryId, row.sampleId, {
+          action: 'receive', inspection: row.inspection, userId: actor.id, userName: actor.name,
+        })
+        if (!saved) throw new AppError(409, 'ORDER_RECEPTION_CHANGED')
+      }
+      const now = new Date()
+      if (order.sampleOrigin === 'OWN_COLLECTION') {
+        await tx.collectionRoute.updateMany({
+          where: {
+            laboratoryId, dispatchedAt: { not: null }, completedAt: null,
+            stops: { some: stopLinkedToOrder(id), every: { outcome: { not: null } } },
+            OR: [
+              { boxReceipt: { not: Prisma.DbNull } },
+              { stops: { none: { plannedBottles: { some: { collected: true } } } } },
+            ],
+          },
+          data: { completedAt: now },
+        })
+      }
+      if (input.close) {
+        await tx.serviceOrder.update({
+          where: { laboratoryId_id: { laboratoryId, id } },
+          data: { operationalClosedAt: now, visitCompletedAt: order.visitCompletedAt ?? now },
+        })
+        await tx.fieldDeviceAllocation.updateMany({
+          where: {
+            laboratoryId, returnedAt: null,
+            route: {
+              laboratoryId, completedAt: { not: null },
+              stops: { some: stopLinkedToOrder(id), none: pendingEquipmentRelease },
+            },
+          },
+          data: { returnedAt: now, returnedBy: actor.name, returnCondition: 'Liberação automática após encerramento da OS' },
+        })
+      }
+    })
+  }
+
   async completeVisit(laboratoryId: string, id: string) {
     await this.db.serviceOrder.updateMany({
       where: { laboratoryId, id, visitCompletedAt: null },
@@ -86,25 +214,35 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
   }
 
   async attachSample(laboratoryId: string, orderId: string, id: string) {
-    const result = await this.db.sample.updateMany({
-      where: {
-        laboratoryId,
-        id,
-        active: true,
-        collectedAt: { not: null },
-        OR: [{ serviceOrderId: null }, { serviceOrderId: orderId }],
-      },
-      data: { serviceOrderId: orderId },
-    })
-    return result.count === 1
+    return this.changeSampleLink(laboratoryId, orderId, id, true)
   }
 
   async detachSample(laboratoryId: string, orderId: string, id: string) {
-    const result = await this.db.sample.updateMany({
-      where: { laboratoryId, id, serviceOrderId: orderId },
-      data: { serviceOrderId: null },
+    return this.changeSampleLink(laboratoryId, orderId, id, false)
+  }
+
+  private changeSampleLink(laboratoryId: string, orderId: string, id: string, attach: boolean) {
+    return this.db.$transaction(async tx => {
+      const [order] = await tx.$queryRaw<{ operationalClosedAt: Date | null; sampleOrigin: string | null }[]>`
+        SELECT "operationalClosedAt", "sampleOrigin" FROM "ServiceOrder"
+        WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${orderId}::uuid FOR UPDATE`
+      if (!order) return false
+      if (order.operationalClosedAt) throw new AppError(409, 'ORDER_ALREADY_CLOSED')
+      const where: Prisma.SampleWhereInput = attach
+        ? { active: true, collectedAt: { not: null }, OR: [{ serviceOrderId: null }, { serviceOrderId: orderId }] }
+        : { serviceOrderId: orderId }
+      const result = await tx.sample.updateMany({
+        where: { ...where, laboratoryId, id },
+        data: { serviceOrderId: attach ? orderId : null },
+      })
+      if (result.count && order.sampleOrigin === 'OWN_COLLECTION') {
+        await tx.serviceOrder.update({
+          where: { laboratoryId_id: { laboratoryId, id: orderId } },
+          data: { collectionPlanConfirmedAt: null, collectionDocumentsPrintedAt: null },
+        })
+      }
+      return result.count === 1
     })
-    return result.count === 1
   }
 
   async attachReport(laboratoryId: string, orderId: string, id: string) {

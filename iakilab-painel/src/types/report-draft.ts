@@ -6,7 +6,7 @@ export type DraftResult = ParameterDefinition & {result:string;assayDate:string}
 export type SoilSampleDraft = {id:string;analyticalCode:string;identification:string;depth:string;originalIdentification?:string;property?:string;receivedDate?:string;results:Record<string,string>}
 export type LaboratoryIdentity = {name:string;legalName:string;document:string;address:string;email:string;phone:string;logoUrl?:string}
 // Contrato proposto para rascunhos da nova API, separado do POST legado que emite/assina.
-export type OrderDraftSource = {orderId:string;requestId:string;sampleIds:string[];bench:Record<string,string>}
+export type OrderDraftSource = {orderId:string;requestId:string;sampleIds:string[];bench:Record<string,string>;calculations?:Record<string,number>}
 export type StructuredReportDraftDTO = CreateReportDTO & {
  reportKind:Exclude<ReportKind,'PDF_UPLOAD'>;templateVersion:'1';identification:string;
  municipality:string;requester:string;property:string;crop:string;resultSentDate:string;issuedDate:string;

@@ -6,9 +6,14 @@ const positive = decimal.refine(value => /[1-9]/.test(value))
 const signed = z.string().regex(/^-?\d{1,12}(\.\d{1,6})?$/).refine(value => /[1-9]/.test(value))
 const text = z.string().trim().min(1).max(500)
 export const itemInput = z.object({ name: text, unit: z.enum(inventoryUnits), minimum: decimal }).strict()
+const catalogKey = z.string().regex(/^[a-z0-9-]{1,100}$/)
+export const catalogImportInput = z.object({
+ items: z.array(itemInput.extend({ catalogKey }).strict()).min(1).max(100),
+}).strict().refine(({ items }) => new Set(items.map(item => item.catalogKey)).size === items.length)
+
 export const entryInput = z.object({
  itemId: z.uuid(), code: text, quantity: positive, receivedOn: z.iso.date(),
- expiresOn: z.iso.date().optional(), unitCost: decimal.optional(),
+ expiresOn: z.iso.date().optional(), supplier: text.optional(), unitCost: decimal.optional(),
 }).strict().refine(row => !row.expiresOn || row.expiresOn >= row.receivedOn)
 export const movementInput = z.object({
  lotId: z.uuid(), kind: z.enum(['LOSS', 'ADJUSTMENT']), quantity: signed, reason: text,

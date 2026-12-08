@@ -7,7 +7,7 @@ import { PrismaCollectionPreparationRepository } from '../src/repositories/prism
 import type { InventoryCommand, InventoryDraft } from '../src/repositories/prisma/Iprisma/inventory-repository.js'
 import { AuthService } from '../src/use-cases/auth/auth-service.js'
 import { ManageInventoryUseCase } from '../src/use-cases/inventory/manage-inventory.js'
-import { draftInput, movementInput } from '../src/use-cases/inventory/input.js'
+import { catalogImportInput, draftInput, movementInput } from '../src/use-cases/inventory/input.js'
 import { MemoryAuth } from './memory-auth.js'
 
 const date = (offset = 0) => {
@@ -21,7 +21,10 @@ it('aplica ativação, permissões de gravação e valida os dados de consumo', 
  const other = randomUUID()
  const repository = { execute: vi.fn() }
  const authRepository = new MemoryAuth()
- vi.spyOn(authRepository, 'laboratory').mockImplementation(async id => ({ id, slug: id, name: id, active: true }))
+ const stockByLaboratory = new Map<string, boolean>()
+ vi.spyOn(authRepository, 'laboratory').mockImplementation(async id => ({
+  id, slug: id, name: id, active: true, stockEnabled: stockByLaboratory.get(id),
+ }))
  const service = new ManageInventoryUseCase(new AuthService(authRepository), repository, lab)
  const user: Actor = {
   user: { ...actor, active: true, globalRole: 'USER', email: 'pilot@example.test', passwordHash: '' },
@@ -31,9 +34,23 @@ it('aplica ativação, permissões de gravação e valida os dados de consumo', 
  await expect(service.execute({ actor: user, laboratoryId: other }, { action: 'overview' })).rejects.toMatchObject({ status: 403 })
  await expect(service.execute({ actor: { ...user, laboratoryId: other } }, { action: 'overview' })).rejects.toMatchObject({ status: 404 })
  await expect(service.execute({ actor: user }, adjustment)).rejects.toMatchObject({ status: 403 })
+ const selection = { catalogKey: 'test-item', name: 'Frasco', minimum: '0', unit: 'un' } as const
+ const importCommand = { action: 'importCatalog', data: catalogImportInput.parse({ items: [selection] }) } as const
+ expect(catalogImportInput.safeParse({ items: [selection, selection] }).success).toBe(false)
+ await expect(service.execute({ actor: { ...user, role: 'SUPER_ADMIN' } }, importCommand))
+  .rejects.toMatchObject({ status: 403 })
+ await expect(service.execute({ actor: user, laboratoryId: other }, importCommand)).rejects.toMatchObject({ status: 403 })
  expect(repository.execute).not.toHaveBeenCalled()
+ await service.execute({ actor: user }, importCommand)
+ expect(repository.execute).toHaveBeenCalledWith(lab, actor, importCommand)
  await service.execute({ actor: { ...user, role: 'ADMIN' } }, adjustment)
  expect(repository.execute).toHaveBeenCalledWith(lab, actor, adjustment)
+ stockByLaboratory.set(other, true)
+ await service.execute({ actor: { ...user, laboratoryId: other } }, { action: 'overview' })
+ expect(repository.execute).toHaveBeenCalledWith(other, actor, { action: 'overview' })
+ stockByLaboratory.set(lab, false)
+ await expect(service.execute({ actor: user }, { action: 'availability' })).resolves.toEqual({ enabled: false })
+ await expect(service.execute({ actor: user }, { action: 'overview' })).rejects.toMatchObject({ status: 404 })
  expect(movementInput.safeParse({ ...adjustment.data, reason: '' }).success).toBe(false)
  expect(movementInput.safeParse({ ...adjustment.data, kind: 'LOSS' }).success).toBe(false)
  expect(draftInput.safeParse({ inputs: [{ lotId: adjustment.data.lotId, quantity: '0' }] }).success).toBe(false)
@@ -166,6 +183,81 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('movimenta lotes, calcula al
   await db.stockSettings.deleteMany({ where: { laboratoryId } })
   await db.collectionRoute.deleteMany({ where: { laboratoryId } })
   await db.bottlePrepLot.deleteMany({ where: { laboratoryId } })
+  await db.laboratory.deleteMany({ where: { id: laboratoryId } })
+  await db.$disconnect()
+ }
+}, 15000)
+
+it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('importa catálogo sem duplicar e usa o lote importado no preparo', async () => {
+ const url = new URL(process.env.DATABASE_URL ?? '')
+ if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.pathname !== '/iakilab_test')
+  throw new Error('Use PostgreSQL local exclusivo iakilab_test.')
+ const db = new PrismaClient()
+ const labs = [randomUUID(), randomUUID()]
+ const [lab, other] = labs
+ const repository = new PrismaInventoryRepository(db)
+ const execute = (command: InventoryCommand, tenant = lab) => repository.execute(tenant, actor, command)
+ const prefix = 'test-' + randomUUID()
+ const bottle = { catalogKey: prefix + '-frasco', name: 'Frasco de polietileno 500 mL', unit: 'un', minimum: '4' } as const
+ const buffer = { catalogKey: prefix + '-tampao', name: 'Tampão pH 7,00', unit: 'mL', minimum: '2.5' } as const
+ const dpd = { catalogKey: prefix + '-dpd', name: 'Reagente DPD para cloro livre', unit: 'un', minimum: '0' } as const
+ const batch = [bottle, buffer, dpd]
+ const importItems = (items: Array<{ catalogKey: string; name: string; minimum: string; unit: 'un' | 'mL' }>, tenant = lab) =>
+  execute({ action: 'importCatalog', data: catalogImportInput.parse({ items }) }, tenant)
+ try {
+  await db.laboratory.createMany({ data: labs.map(id => ({ id, slug: id, name: id })) })
+  await db.stockCatalogItem.createMany({ data: batch.map(item => ({
+   key: item.catalogKey, name: item.name, suggestedUnit: item.unit, category: 'Teste',
+  })) })
+  await execute({ action: 'item', data: { name: 'frasco de polietileno 500ml', unit: 'un', minimum: '0' } })
+  expect(await execute({ action: 'catalog' })).toEqual(expect.arrayContaining([
+   expect.objectContaining({ key: bottle.catalogKey, localItemId: null,
+    similarItems: [expect.objectContaining({ name: 'frasco de polietileno 500ml' })] }),
+  ]))
+  await execute({ action: 'item', data: { name: dpd.name, minimum: '1', unit: 'un' } })
+  await expect(importItems([dpd])).resolves.toMatchObject({ results: [{ status: 'NAME_CONFLICT' }] })
+  const selection = batch.map(item => item === dpd ? { ...item, name: dpd.name + ' (sachê)' } : item)
+  const concurrent = await Promise.all([importItems(selection), importItems(selection)]) as { results: { status: string }[] }[]
+  expect(concurrent.map(result => result.results.map(row => row.status).join(',')).sort())
+   .toEqual(['ALREADY_IMPORTED,ALREADY_IMPORTED,ALREADY_IMPORTED', 'CREATED,CREATED,CREATED'])
+  await expect(importItems(selection)).resolves.toMatchObject({
+   results: batch.map(() => ({ status: 'ALREADY_IMPORTED' })),
+  })
+  const overview = await execute({ action: 'overview' }) as { items: { catalogKey: string | null; usable: { toFixed(): string }; lots: unknown[] }[] }
+  expect(overview.items.filter(row => row.catalogKey).map(row => [row.usable.toFixed(), row.lots])).toEqual([
+   ['0', []], ['0', []], ['0', []],
+  ])
+  await expect(importItems([bottle], other)).resolves.toMatchObject({ results: [{ status: 'CREATED' }] })
+  const local = await db.stockItem.findUniqueOrThrow({
+   where: { laboratoryId_catalogKey: { laboratoryId: lab, catalogKey: bottle.catalogKey } },
+  })
+  expect(await db.stockItem.count({ where: { catalogKey: bottle.catalogKey } })).toBe(2)
+  await db.stockCatalogItem.update({ where: { key: buffer.catalogKey }, data: { active: false, name: 'Nome atualizado' } })
+  await expect(importItems([buffer], other)).resolves.toMatchObject({ results: [{ status: 'INACTIVE' }] })
+  expect(await execute({ action: 'catalog' }, other)).not.toEqual(expect.arrayContaining([expect.objectContaining({ key: buffer.catalogKey })]))
+  await expect(importItems([buffer])).resolves.toMatchObject({ results: [{ status: 'ALREADY_IMPORTED' }] })
+  expect(await db.stockItem.findFirst({ where: { laboratoryId: lab, catalogKey: buffer.catalogKey } }))
+   .toMatchObject({ name: buffer.name })
+
+  const lot = await execute({ action: 'entry', data: {
+   itemId: local.id, code: 'IMPORTADO', quantity: '10', receivedOn: date(), supplier: 'Fornecedor de teste',
+  } }) as { id: string; supplier: string }
+  expect(lot.supplier).toBe('Fornecedor de teste')
+  const preparation = randomUUID()
+  await execute({ action: 'draft', id: preparation, data: {
+   expected: null, code: 'PREP-IMPORTADO', bottleType: 'Polietileno', quantity: 2,
+   preparedAt: new Date().toISOString(), responsible: actor.name, inputs: [{ lotId: lot.id, quantity: '2' }],
+  } })
+  await execute({ action: 'finalize', id: preparation, revision: 1 })
+  const consumed = await db.stockLot.findUniqueOrThrow({ where: { id: lot.id } })
+  expect(consumed.balance.toFixed()).toBe('8')
+ } finally {
+  const laboratoryId = { in: labs }
+  await db.stockMovement.deleteMany({ where: { laboratoryId } })
+  await db.stockLot.deleteMany({ where: { laboratoryId } })
+  await db.bottlePrepLot.deleteMany({ where: { laboratoryId } })
+  await db.stockItem.deleteMany({ where: { laboratoryId } })
+  await db.stockCatalogItem.deleteMany({ where: { key: { in: batch.map(row => row.catalogKey) } } })
   await db.laboratory.deleteMany({ where: { id: laboratoryId } })
   await db.$disconnect()
  }

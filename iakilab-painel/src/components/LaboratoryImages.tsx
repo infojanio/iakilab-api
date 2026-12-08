@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react'
 
+const maxImageSize = 2 * 1024 * 1024
+const imageFormats = ['image/png', 'image/jpeg', 'image/webp']
+
 type Images = { avatarUrl?: string | null; bannerUrl?: string | null }
 
 function ImageField({ name, label, initial }: { name: keyof Images; label: string; initial?: string | null }) {
@@ -13,8 +16,8 @@ function ImageField({ name, label, initial }: { name: keyof Images; label: strin
     reader.current?.abort()
     setError('')
     if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 96 * 1024) {
-      setError('Selecione uma imagem PNG, JPEG ou WebP de até 96 KB.')
+    if (!imageFormats.includes(file.type) || file.size > maxImageSize) {
+      setError('Selecione uma imagem PNG, JPEG ou WebP de até 2 MB.')
       return
     }
     const upload = new FileReader()
@@ -32,8 +35,9 @@ function ImageField({ name, label, initial }: { name: keyof Images; label: strin
         onChange={(event) => { reader.current?.abort(); setValue(event.target.value.trim()) }}/>
     </label>
     <label className="field">Enviar {label.toLocaleLowerCase('pt-BR')}
-      <input type="file" accept="image/png,image/jpeg,image/webp"
+      <input type="file" accept={imageFormats.join(',')}
         onChange={(event) => { selectFile(event.target.files?.[0]); event.target.value = '' }}/>
+      <small>PNG, JPEG ou WebP de até 2 MB.</small>
     </label>
     {error && <p className="error" role="alert">{error}</p>}
     {value && <button type="button" className="button small" onClick={() => { reader.current?.abort(); setValue('') }}>

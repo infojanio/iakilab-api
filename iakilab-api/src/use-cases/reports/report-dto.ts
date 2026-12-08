@@ -61,6 +61,7 @@ export function reportDTO(r: ReportRecord) {
   const validationHistory = r.events?.map((event) => ({
     date: event.createdAt.toISOString(),
     description: descriptions[event.action] ?? event.action,
+    ...(event.reason && { reason: event.reason }),
   }))
   const statuses = {
     DRAFT: 'RASCUNHO',

@@ -99,7 +99,7 @@ O catálogo pode retirar um plano de novas contratações. Os períodos existent
 
 A regra comercial ainda precisa definir o período de apuração de laudos, o tratamento das retificações e quais arquivos entram no armazenamento contratado. O painel exibe os limites do catálogo para esses recursos. A gestão de vigência é manual.
 
-O cadastro do laboratório inclui telefone, cidade, CEP, endereço, latitude, longitude, logomarca e capa. Os campos são opcionais para preservar os cadastros existentes. As imagens aceitam URL HTTPS ou envio de PNG, JPEG ou WebP de até 96 KB. Planos têm duração padrão de 30 dias e podem usar `null` para limites ilimitados de usuários, laudos e armazenamento. A duração sugere um vencimento ao criar ou renovar uma assinatura. O SUPER_ADMIN pode editar o vencimento de um período vigente ou futuro, com verificação de sobreposição e registro no histórico.
+O cadastro do laboratório inclui telefone, cidade, CEP, endereço, latitude, longitude, logomarca e capa. Os campos são opcionais para preservar os cadastros existentes. As imagens aceitam URL HTTPS ou envio de PNG, JPEG ou WebP de até 2 MB por imagem. Planos têm duração padrão de 30 dias e podem usar `null` para limites ilimitados de usuários, laudos e armazenamento. A duração sugere um vencimento ao criar ou renovar uma assinatura. O SUPER_ADMIN pode editar o vencimento de um período vigente ou futuro, com verificação de sobreposição e registro no histórico.
 
 ## Ficha de análise química de solo
 
@@ -161,3 +161,54 @@ A validade do estoque é uma data de calendário de São Paulo. Um lote é utili
 4. Para validar vencimento, registre outro lote com entrada histórica e validade anterior à data atual. Confira o lote no card **Lote vencido** e o histórico de entrada. Esse saldo fica fora do saldo utilizável e a API impede a finalização de um rascunho que tente usá-lo.
 
 Cada gravação do estoque usa a mesma trava transacional por laboratório do despacho. A API soma quantidades por lote antes de validar a baixa. O rascunho usa revisão otimista e a finalização repetida com a mesma revisão retorna o resultado consolidado. Rascunhos e estornos não podem ser associados a frascos de uma coleta.
+
+## Gestão de Equipamentos
+
+A página **Operações do laboratório → Equipamentos** abre `/app/equipment`. Use `/app/equipment/new` para cadastrar e `/app/equipment/:id` para consultar. A edição está em `/app/equipment/:id/edit`. Na ficha individual, as abas reúnem cadastro, calibrações, verificações, ajustes, manutenções, documentos em PDF, liberações, auditoria e utilização. O atalho de calibração e o catálogo do despacho continuam usando os mesmos registros.
+
+A migration `202612070001_equipment_management` amplia `FieldDevice` e `FieldDeviceEvent`. Ela acrescenta categorias, associações N:N por nome canônico de parâmetro e retiradas por rota. O catálogo de seleção combina os parâmetros dos perfis de campo com a lista analítica inicial. Os registros anteriores permanecem identificáveis pelos mesmos IDs. Os despachos anteriores são consultados pelo histórico de despacho. As novas retiradas têm uma restrição para impedir duas alocações abertas do mesmo equipamento.
+
+### API
+
+Sob `/collection-routes/preparation`:
+
+- `GET /devices` e `GET /devices/:id` consultam equipamentos, parâmetros, categorias, situação calculada e histórico individual.
+- `POST /devices` e `PUT /devices/:id` continuam sendo as rotas de cadastro. Aceitam perfil e parâmetros opcionais. Omissão do código no cadastro gera a sequência `EQP-` do laboratório. O servidor exige perfil ADMIN para cadastro, edição, inativação e categorias.
+- `POST /device-categories` cadastra categorias e `POST /devices/:id/returns` registra devolução da rota, condições e avarias.
+- `POST /devices/:id/events` mantém o contrato de calibrações, verificações e ajustes e aceita manutenção, documento PDF e liberação. `GET /events/:id/evidence` serve a evidência privada. Consumo de estoque exige `requestId` e é transacional e idempotente. As movimentações apontam para o equipamento e o procedimento.
+- O despacho e a execução da ficha de campo preservam o vínculo com a rota. Uma medição pode enviar `equipmentId` e a API valida a associação, o parâmetro e as condições de uso. A rota de registro de resultado de bancada aceita `equipment` com IDs e parâmetros opcionais. Ambos os fluxos guardam as condições verificadas e os identificadores dos eventos usados.
+
+A liberação exige o UUID do usuário autorizado em `EQUIPMENT_TECHNICAL_USER_IDS` na API e um procedimento conforme depois da intervenção. Essa variável é independente do perfil administrativo. Os controles usam o calendário de São Paulo. A data de implantação deixa de determinar o prazo do controle quando existe um procedimento correspondente.
+
+### Teste local
+
+1. Entre como ADMIN e cadastre um medidor com dois parâmetros e um equipamento auxiliar sem parâmetros. Configure duas periodicidades diferentes. Consulte os cards, filtre pela situação e confira o histórico de alterações.
+2. Registre uma verificação reprovada e confira o alerta e o bloqueio no despacho. Registre uma verificação conforme e solicite a liberação por um usuário tecnicamente autorizado. Na aba Documentos, anexe um PDF e confira o download.
+3. Selecione o medidor no despacho de uma rota. Tente entregá-lo em uma segunda rota e confirme o bloqueio até a devolução. Na ficha de campo, associe o medidor a um parâmetro previsto na rota. Consulte o vínculo no histórico individual.
+4. Registre o resultado de bancada de uma amostra com o equipamento selecionado. Consulte os dados registrados na amostra e no histórico do equipamento. Uma intervenção posterior fica em outro evento e conserva o retrato do ensaio.
+5. Em laboratório com estoque ativado, informe um lote e uma quantidade no registro de um procedimento. Confira o consumo e o atalho nas movimentações.
+6. Com `RUN_POSTGRES_TESTS=true` e `DATABASE_URL` apontando para o banco local exclusivo `iakilab_test`, execute `npx tsx scripts/seed-equipment-demo.ts` para incluir os dez equipamentos em um laboratório fictício separado.
+
+## Guia operacional da ordem de serviço
+
+**Visão geral → Novo atendimento** e **Ordens de serviço → Nova ordem de serviço** abrem `/app/service-orders/new`. O formulário mantém cliente ou unidade interna, serviço informado em texto, origem e prazo opcional. A consulta do cliente permite busca por nome ou documento. As origens continuam usando os valores contratuais `OWN_COLLECTION` e `EXTERNAL_DELIVERY`. O projeto não tem um catálogo que vincule serviço, matriz e ensaios, por isso o cadastro de amostra continua editável e manual.
+
+O detalhe em `/app/service-orders/:id#proxima-acao` recebe `guide` de `GET /service-orders/:id`. O caso de uso `service-order-guide.ts` calcula as ações com esta origem:
+
+- Amostras e pontos previstos vêm dos vínculos atuais da OS com amostras, frascos e pontos. A rota indica saída e recebimento da caixa. Um ponto pendente tem prioridade antes do recebimento geral, e as amostras já coletadas mantêm suas próprias ações.
+- Inspeção, ressalva, recoleta, início de análise e registro de resultado vêm da própria amostra. Na entrega pelo cliente, a guia usa diretamente o recebimento individual.
+- A cobertura de laudo usa os IDs em `draftData.orderSource.sampleIds`. Um laudo com cobertura conhecida só altera a situação de suas amostras. Quando a cobertura de um laudo histórico não foi registrada, o guia leva à conferência do vínculo. O formulário da OS impede selecionar novamente amostras com laudo de cobertura conhecida.
+- A revisão usa o estágio do laudo e o último evento de revisão relevante. A devolução salva o motivo em `ReportEvent.reason`, acrescentado pela migration `202612070002_report_return_reason`. O campo continua opcional no contrato anterior de `POST /reports/:id/return`. O painel solicita o motivo nas novas devoluções.
+- Para emissão, o painel consulta o estado efetivo do certificado em `GET /reports/a1/status` no perfil autorizado. Certificados gerenciáveis com pendência levam à configuração do A1. O laudo preserva seu próprio fluxo de validação e emissão.
+
+### Exercícios locais
+
+1. Crie uma OS de coleta própria. Pelo guia, abra o planejamento, cadastre dois pontos e confirme o vínculo da rota e das amostras na OS. Registre a saída e execute P01. Volte à OS e confira que a próxima ação abre a ficha de P02 e que P01 indica o recebimento da caixa. Execute P02, receba a caixa e inspecione cada amostra. Registre resultados, conclua a visita e crie o laudo pelo guia.
+2. Crie uma OS com origem **Entregue pelo cliente**. Adicione a amostra, siga o botão de recebimento, faça a inspeção e registre o resultado. Crie o laudo pelo guia. O modelo de água usa um laudo para cada amostra.
+3. Envie os laudos para revisão. Use uma conta autorizada para validar ou devolver com motivo. Abra novamente a OS para conferir a situação atual. A emissão depende do certificado e da autorização do ambiente de homologação.
+
+### Encerramento operacional da ordem de serviço
+
+Na coleta própria, `POST /collection-routes/field` aceita `orderId` e cria a rota com as amostras já vinculadas à OS na mesma transação. `POST /service-orders/:id/collection-confirmation` recebe `checkpoint` (`planning` ou `printing`) e os `routeIds` conferidos. A confirmação de impressão registra a declaração do operador. Uma nova vinculação invalida as confirmações anteriores.
+
+`POST /service-orders/:id/reception` recebe as caixas e inspeções pendentes em uma única transação. Com `close: true`, a OS é encerrada operacionalmente após a conferência, e passa a constar como concluída na listagem. A coleta própria exige execução dos pontos e confirmação dos impressos. A entrega direta segue para recebimento, sem rota. Resultados e laudos continuam disponíveis nos respectivos fluxos. As datas de confirmação e encerramento são opcionais no schema para preservar a leitura das ordens anteriores.

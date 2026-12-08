@@ -231,3 +231,22 @@ test('A pending request is never replayed after the authenticated account change
     globalThis.fetch = previous
   }
 })
+
+test('Bottle preparations suggest local stock by catalog origin and exact bottle variant', async () => {
+  const { bottleOptions, suggestedMaterials } = await moduleOf('src/data/bottle-preparation.ts')
+  const items = [
+    { id: 'imported', catalogKey: 'frasco-pe-500ml', name: 'PE 500 para coleta' },
+    { id: 'manual-other-size', name: 'Frasco de polietileno, 250 mL' },
+    { id: 'legacy', name: 'Frasco de vidro âmbar sem graduação' },
+    { id: 'label', catalogKey: 'etiqueta', name: 'Rótulo de amostra' },
+    { id: 'water', name: 'Água deionizada' },
+  ]
+  const options = bottleOptions(items)
+  assert.equal(options.find(option => option.key === 'frasco-pe-500ml').item.id, 'imported')
+  assert.equal(options.find(option => option.key === 'frasco-pe-250ml').item.id, 'manual-other-size')
+  assert.equal(options.find(option => option.key === 'frasco-pe-1l').item, undefined)
+  assert.equal(options.find(option => option.key === 'legacy').fromStock, true)
+  const bottle = options.find(option => option.key === 'frasco-pe-500ml')
+  assert.deepEqual(suggestedMaterials(items, bottle, 'identification').map(row => row.item?.id), ['imported', 'label'])
+  assert.deepEqual(suggestedMaterials(items, bottle, 'rinsing').map(row => row.item?.id), ['imported', 'water', 'label'])
+})

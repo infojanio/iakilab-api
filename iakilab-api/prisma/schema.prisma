@@ -52,6 +52,9 @@ model ServiceOrder {
   number String
   createdAt DateTime @default(now())
   visitCompletedAt DateTime?
+  operationalClosedAt DateTime?
+  collectionPlanConfirmedAt DateTime?
+  collectionDocumentsPrintedAt DateTime?
   clientId String? @db.Uuid
   internalUnit String?
   requestedService String?
@@ -68,6 +71,8 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  stockEnabled Boolean?
+  equipmentCategories FieldDeviceCategory[]
   stockItems StockItem[]
   stockSettings StockSettings?
   id String @id @default(uuid()) @db.Uuid
@@ -284,6 +289,7 @@ model Client {
   @@index([laboratoryId, active, name])
 }
 model Sample {
+  analysisEquipment Json?
   soilAnalyses SoilAnalysis[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
@@ -324,6 +330,7 @@ model Sample {
   @@index([laboratoryId, serviceOrderId])
 }
 model ReportEvent {
+  reason String?
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   reportId String @db.Uuid
@@ -343,6 +350,7 @@ enum CollectionOutcome {
 }
 
 model CollectionRoute {
+  equipmentAllocations FieldDeviceAllocation[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   plannedDate DateTime @db.Date
@@ -452,7 +460,26 @@ model FieldCorrection {
   @@index([laboratoryId, targetId, kind, recordedAt])
 }
 
+model EquipmentCatalogItem {
+  key String @id
+  name String
+  category String
+  type String
+  usage String
+  suggestedParameters String[] @default([])
+  active Boolean @default(true)
+  devices FieldDevice[]
+}
+
 model FieldDevice {
+  catalogKey String?
+  catalogItem EquipmentCatalogItem? @relation(fields: [catalogKey], references: [key], onDelete: Restrict)
+  @@index([catalogKey])
+  profile Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  parameters FieldDeviceParameter[]
+  allocations FieldDeviceAllocation[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   code String
@@ -467,6 +494,8 @@ model FieldDevice {
 }
 
 model FieldDeviceEvent {
+  stockMovements StockMovement[]
+  @@unique([laboratoryId, id])
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   deviceId String @db.Uuid
@@ -564,7 +593,19 @@ model StockSettings {
   laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
 }
 
+model StockCatalogItem {
+  key String @id
+  name String
+  category String
+  suggestedUnit String
+  active Boolean @default(true)
+  stockItems StockItem[]
+}
+
 model StockItem {
+  catalogKey String?
+  catalogItem StockCatalogItem? @relation(fields: [catalogKey], references: [key], onDelete: Restrict)
+  @@unique([laboratoryId, catalogKey])
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   name String
@@ -578,6 +619,7 @@ model StockItem {
 }
 
 model StockLot {
+  supplier String?
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   itemId String @db.Uuid
@@ -594,6 +636,9 @@ model StockLot {
 }
 
 model StockMovement {
+  deviceEventId String? @db.Uuid
+  deviceEvent FieldDeviceEvent? @relation(fields: [laboratoryId, deviceEventId], references: [laboratoryId, id], onDelete: Restrict)
+  @@index([laboratoryId, deviceEventId])
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   lotId String @db.Uuid
@@ -611,4 +656,36 @@ model StockMovement {
 
   @@index([laboratoryId, occurredOn, recordedAt])
   @@index([laboratoryId, preparationId])
+}
+
+model FieldDeviceCategory {
+  laboratoryId String @db.Uuid
+  name String
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  @@id([laboratoryId, name])
+}
+
+model FieldDeviceParameter {
+  laboratoryId String @db.Uuid
+  deviceId String @db.Uuid
+  parameter String
+  device FieldDevice @relation(fields: [laboratoryId, deviceId], references: [laboratoryId, id], onDelete: Restrict)
+  @@id([laboratoryId, deviceId, parameter])
+  @@index([laboratoryId, parameter])
+}
+
+model FieldDeviceAllocation {
+  laboratoryId String @db.Uuid
+  deviceId String @db.Uuid
+  routeId String @db.Uuid
+  deliveredAt DateTime
+  deliveredBy String
+  receivedBy String
+  returnedAt DateTime?
+  returnedBy String?
+  returnCondition String?
+  device FieldDevice @relation(fields: [laboratoryId, deviceId], references: [laboratoryId, id], onDelete: Restrict)
+  route CollectionRoute @relation(fields: [laboratoryId, routeId], references: [laboratoryId, id], onDelete: Restrict)
+  @@id([laboratoryId, deviceId, routeId])
+  @@index([laboratoryId, routeId])
 }

@@ -21,6 +21,7 @@ export type InitialLaboratorySetup = {
 export type LaboratoryUpdate = Omit<LaboratoryInput, 'document'> & {
   document: string | null
   active: boolean
+  stockEnabled?: boolean
 }
 
 export interface LaboratoriesRepository {

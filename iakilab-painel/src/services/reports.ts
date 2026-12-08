@@ -70,9 +70,9 @@ export const reportsService={
   form.set('file', draft.file)
   return mutate('/reports/drafts/import-pdf', laboratoryId, 'POST', form)
  },
- transition(id:string, laboratoryId:string, revision:number, action:'submit'|'validate'|'return'|'issue') {
+ transition(id:string, laboratoryId:string, revision:number, action:'submit'|'validate'|'return'|'issue', reason?:string) {
   return mutate('/reports/' + encodeURIComponent(id) + '/' + action,
-   laboratoryId, action === 'validate' ? 'PATCH' : 'POST', JSON.stringify({revision}))
+   laboratoryId, action === 'validate' ? 'PATCH' : 'POST', JSON.stringify({revision,reason}))
  },
  create:async()=>notAvailable(),sign:async()=>notAvailable(),uploadPdf:async()=>notAvailable(),
 }

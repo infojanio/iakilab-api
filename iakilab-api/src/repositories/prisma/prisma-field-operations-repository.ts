@@ -38,12 +38,7 @@ export class PrismaFieldOperationsRepository implements FieldOperationsRepositor
  }
 
  async receiveBox(laboratoryId:string,id:string,data:BoxReceiptInput,actor:{id:string;name:string}){
-  const updated=await this.db.collectionRoute.updateMany({
-   where:{id,laboratoryId,dispatchedAt:{not:null},boxReceipt:{equals:Prisma.DbNull},
-    stops:{some:{plannedBottles:{some:{collected:true}}}}},
-   data:{boxReceipt:{...data,author:actor,recordedAt:new Date().toISOString()}},
-  })
-  if(!updated.count)throw new AppError(409,'FIELD_BOX_RECEIPT_UNAVAILABLE')
+  return receiveCollectionBox(this.db,laboratoryId,id,data,actor)
  }
 
  recollect(laboratoryId:string,sampleId:string,plan:RecollectionPlan,actor:{id:string;name:string}){
@@ -101,4 +96,15 @@ export class PrismaFieldOperationsRepository implements FieldOperationsRepositor
    return {routeId,sampleId:id,identification:sample.identification}
   })
  }
+}
+
+export async function receiveCollectionBox(
+ tx: Prisma.TransactionClient, laboratoryId:string, id:string, data:BoxReceiptInput, actor:{id:string;name:string},
+) {
+  const updated=await tx.collectionRoute.updateMany({
+   where:{id,laboratoryId,dispatchedAt:{not:null},boxReceipt:{equals:Prisma.DbNull},
+    stops:{some:{plannedBottles:{some:{collected:true}}}}},
+   data:{boxReceipt:{...data,author:actor,recordedAt:new Date().toISOString()}},
+  })
+  if(!updated.count)throw new AppError(409,'FIELD_BOX_RECEIPT_UNAVAILABLE')
 }
