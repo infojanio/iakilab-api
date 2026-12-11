@@ -9,7 +9,7 @@ import { makeConfigureA1UseCase } from './make-configure-a1-use-case.js'
 import { makeResolveSigner } from '../reports/resolve-signer.js'
 import type { A1CredentialStore } from '../../lib/a1-credential-store.js'
 import type { A1Config } from '../../lib/pdf-a1.js'
-import type { LocalPdfStorage } from '../../lib/pdf-storage.js'
+import type { LocalPdfStorage, PdfStorage } from '../../lib/pdf-storage.js'
 import type { ReportIssuanceRepository } from '../../repositories/prisma/Iprisma/report-issuance-repository.js'
 import type { ReportsRepository } from '../../repositories/prisma/Iprisma/reports-repository.js'
 import type { GetLaboratoryProfileUseCase } from '../users/get-laboratory-profile.js'
@@ -25,6 +25,7 @@ export function makeReportIssuanceUseCases(
   configurationInvalid = false,
   credentials?: A1CredentialStore,
   rectificationEnabled = false,
+  downloads: PdfStorage = storage,
 ) {
   const resolveSigner = makeResolveSigner(config, configurationInvalid, credentials)
   return {
@@ -52,13 +53,13 @@ export function makeReportIssuanceUseCases(
         rectificationEnabled,
       ),
     },
-    publicReport: makePublicReportUseCases(repository, storage),
+    publicReport: makePublicReportUseCases(repository, downloads),
   }
 }
 
 export function makePublicReportUseCases(
   repository: ReportIssuanceRepository,
-  storage: LocalPdfStorage,
+  storage: PdfStorage,
 ) {
   return {
     getPublicReport: makeGetPublicReportUseCase(repository, storage),

@@ -1,3 +1,5 @@
+import { backupRoutes } from './http/controllers/backups/routes.js'
+import type { PlatformBackupUseCase } from './use-cases/backups/platform-backup.js'
 import { inventoryRoutes } from './http/controllers/inventory/routes.js'
 import { analysisWorklistRoutes } from './http/controllers/analysis-worklists/routes.js'
 import type { ManageCollectionPreparationUseCase } from './use-cases/collection-routes/manage-collection-preparation.js'
@@ -45,6 +47,7 @@ export async function buildApp(
     collectionPlanning?: ManageCollectionPlanningUseCase
     collections?: ManageCollectionRoutesUseCase
     laboratory?: ReturnType<typeof makeLaboratoryUseCases>
+    platformBackup?: PlatformBackupUseCase
     platform?: ReturnType<typeof makePlatformUseCases>
   },
   logger = false,
@@ -75,7 +78,7 @@ export async function buildApp(
     origin: config.origins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposedHeaders: ['Retry-After'],
+    exposedHeaders: ['Retry-After', 'Content-Disposition', 'X-Iakilab-Backup-Sha256'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   })
   await app.register(rateLimit, { max: 120, timeWindow: '1 minute' })
@@ -104,11 +107,12 @@ export async function buildApp(
     req.log.error({ event: 'INTERNAL_ERROR', requestId: req.id })
     return reply.status(500).send({ code: 'INTERNAL_ERROR' })
   })
+  const { auth } = services.authentication
+  if (services.platformBackup) await backupRoutes(app, auth, services.platformBackup, Boolean(config.platformBackup))
   app.get('/health', async () => ({
     status: 'ok',
     environment: 'homologation',
   }))
-  const { auth } = services.authentication
   await authRoutes(app, services.authentication, config)
   await usersRoutes(app, services.authentication, services.platform?.users)
   await reportsRoutes(app, auth, services.reports)

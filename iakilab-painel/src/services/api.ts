@@ -52,10 +52,12 @@ async function readResponse<T>(
         setAccessToken(null)
         window.dispatchEvent(new Event('iakilab:unauthorized'))
       }
+      const platformBackup = path === '/platform/backup'
       const issuance = path.endsWith('/issue') || path.includes('/issue?')
       const draftImport = path.startsWith('/reports/drafts/import-pdf')
       const orderDraft = /^\/reports\/(?:drafts|[^/?]+\/submit)(?:\?|$)/.test(path) ||
         (init.method === 'PATCH' && /^\/reports\/[^/?]+(?:\?|$)/.test(path))
+      const officialOrder = /\/official-pdfs(?:[/?]|$)/.test(path)
       const methodBench = /^\/bench(?:\?|$)/.test(path) || /^\/service-orders\/[^/]+\/samples\//.test(path)
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
@@ -65,7 +67,7 @@ async function readResponse<T>(
       const managingUser = (path === '/users' && init.method === 'POST') ||
         (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
       const managingPlatform = /^\/(laboratories|subscriptions|plans)(?:[/?]|$)/.test(path)
-      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || methodBench || a1Configuration || sampleWorkflow || rectification || collectionRoute || stock ? await response.json().catch(() => null) : null
+      const detail = platformBackup || path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || methodBench || officialOrder || a1Configuration || sampleWorkflow || rectification || collectionRoute || stock ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
@@ -141,7 +143,7 @@ async function readResponse<T>(
         ACTIVE_LABORATORY_OR_PLAN_NOT_FOUND: 'O laboratório ou plano selecionado está indisponível.',
         ACTIVE_USER_NOT_FOUND: 'Nenhuma conta ativa foi encontrada para o e-mail informado.',
       } as Record<string,string>)[detail?.code] : undefined
-      const orderDraftMessage = orderDraft || methodBench || issuance ? ({
+      const orderDraftMessage = orderDraft || methodBench || officialOrder || issuance ? ({
         REPORT_SOURCE_MATRIX: 'Confira se todas as amostras pertencem à matriz do modelo.',
         REPORT_SOURCE_SAMPLES: 'Uma ou mais amostras estão indisponíveis para este laudo.',
         REPORT_SOURCE_PENDING: 'Registre os resultados pendentes na bancada e atualize o rascunho antes de enviá-lo à revisão.',
@@ -149,6 +151,8 @@ async function readResponse<T>(
         SOIL_INSPECTION_REQUIRED: 'A amostra precisa ser aceita ou aceita com ressalva no recebimento.',
         SOIL_UNIT_CLARIFICATION: 'A unidade mg/cm³ exige esclarecimento técnico. Confira a unidade de origem antes de calcular.',
         REPORT_SOIL_APPROVAL_REQUIRED: 'Aplique as fichas de solo aprovadas de todas as amostras antes de enviar o laudo à revisão.',
+        OFFICIAL_ORDER_NOT_CLOSED:'Encerre o recebimento da OS antes de gerar a via oficial.',
+        OFFICIAL_ORDER_VERSION_CHANGED:'A versão mudou. Atualize a situação antes de gerar outra via.',
         BENCH_BATCH_METHOD:'Selecione ensaios da mesma versão de método.',
         BENCH_REVISION_CONFLICT:'Uma revisão mudou. Recarregue os registros antes de salvar.',
         BENCH_INSPECTION:'O preenchimento depende do aceite na inspeção.',
@@ -165,8 +169,14 @@ async function readResponse<T>(
         REPORT_SOURCE_CONFLICT: 'O vínculo das amostras deste rascunho não pode ser alterado.',
         REPORT_RESULTS_REQUIRED: 'Registre os resultados antes de enviar à revisão.',
       } as Record<string,string>)[detail?.code] : undefined
+      const backupMessage = platformBackup ? ({
+        BACKUP_DISABLED:'A exportação pelo painel está desativada neste ambiente.',
+        BACKUP_IN_PROGRESS:'Já existe um backup em andamento.',
+        BACKUP_DRAIN_TIMEOUT:'A API ainda tem requisições em andamento. Tente em outra janela.',
+        BACKUP_EXPORT_FAILED:'A exportação falhou. Confira a configuração do backup, as ferramentas, o espaço e o volume no servidor.',
+      } as Record<string,string>)[detail?.code] : undefined
       const stockMessage = stock ? stockMessages[detail?.code] : undefined
-      const message = stockMessage ?? orderDraftMessage ?? platformMessage ?? collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
+      const message = backupMessage ?? stockMessage ?? orderDraftMessage ?? platformMessage ?? collectionMessage ?? userMessage ?? (stalePdfUpload ? 'A versão do rascunho mudou. Recarregue o laudo antes de anexar o PDF.' : rectificationMessage) ?? workflowMessage ?? (duplicateImport
         ? 'Já existe um laudo com esse número neste laboratório. Abra o laudo existente na lista ou informe outro número se este for um novo laudo.'
         : known ? issuance ? issuanceFailureMessage(detail.code) : signingErrors[detail.code] : undefined) ?? {
         401: path === '/sessions' ? 'E-mail ou senha inválidos.' : 'Sessão expirada. Entre novamente.',
@@ -230,4 +240,18 @@ async function decodePdf(response: Response) {
     throw new ApiError('A API não retornou um PDF válido.', 502)
   }
   return response.blob()
+}
+
+
+export function downloadPlatformBackup() {
+ return readResponse('/platform/backup', {
+  method:'POST', headers:{'Content-Type':'application/json',Accept:'application/octet-stream'},
+  body:JSON.stringify({confirmed:true}),
+ }, async response=>{
+  const sha256=response.headers.get('X-Iakilab-Backup-Sha256')??''
+  const filename=/filename="(iakilab-[0-9TZ-]+\.age)"/.exec(response.headers.get('Content-Disposition')??'')?.[1]
+  if(!filename||!/^[a-f0-9]{64}$/.test(sha256)||response.headers.get('Content-Type')!=='application/octet-stream')
+   throw new ApiError('A API retornou um pacote de backup inesperado.',502)
+  return {filename,sha256,blob:await response.blob()}
+ },{timeoutMs:540_000})
 }

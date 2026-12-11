@@ -1,9 +1,11 @@
+import type { DocumentArchive } from './document-archive'
 import type { Arrival, FieldVisit } from '../services/field-operations'
 import type {ReportKind, StructuredReportDraftDTO} from './report-draft'
 export type ReportStatus = 'RASCUNHO' | 'AGUARDANDO_VALIDACAO' | 'VALIDADO' | 'ASSINADO'
 export type AnalysisResult = { parameter: string; result: string; unit: string; reference: string }
 // Campos preservados do contrato Report LabMoura. Confirmar schema no backend antes de habilitar gravação.
 export type Report = {
+ archive?: DocumentArchive;
  revision?:number; issuanceFailureCode?:string; publicCode?:string; signatureStatus?:'NOT_REQUESTED'|'PENDING'|'FAILED'|'VERIFIED'; reportKind?:ReportKind; draftData?:Partial<StructuredReportDraftDTO>;
  id: string; identification?: string; laboratoryId?: string; serviceOrderId?: string; rectifiesId?: string; status?: ReportStatus;
  createdAt?: string; customerName?: string; document?: string; address?: string;

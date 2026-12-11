@@ -1,3 +1,4 @@
+import { officialOrder } from './official-order.js'
 import { bench } from './bench.js'
 import { confirmOrderCollection, receiveServiceOrder } from './receive-service-order.js'
 import { pigmentAnalysis } from '../samples/pigment-analysis.js'
@@ -23,6 +24,13 @@ export async function serviceOrderRoutes(
   if (operations.bench) {
     app.get("/bench", secure, bench(operations.bench))
     app.post("/bench", secure, bench(operations.bench, true))
+  }
+  if (operations.officialOrder) {
+    const handlers = officialOrder(operations.officialOrder)
+    const path = '/service-orders/:id/official-pdfs'
+    app.get(path, secure, handlers.list)
+    app.post(path, secure, handlers.publish)
+    app.get(path + '/:version', secure, handlers.download)
   }
   app.get('/service-orders', secure, listServiceOrders(operations.listServiceOrders))
   app.post('/service-orders', secure, createServiceOrder(operations.createServiceOrder))

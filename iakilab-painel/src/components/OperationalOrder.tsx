@@ -1,3 +1,4 @@
+import { OfficialOrderPdfs } from './OfficialOrderPdfs'
 import { OrderFieldBatch, type OrderFieldPoint } from './OrderFieldBatch'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
@@ -143,6 +144,7 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
     <div><dt>Origem</dt><dd>{order.sampleOrigin?sampleOriginLabels[order.sampleOrigin]:'Não informada'}</dd></div>
     <div><dt>Prazo</dt><dd>{order.deliveryDueDate?date(order.deliveryDueDate):'Sem prazo'}</dd></div>
    </dl>
+   {order.operationalClosedAt&&<OfficialOrderPdfs id={id} number={order.number} lab={lab}/>}
    <ol className="operational-stages" aria-label="Etapas da ordem">
     {stages.map((title,index)=><li key={title} aria-current={(!closed||analysisWorkspace)&&index===workflowStep?'step':undefined}>
      <span>{index+1}</span>{title}{((closed&&!analysisWorkspace)||index<workflowStep)&&<small>Concluída</small>}

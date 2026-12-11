@@ -1,3 +1,4 @@
+import { enqueueArchive } from './prisma-document-archive.js'
 import { requireCurrentBench } from './current-bench.js'
 import { orderDraftSource } from '../../use-cases/reports/order-draft-source.js'
 import { randomUUID } from 'node:crypto'
@@ -17,7 +18,7 @@ function candidate({ laboratoryId, reportId, revision }: IssuanceClaim) {
 }
 
 export class PrismaReportIssuanceRepository implements ReportIssuanceRepository {
-  constructor(private db: PrismaClient) {}
+  constructor(private db: PrismaClient, private archivePrefix?: string) {}
 
   async claim(claim: IssuanceClaim, now: Date, expiredBefore: Date) {
     return this.db.$transaction(async tx => {
@@ -98,6 +99,9 @@ export class PrismaReportIssuanceRepository implements ReportIssuanceRepository 
       await tx.reportFile.create({
         data: { ...file, laboratoryId, versionId: version.id, kind: 'SIGNED' },
       })
+      await enqueueArchive(tx, this.archivePrefix, {
+        laboratoryId, kind: 'REPORT', documentId: reportId, version: version.number,
+      }, file)
       await tx.reportEvent.create({
         data: { laboratoryId, reportId, actorId, revision: report.revision, action: 'ISSUED' },
       })

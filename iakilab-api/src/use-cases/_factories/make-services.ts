@@ -1,3 +1,8 @@
+import { makePlatformBackupUseCase } from './make-platform-backup-use-case.js'
+import { PrismaDocumentArchive } from '../../repositories/prisma/prisma-document-archive.js'
+import { PrismaOfficialOrderRepository } from '../../repositories/prisma/prisma-official-order-repository.js'
+import { makeOfficialOrderUseCase } from './make-official-order-use-case.js'
+import { r2Archive } from '../../lib/r2-archive.js'
 import { PrismaBenchRepository } from '../../repositories/prisma/prisma-bench-repository.js'
 import { PrismaInventoryRepository } from '../../repositories/prisma/prisma-inventory-repository.js'
 import { PrismaAnalysisWorklistRepository } from '../../repositories/prisma/prisma-analysis-worklist-repository.js'
@@ -46,26 +51,33 @@ export async function makeServices(config: Config) {
   const { auth } = authentication
   const reports = new PrismaReportsRepository(prisma)
   const storage = new LocalPdfStorage(config.storageRoot)
+  const archive = new PrismaDocumentArchive(prisma)
+  const remote = config.documentArchive?.remote && r2Archive(config.documentArchive.remote)
+  const downloads = remote ? archive.recoverableStorage(storage, remote) : storage
+  const archivePrefix = config.documentArchive?.prefix
   const a1 = config.a1Management
   const credentials =
     a1 && new A1CredentialStore(join(config.storageRoot, '.a1'), a1.key, a1.python, a1.publicOrigin)
   return {
     authentication,
+    platformBackup: makePlatformBackupUseCase(config),
+    processDocumentArchive: remote ? () => archive.processNext(storage, remote) : undefined,
     collectionPreparation: makeCollectionPreparationUseCase(auth, new PrismaCollectionPreparationRepository(prisma), storage),
     fieldOperations: makeFieldOperationsUseCase(auth,new PrismaFieldOperationsRepository(prisma)),
     collectionPlanning: makeCollectionPlanningUseCase(auth,new PrismaCollectionPlanningRepository(prisma)),
     collections: makeCollectionRoutesUseCase(auth, new PrismaCollectionRoutesRepository(prisma)),
-    reports: makeReportReadingUseCases(reports, storage),
+    reports: makeReportReadingUseCases(reports, downloads, archive),
     issuance: makeReportIssuanceUseCases(
       auth,
       authentication.getLaboratoryProfile,
       reports,
-      new PrismaReportIssuanceRepository(prisma),
+      new PrismaReportIssuanceRepository(prisma, archivePrefix),
       storage,
       config.a1ByLaboratory,
       config.a1ConfigurationInvalid,
       credentials,
       config.reportRectificationEnabled,
+      downloads,
     ),
     platform: makePlatformUseCases({
       users: new PrismaUsersRepository(prisma),
@@ -90,6 +102,7 @@ export async function makeServices(config: Config) {
       reports,
       storage,
       new PrismaServiceOrderRepository(prisma),
+      makeOfficialOrderUseCase(auth, new PrismaOfficialOrderRepository(prisma, archivePrefix), storage, downloads),
     ),
   }
 }

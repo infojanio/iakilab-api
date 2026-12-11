@@ -47,6 +47,7 @@ enum SampleOrigin {
 }
 
 model ServiceOrder {
+  officialPdfs OfficialOrderPdf[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   number String
@@ -71,6 +72,7 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  documentArchives DocumentArchive[]
   benchMethods BenchMethod[]
   stockEnabled Boolean?
   equipmentCategories FieldDeviceCategory[]
@@ -756,4 +758,51 @@ model BenchRecord {
   assay BenchAssay @relation(fields: [laboratoryId, assayId], references: [laboratoryId, id], onDelete: Restrict)
 
   @@id([laboratoryId, assayId, revision])
+}
+
+enum DocumentArchiveKind {
+  REPORT
+  SERVICE_ORDER
+}
+
+enum DocumentArchiveStatus {
+  PENDING
+  ARCHIVED
+  FAILED
+}
+
+model DocumentArchive {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  kind DocumentArchiveKind
+  documentId String @db.Uuid
+  version Int
+  storageKey String @unique
+  objectKey String @unique
+  sha256 String
+  byteLength Int
+  status DocumentArchiveStatus @default(PENDING)
+  attempts Int @default(0)
+  nextAttemptAt DateTime? @default(now())
+  leaseToken String? @db.Uuid
+  leaseUntil DateTime?
+  archivedAt DateTime?
+  failureCode String?
+  createdAt DateTime @default(now())
+  @@unique([laboratoryId, kind, documentId, version])
+  @@index([nextAttemptAt, leaseUntil])
+}
+
+model OfficialOrderPdf {
+  laboratoryId String @db.Uuid
+  orderId String @db.Uuid
+  version Int
+  storageKey String @unique
+  sha256 String
+  byteLength Int
+  createdAt DateTime @default(now())
+  createdBy String @db.Uuid
+  order ServiceOrder @relation(fields: [laboratoryId, orderId], references: [laboratoryId, id], onDelete: Restrict)
+  @@id([laboratoryId, orderId, version])
 }

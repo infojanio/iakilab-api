@@ -1,3 +1,4 @@
+import { DocumentArchiveStatus } from '../components/DocumentArchiveStatus'
 import { benchService } from '../services/bench'
 import { ordersService } from '../services/service-orders'
 import {useEffect,useRef,useState} from 'react'
@@ -122,6 +123,10 @@ const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=
  const canPreview = report?.status !== 'ASSINADO' && (report?.reportKind === 'WATER' || report?.reportKind === 'SOIL')
 return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
  {feedback&&<p role="status">{feedback}</p>}
+ {!demo&&report?.status==='ASSINADO'&&<Panel title="Cópia externa do PDF" action=
+  {<button className="button" onClick={()=>setReload(value=>value+1)}>Atualizar situação</button>}>
+  <div className="order-row-actions"><DocumentArchiveStatus archive={report.archive}/></div>
+ </Panel>}
  {!demo&&report&&(report.status==='ASSINADO'||report.rectifiesId)&&<ReportVersions key={report.id+':'+reload} reportId={report.id} laboratoryId={user?.laboratoryId||''} base={base}/>}
  {!demo&&report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&report.status==='RASCUNHO'&&report.revision&&
   <RectificationPdf key={report.revision} reportId={report.id} revision={report.revision} laboratoryId={user?.laboratoryId||''}

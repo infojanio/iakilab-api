@@ -1,4 +1,6 @@
+import type { BackupConfig } from './lib/local-backup-package.js'
 import { resolve } from 'node:path'
+import type { R2Config } from './lib/r2-archive.js'
 import type { A1Config } from './lib/pdf-a1.js'
 import { z } from 'zod'
 export type Config = {
@@ -6,6 +8,8 @@ export type Config = {
   origins: string[]
   cookieSecure: boolean
   storageRoot: string
+  platformBackup?: BackupConfig
+  documentArchive?: { prefix: string; remote?: R2Config }
   a1ByLaboratory?: ReadonlyMap<string, A1Config>
   a1?: A1Config
   a1ConfigurationInvalid?: boolean
@@ -20,6 +24,8 @@ export function loadConfig({ tolerateInvalidA1 = false } = {}): Config {
       JWT_SECRET: z.string().min(48),
       WEB_ORIGINS: z.string().min(1),
       COOKIE_SECURE: z.enum(['true', 'false']),
+      DOCUMENT_ARCHIVE_ENABLED: z.enum(['true', 'false']).default('false'),
+      PLATFORM_BACKUP_ENABLED: z.enum(['true', 'false']).default('false'),
       STORAGE_ROOT: z.string().default('./private-storage'),
     })
     .parse(process.env)
@@ -40,6 +46,9 @@ export function loadConfig({ tolerateInvalidA1 = false } = {}): Config {
     origins,
     cookieSecure: e.COOKIE_SECURE === 'true',
     storageRoot: e.STORAGE_ROOT,
+    platformBackup: e.PLATFORM_BACKUP_ENABLED === 'true'
+      ? loadPlatformBackup() : undefined,
+    documentArchive: e.DOCUMENT_ARCHIVE_ENABLED === 'true' ? loadDocumentArchive() : undefined,
     reportRectificationEnabled: process.env.ENABLE_REPORT_RECTIFICATION === 'true',
     a1Management: managementKey.success && origin.success ? {
       key: Buffer.from(managementKey.data, 'hex'),
@@ -113,4 +122,37 @@ function reportPublicOrigin() {
         (candidate.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(candidate.hostname))
       )
     })
+}
+
+function loadDocumentArchive(): NonNullable<Config['documentArchive']> {
+  const environment = z.object({
+    R2_ENDPOINT: z.url().refine(value => {
+      if (!URL.canParse(value)) return false
+      const url = new URL(value)
+      return url.protocol === 'https:' && url.origin === value &&
+        url.hostname.endsWith('.r2.cloudflarestorage.com')
+    }),
+    R2_BUCKET: z.literal('iakilab-backups').default('iakilab-backups'),
+    R2_PREFIX: z.literal('acervo').default('acervo'),
+    R2_ACCESS_KEY_ID: z.string().trim().min(1),
+    R2_SECRET_ACCESS_KEY: z.string().trim().min(1),
+  }).safeParse(process.env)
+  if (!environment.success) return { prefix: 'acervo' }
+  const e = environment.data
+  return { prefix: e.R2_PREFIX, remote: {
+    endpoint: e.R2_ENDPOINT, bucket: e.R2_BUCKET, accessKeyId: e.R2_ACCESS_KEY_ID, secretAccessKey: e.R2_SECRET_ACCESS_KEY,
+  } }
+}
+
+function loadPlatformBackup(): BackupConfig | undefined {
+  const config = z.object({
+    recipients: z.string().trim().min(1),
+    environment: z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/),
+    commit: z.string().regex(/^[a-f0-9]{40}$/),
+  }).safeParse({
+    recipients: process.env.PLATFORM_BACKUP_RECIPIENTS_FILE,
+    environment: process.env.PLATFORM_BACKUP_ENVIRONMENT,
+    commit: process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.PLATFORM_BACKUP_COMMIT,
+  })
+  return config.success ? config.data : undefined
 }

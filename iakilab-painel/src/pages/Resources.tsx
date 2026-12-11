@@ -1,3 +1,4 @@
+import { PlatformBackup } from '../components/PlatformBackup'
 import { SubscriptionIndicators } from '../components/SubscriptionIndicators'
 import {useAuth} from '../context/AuthContext'
 import {ConnectedMembers,ConnectedResources} from './ConnectedResources'
@@ -49,5 +50,6 @@ export function Settings(){
     </div>
    </Panel>
   </div>
+  {platform&&user?.role==='SUPER_ADMIN'&&<PlatformBackup/>}
  </>
  return <><Heading eyebrow="PREFERÊNCIAS" title="Configurações" description="Contexto do laboratório, equipe e estado das integrações."/><div className="detail-grid"><Panel title={platform?'Plataforma IAkiLab':'Laboratório selecionado'}><dl><dt>Nome</dt><dd>{platform?'IAkiLab':'LabMoura · demonstração'}</dd><dt>Ambiente</dt><dd>Fase 1 · demonstração</dd><dt>Persistência</dt><dd>Sem registros laboratoriais locais</dd><dt>Multi-tenant</dt><dd>laboratoryId preparado nos contratos</dd><dt>Certificado A1</dt><dd>Gerenciado exclusivamente no backend</dd></dl></Panel><Panel title="Integrações e disponibilidade"><div className="integration-list">{[['Login e sessão JWT','Aguardando API'],['Leitura de laudos','Adaptador preparado'],['Salvar rascunhos','Desabilitado'],['Validação e assinatura','Desabilitado'],['Consulta pública segura','Aguardando API'],['Planos e assinaturas','Em desenvolvimento']].map(([name,status])=><div key={name}><span>{name}</span><Badge>{status}</Badge></div>)}</div></Panel></div><Notice>O backend é responsável por autorizar cada operação e isolar os dados por laboratório. A troca de contexto visual não concede acesso a outro tenant.</Notice></>}

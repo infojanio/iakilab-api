@@ -108,3 +108,7 @@ A migration `202612090001_bottle_labels` acrescenta um número sequencial único
 O contrato anterior de `POST /samples/labels` com `ids` continua disponível. O painel pede `detailed: true` para incluir dados da amostra e dos recipientes. A consulta por `bottles` usa o vínculo existente entre ponto, amostra e número. `GET /samples/bottles/:code` resolve o recipiente e `PATCH /samples/bottles/:code` registra finalidade e preservação. As consultas e edições usam o laboratório autorizado.
 
 A impressão avulsa usa A4 com margens de 10 mm. Cada etiqueta tem 90 mm de largura, altura mínima de 60 mm e QR de 20 mm. As dimensões ficam em `iakilab-painel/src/components/sample-labels.css`. Na impressora física do LabMoura, confira escala de 100%, margens da mídia, legibilidade em frasco curvo e leitura do QR pelo leitor usado na recepção.
+
+## Backup local e recuperação isolada
+
+O procedimento de exportação criptografada, extração por túnel/SSH, ensaio de restauração e critérios para mudar o tráfego está em [Backup local e recuperação do IAkiLab](backup-externo.md). O pacote reúne o banco e o volume em uma janela de gravações congeladas. O acervo individual no R2 continua descrito no [guia de acervo](acervo-r2.md).

@@ -1,6 +1,7 @@
 import type { Arrival, BoxReceipt } from './field-operations'
 import type { InspectionDecision } from '../types/report'
-import { request } from './api'
+import type { DocumentArchive } from '../types/document-archive'
+import { request, requestReportPreview } from './api'
 import type { SampleDTO } from '../types/report'
 
 export const sampleOriginLabels = {
@@ -97,7 +98,15 @@ function orderRequest<T>(path: string, laboratoryId?: string, method = 'GET', pa
  })
 }
 
+export type OfficialOrderVersion = { version: number; createdAt: string; archive: DocumentArchive | null }
+const officialPath=(id:string)=>'/'+encodeURIComponent(id)+'/official-pdfs'
+
 export const ordersService = {
+ officialVersions: (id:string,lab?:string) => orderRequest<OfficialOrderVersion[]>(officialPath(id),lab),
+ publishOfficial: (id:string,previous:number,lab?:string) =>
+  orderRequest<{version:number}>(officialPath(id),lab,'POST',{previous}),
+ downloadOfficial: (id:string,version:number,lab?:string) =>
+  requestReportPreview('/service-orders'+officialPath(id)+'/'+version+(lab?'?'+new URLSearchParams({laboratoryId:lab}):'')),
  list: (lab?: string) => orderRequest<ServiceOrderSummary[]>('', lab),
  create: (data: ServiceOrderInput, lab?: string) => orderRequest<ServiceOrder>('', lab, 'POST', data),
  detail: (id: string, lab?: string) => orderRequest<ServiceOrderDetail>('/' + encodeURIComponent(id), lab),

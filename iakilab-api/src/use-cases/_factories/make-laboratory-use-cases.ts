@@ -1,3 +1,4 @@
+import type { OfficialOrderUseCase } from '../service-orders/official-order.js'
 import { makeManageBenchUseCase } from './make-manage-bench-use-case.js'
 import type { BenchRepository } from '../../repositories/prisma/Iprisma/bench-repository.js'
 import type { InventoryRepository } from '../../repositories/prisma/Iprisma/inventory-repository.js'
@@ -68,12 +69,14 @@ export function makeLaboratoryUseCases(
   reports: ReportsRepository,
   storage: LocalPdfStorage,
   orders?: ServiceOrderRepository,
+  officialOrder?: OfficialOrderUseCase,
 ) {
   const pigmentAnalysis = repositories.pigmentAnalysis && makeManagePigmentAnalysisUseCase(auth, repositories.pigmentAnalysis, getLaboratoryProfile)
   return {
     inventory: repositories.inventory && makeManageInventoryUseCase(auth, repositories.inventory),
     analysisWorklists: repositories.analysisWorklists && makeAnalysisWorklistsUseCase(auth, repositories.analysisWorklists),
     orders: orders && {
+      officialOrder,
       bench: repositories.bench && makeManageBenchUseCase(auth, repositories.bench),
       pigmentAnalysis,
       createServiceOrder: makeCreateServiceOrderUseCase(auth, orders),
