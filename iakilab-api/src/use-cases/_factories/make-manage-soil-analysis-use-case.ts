@@ -8,5 +8,5 @@ export function makeManageSoilAnalysisUseCase(
   auth: AuthService, repository: SoilAnalysisRepository, profile: GetLaboratoryProfileUseCase,
 ) {
   return new ManageSoilAnalysisUseCase(auth, repository, profile, analysisPilots().SOIL,
-    process.env.SOIL_ANALYSIS_MASS_METHOD_VALIDATED === 'true')
+    process.env.SOIL_ANALYSIS_MASS_METHOD_VALIDATED === 'true', process.env.SOIL_ANALYSIS_INCLUDE_SODIUM !== 'false')
 }

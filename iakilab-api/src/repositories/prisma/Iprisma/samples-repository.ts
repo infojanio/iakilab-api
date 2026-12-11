@@ -1,3 +1,4 @@
+import type { BottleLabel, BottleReference } from '../bottle-label-data.js'
 import type { SampleArrivalInput } from '../../../lib/field-record-input.js'
 import type { InspectionDecision, Sample } from '@prisma/client'
 
@@ -32,6 +33,10 @@ export interface SamplesRepository {
   listSamples(lab: string): Promise<Sample[]>
   sample(lab: string, id: string): Promise<Sample | null>
   sampleLabels(lab: string, ids: string[]): Promise<SampleLabel[]>
+  detailedSampleLabels?(lab:string,ids:string[]):Promise<(SampleLabel & { details:object; containers:BottleLabel[] })[]>
+  bottleLabels?(lab:string,refs:BottleReference[]):Promise<BottleLabel[]>
+  bottleByCode?(lab:string,number:number):Promise<BottleLabel|null>
+  updateBottleLabel?(lab:string,number:number,metadata:{purpose:string|null;preservation:string|null}):Promise<BottleLabel|null>
   createSample(lab: string, data: CreateSampleData): Promise<Sample | null>
   updateSample(
     lab: string,

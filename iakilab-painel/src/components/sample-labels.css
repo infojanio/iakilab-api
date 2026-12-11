@@ -1,19 +1,42 @@
 .sample-label-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 90mm), 90mm));
+  gap: 4mm;
 }
 
 .sample-label {
+  box-sizing: border-box;
   border: 1px solid #333;
-  padding: 12px;
+  width: 100%;
+  max-width: 90mm;
+  min-height: 60mm;
+  padding: 3mm;
   background: #fff;
   color: #111;
   overflow-wrap: anywhere;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
-
-.sample-label strong { display: block; font-size: 20px; }
-.sample-label p { margin: 4px 0 0; font-size: 13px; }
+.sample-label-header, .sample-label-identifiers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2mm;
+}
+.sample-label-header { padding-bottom: 1.5mm; border-bottom: 1px solid #bbb; font-size: 9pt; text-transform: uppercase; }
+.sample-label-identifiers { margin: 1.5mm 0; }
+.sample-label-identifiers small { display: block; font-size: 8pt; text-transform: uppercase; }
+.sample-label-identifiers strong { display: block; line-height: 1.1; font-size: 17pt; }
+.sample-label p { margin: 1mm 0 0; font-size: 8.5pt; line-height: 1.2; }
+.sample-label-location { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sample-label-code { display: flex; align-items: center; gap: 2mm; margin-top: 1mm; font-size: 10pt; }
+.sample-label-code img { display: block; width: 20mm; height: 20mm; flex: 0 0 20mm; image-rendering: pixelated; }
+.label-selection { display: grid; gap: .65rem; margin-bottom: 1rem; max-height: 35vh; overflow: auto; }
+.label-selection > div { padding: .5rem; border: 1px solid var(--border); border-radius: .3rem; }
+.label-selection summary { margin: .35rem 0; cursor: pointer; }
+.bottle-search, .bottle-lookup-result { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.bottle-search { flex: 1; }
+.bottle-lookup-result { flex-basis: 100%; }
+@page sample-label-sheet { size: A4; margin: 10mm; }
 
 @media print {
   body:has(.sample-label-grid) { background: #fff !important; overflow: visible !important; }
@@ -41,8 +64,14 @@
     box-shadow: none !important;
     backdrop-filter: none !important;
   }
-  .sample-label-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4mm; }
-  .sample-label { break-inside: avoid; padding: 3mm; }
-  .sample-label strong { font-size: 14pt; }
-  .sample-label p { font-size: 10pt; }
+  .sample-label-grid { page: sample-label-sheet; }
+  .sample-label-grid, .order-print-labels .order-label-grid { display: block; font-size: 0; }
+  :is(.sample-label-grid, .order-label-grid) > .sample-label {
+    display: inline-block;
+    vertical-align: top;
+    width: 90mm;
+    margin: 0 4mm 4mm 0;
+    font-size: 9pt;
+  }
+  :is(.sample-label-grid, .order-label-grid) > .sample-label:nth-child(even) { margin-right: 0; }
 }

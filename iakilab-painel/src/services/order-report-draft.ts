@@ -1,4 +1,5 @@
-import { createStructuredDraft, waterCatalog } from '../data/report-templates'
+import type { Projection } from './bench'
+import { createStructuredDraft, soilCatalog, waterCatalog } from '../data/report-templates'
 import type { DraftResult, OrderDraftSource, ParameterDefinition, StructuredReportDraftDTO } from '../types/report-draft'
 import { conditionOptions } from './field-operations'
 import type { SampleDTO } from '../types/report'
@@ -63,12 +64,16 @@ function benchRows(sample:SampleDTO) {
  return [{name:'Registro de bancada',value,unit:''}]
 }
 
+export function isLegacyBenchSummary(row:Pick<DraftResult,'id'|'parameter'>) {
+ return row.id.startsWith('os-bancada-')&&normalize(row.parameter)==='registro de bancada'
+}
+
 export function isCalculationResult(id:string) {
  return id.startsWith('os-calculo-')
 }
 
 export function isSourceResult(id:string) {
- return id.startsWith('os-bancada-') || isCalculationResult(id)
+ return id.startsWith('os-bancada-') || id.startsWith('os-ensaio-') || isCalculationResult(id)
 }
 
 export async function loadOrderDraft(
@@ -107,7 +112,8 @@ export async function loadOrderDraft(
   draft.sampleOriginalIdentification=sample.externalIdentification??''
   draft.sampleType=sample.type
   draft.sampleOrigin=sample.collectionPoint||visit?.location||point?.location||sample.origin||''
-  draft.sampleMunicipality=visit?.locality||point?.locality||''
+  draft.sampleLocality=visit?.locality||point?.locality||''
+  draft.sampleMunicipality=''
   draft.collectionDate=day(sample.collectedAt)
   draft.collectionTime=time(visit?.collectedAt??sample.collectedAt)
   draft.arrivalTime=time(sample.receivedAt)
@@ -121,7 +127,7 @@ export async function loadOrderDraft(
      assayDate:day(row.measuredAt),method:'',reference:'',group:'PHYSICOCHEMICAL' as const,
     }]:[]))
   const occurrences=new Map<string,number>()
-  draft.waterResults=benchRows(sample).map(({name,value,unit})=>{
+  draft.waterResults=benchRows(sample).filter(row=>row.name!=='Registro de bancada').map(({name,value,unit})=>{
    const key=sourceKey(name,unit)
    const index=occurrences.get(key)??0
    occurrences.set(key,index+1)
@@ -160,10 +166,7 @@ export async function loadOrderDraft(
    }))
    const names=new Set(official.map(row=>normalize(row.parameter)))
    const bench=draft.waterResults.filter(row=>row.result.trim()&&!names.has(normalize(row.parameter)))
-   draft.waterResults=[...official,...(bench.length>298?[{
-    ...bench[0],id:sourceKey('Registro de bancada','')+'-0',parameter:'Registro de bancada',
-    result:source.bench[sample.id],unit:'',group:'PHYSICOCHEMICAL' as const,
-   }]:bench)]
+   draft.waterResults=[...official,...bench.slice(0,298)]
   } else {
    const official=new Map<string,ParameterDefinition>()
    draft.soilSamples=draft.soilSamples.map(row=>{
@@ -190,21 +193,64 @@ export async function loadOrderDraft(
 }
 
 export function refreshOrderDraft(data:StructuredReportDraftDTO,fresh:StructuredReportDraftDTO):StructuredReportDraftDTO {
- const next={...data,orderSource:fresh.orderSource,receiptRemarks:fresh.receiptRemarks,fieldResults:fresh.fieldResults}
+ const orderSource=fresh.orderSource&&{
+  ...fresh.orderSource,
+  ...(data.orderSource?.soilAnalysisRequired&&{soilAnalysisRequired:true as const}),
+  ...(data.orderSource?.assays&&{assays:data.orderSource.assays}),
+ }
+ const next={...data,orderSource,receiptRemarks:fresh.receiptRemarks,fieldResults:fresh.fieldResults}
  if(data.reportKind==='WATER') {
   next.waterResults=[...fresh.waterResults.map(row=>{
    const byName=data.waterResults.filter(item=>isSourceResult(item.id)&&normalize(item.parameter)===normalize(row.parameter))
    const previous=data.waterResults.find(item=>item.id===row.id)??(byName.length===1?byName[0]:undefined)
    return previous?{...row,method:isCalculationResult(row.id)?row.method:previous.method,reference:previous.reference,assayDate:previous.assayDate}:row
-  }),...data.waterResults.filter(row=>!isSourceResult(row.id))]
+  }),...data.waterResults.filter(row=>(!isSourceResult(row.id)||row.id.startsWith('os-ensaio-')))]
  }else{
-  next.soilParameters=[...fresh.soilParameters,...data.soilParameters.filter(row=>!isSourceResult(row.id))]
+  next.soilParameters=[...fresh.soilParameters,...data.soilParameters.filter(row=>(!isSourceResult(row.id)||row.id.startsWith('os-ensaio-')))]
   next.soilSamples=data.soilSamples.map(sample=>({...sample,results:{
-   ...Object.fromEntries(Object.entries(sample.results).filter(([id])=>!isSourceResult(id))),
+   ...Object.fromEntries(Object.entries(sample.results).filter(([id])=>(!isSourceResult(id)||id.startsWith('os-ensaio-')))),
    ...fresh.soilSamples.find(row=>row.id===sample.id)?.results,
   }}))
  }
  return next
+}
+
+function soilParameterKey(row: ParameterDefinition) {
+ const label=normalize(row.parameter).replace(/\s+/g,'')
+ const aliases:Record<string,string> = {
+  somadebases:'sb', 'saturacaodebases':'v', 'v%':'v',
+  saturacaoporaluminio:'m', 'm%':'m',
+ }
+ return (aliases[label]??label)+'|'+normalize(row.unit)
+}
+
+type DraftDifference={sample:string;parameter:string;unit:string;previous:string;value:string;
+ method?:string;reference?:string;assayDate?:string;origin?:DraftResult['origin']}
+
+export function prepareApprovedSoilDraft(current:StructuredReportDraftDTO,fresh:StructuredReportDraftDTO) {
+ const next=refreshOrderDraft(current,fresh)
+ const approved=next.soilParameters.filter(row=>isCalculationResult(row.id))
+ const approvedKeys=new Set(approved.map(soilParameterKey))
+ const replaceable=next.soilParameters.filter(row=>!isCalculationResult(row.id)&&!row.id.startsWith('os-ensaio-')&&approvedKeys.has(soilParameterKey(row)))
+ const replaceIds=new Set(replaceable.map(row=>row.id))
+ const differences:DraftDifference[]=next.soilSamples.flatMap(sample=>{
+  const before=current.soilSamples.find(row=>row.id===sample.id)
+  return approved.flatMap(parameter=>{
+   const value=sample.results[parameter.id]
+   if(value===undefined)return []
+   const previous=current.soilParameters.filter(row=>soilParameterKey(row)===soilParameterKey(parameter))
+    .flatMap(row=>before?.results[row.id]?.trim()?[before.results[row.id]]:[])
+   if(previous.length===1&&previous[0]===value)return []
+   return [{ sample:sample.analyticalCode, parameter:parameter.parameter, unit:parameter.unit,
+    previous:previous.join(' · '), value }]
+  })
+ })
+ const draft={...next,soilParameters:next.soilParameters.filter(row=>!replaceIds.has(row.id)),
+  soilSamples:next.soilSamples.map(row=>({...row,results:Object.fromEntries(
+   Object.entries(row.results).filter(([id])=>!replaceIds.has(id)),
+  )})),
+ }
+ return {draft,differences}
 }
 
 export function missingOrderReportFields(data:StructuredReportDraftDTO) {
@@ -223,4 +269,79 @@ export function missingOrderReportFields(data:StructuredReportDraftDTO) {
   }
  }
  return missing
+}
+
+export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Projection[]) {
+ const source=current.orderSource
+ if(!source||!groups.length)throw new Error('Atribua pelo menos um ensaio e aprove a ficha na bancada.')
+ const pending=groups.filter(group=>!group.approved)
+ if(pending.length)throw new Error('Fichas aguardando aprovação: '+pending.map(group=>
+  (group.sampleIdentification??group.sampleId)+' · '+(group.pendingParameters??[]).join(', ')).join('; '))
+ const soil=current.reportKind==='SOIL'
+ const definitions=soil?current.soilParameters:current.waterResults
+ const official=new Map<string,Projection['rows'][number]>()
+ const sampleResults=new Map<string,string>()
+ for(const group of groups)for(const row of group.rows) {
+  const existing=official.get(row.id)
+  if(existing&&(existing.parameter!==row.parameter||existing.unit!==row.unit||existing.method!==row.method))
+   throw new Error('Apresentações incompatíveis para '+row.parameter+'. Confira as versões das fichas.')
+  const sampleKey=group.sampleId+':'+row.id
+  if(sampleResults.has(sampleKey)&&sampleResults.get(sampleKey)!==row.result)
+   throw new Error('Resultados concorrentes para '+row.parameter+' · '+(group.sampleIdentification??group.sampleId)+'. Confira as fichas aprovadas.')
+  official.set(row.id,row)
+  sampleResults.set(sampleKey,row.result)
+ }
+ const key=(row:Pick<ParameterDefinition,'id'|'parameter'|'unit'>)=>{
+  const label=normalize(row.parameter)
+  if(soil) {
+   const id=row.id.replace(/^os-ensaio-solo-/,'')
+   if(/^soil-\d+$/.test(id))return id+'|'+normalize(row.unit)
+   const byLabel=soilCatalog.find(item=>normalize(item.parameter)===label&&normalize(item.unit)===normalize(row.unit))
+   return (byLabel?.id??label)+'|'+normalize(row.unit)
+  }
+  const aliases:Record<string,string>={'cloro livre':'cloro residual livre','cloro total':'cloro residual total',
+   'temperatura':'temperatura da agua','condutividade eletrica':'condutividade'}
+  return aliases[label]??label
+ }
+ const methodKeys=new Set([...official.values()].map(key))
+ const replaced=new Map(definitions.filter(row=>!row.id.startsWith('os-ensaio-')&&!isCalculationResult(row.id)&&methodKeys.has(key(row)))
+  .map(row=>[row.id,key(row)]))
+ const applicable=new Map(source.sampleIds.map(id=>[id,new Set(groups.filter(group=>group.sampleId===id).flatMap(group=>group.rows.map(key)))]))
+ const differences:DraftDifference[]=groups.flatMap(group=>group.rows.map(row=>{
+  const sample=current.soilSamples.find(sample=>sample.id===group.sampleId)
+  const previous=definitions.filter(item=>item.id===row.id||replaced.has(item.id)&&key(item)===key(row))
+   .map(item=>soil?sample?.results[item.id]:(item as DraftResult).result).filter(Boolean).join(' · ')
+  return {sample:sample?.analyticalCode||current.sampleCode||group.sampleId,parameter:row.parameter,unit:row.unit,previous,value:row.result,method:row.method,reference:row.reference,assayDate:row.assayDate,origin:row.origin}
+ }).filter(row=>!soil||row.previous!==row.value))
+ const keep=(id:string)=>!id.startsWith('os-ensaio-')&&!replaced.has(id)
+ const orderSource={...source,assays:Object.fromEntries(groups.map(({assayId,sampleId,methodId,methodVersion,revision})=>
+  [assayId,{sampleId,methodId,methodVersion,revision}]))}
+ const draft:StructuredReportDraftDTO={...current,orderSource}
+ if (soil) {
+  const ordered=[...official.values()]
+  if(ordered.some(row=>row.id.startsWith('os-ensaio-solo-'))){
+   const indicatorOrder=[13,7,7.1,17,16,19,20,22,21,4,18]
+   const ranks=(id:string)=>{
+    const primary=/^os-ensaio-solo-soil-(\d+)$/.exec(id)
+    const derived=/-index(\d+)$/.exec(id)
+    return primary?Number(primary[1]):derived?indicatorOrder[Number(derived[1])]??100:100
+   }
+   ordered.sort((a,b)=>ranks(a.id)-ranks(b.id))
+  }
+  draft.soilSamples=current.soilSamples.map(sample=>({...sample,results:{
+   ...Object.fromEntries(Object.entries(sample.results).filter(([id])=>
+    !id.startsWith('os-ensaio-')&&!current.soilParameters.some(row=>row.id===id&&isLegacyBenchSummary(row))&&!applicable.get(sample.id)?.has(replaced.get(id)??''))),
+   ...Object.fromEntries(groups.filter(group=>group.sampleId===sample.id).flatMap(group=>group.rows.map(row=>[row.id,row.result]))),
+  }}))
+  draft.soilParameters=[...current.soilParameters.filter(row=>!isLegacyBenchSummary(row)&&(keep(row.id)||
+   replaced.has(row.id)&&draft.soilSamples.some(sample=>Object.hasOwn(sample.results,row.id)))),
+   ...ordered.map(row=>({
+    id:row.id,parameter:row.parameter,unit:row.unit,method:row.method,reference:'',group:'SOIL' as const,
+   }))]
+ } else {
+  draft.waterResults=[...current.waterResults.filter(row=>keep(row.id)&&!isLegacyBenchSummary(row)),...[...official.values()].sort((a,b)=>Number(Boolean(b.parameterKey))-Number(Boolean(a.parameterKey))).map(row=>({
+   ...row,reference:row.reference??'',group:row.group==='BACTERIOLOGICAL'?'BACTERIOLOGICAL' as const:'PHYSICOCHEMICAL' as const,
+  }))]
+ }
+ return {draft,differences}
 }

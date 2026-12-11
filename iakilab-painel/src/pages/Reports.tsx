@@ -1,3 +1,4 @@
+import { benchService } from '../services/bench'
 import { ordersService } from '../services/service-orders'
 import {useEffect,useRef,useState} from 'react'
 import {Link,useLocation,useParams,useSearchParams} from 'react-router-dom'
@@ -86,7 +87,37 @@ const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=
  const needsCorrectedPdf=Boolean(report?.rectifiesId&&report.reportKind==='PDF_UPLOAD'&&!report.originalPdfUrl)
  const needsOrderLink=Boolean(intendedOrder&&report&&!report.serviceOrderId)
  const orderSource=report?.draftData?.orderSource
- const benchPending=orderSource?.sampleIds.some(sampleId=>!orderSource.bench[sampleId]?.trim()&&!orderSource.calculations?.[sampleId])??false
+ const soilSource=report?.reportKind==='SOIL'&&report.status!=='ASSINADO'&&orderSource?.calculations ? orderSource : undefined
+ const [soilFreshness,setSoilFreshness]=useState<'checking'|'current'|'stale'|'unavailable'>('checking')
+ useEffect(()=>{
+  if(!soilSource)return
+  let active=true
+  setSoilFreshness('checking')
+  ordersService.detail(soilSource.orderId,user?.laboratoryId).then(order=>{
+   if(!active)return
+   const current=soilSource.sampleIds.every(id=>order.samples.some(sample=>
+    sample.id===id&&sample.approvedCalculation?.version===soilSource.calculations?.[id]))
+   setSoilFreshness(current?'current':'stale')
+  }).catch(()=>{if(active)setSoilFreshness('unavailable')})
+  return()=>{active=false}
+ },[soilSource,user?.laboratoryId,reload])
+ const reportMethodSource=!demo&&report?.status!=='ASSINADO'?orderSource:undefined
+ const [methodStale,setMethodStale]=useState(false)
+ useEffect(()=>{
+  setMethodStale(false)
+  if(!reportMethodSource)return
+  let active=true
+  benchService(user?.laboratoryId).projection(reportMethodSource.orderId,reportMethodSource.sampleIds).then(rows=>{
+   const pins=reportMethodSource.assays??{}
+   if(active)setMethodStale(rows.length!==Object.keys(pins).length||rows.some(row=>
+    !row.approved||pins[row.assayId]?.revision!==row.revision))
+  }).catch(()=>{})
+  return()=>{active=false}
+ },[reportMethodSource,user?.laboratoryId,reload])
+ const methodSamples=new Set(Object.values(orderSource?.assays??{}).map(pin=>pin.sampleId))
+ const soilApprovalPending=report?.reportKind==='SOIL'&&Boolean(orderSource?.soilAnalysisRequired&&!orderSource.calculations&&!orderSource.sampleIds.every(id=>methodSamples.has(id)))
+ const soilStale=methodStale||Boolean(soilSource&&soilFreshness==='stale')
+ const benchPending=orderSource?.sampleIds.some(sampleId=>!orderSource.bench[sampleId]?.trim()&&!orderSource.calculations?.[sampleId]&&!methodSamples.has(sampleId))??false
  const orderPath=(report?.serviceOrderId||intendedOrder)?base+'/service-orders/'+(report?.serviceOrderId||intendedOrder)+'#proxima-acao':undefined
  const canPreview = report?.status !== 'ASSINADO' && (report?.reportKind === 'WATER' || report?.reportKind === 'SOIL')
 return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
@@ -97,13 +128,21 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
    onSaved={()=>{setFeedback('PDF corrigido anexado ao rascunho.');setReload(value=>value+1)}}/>}
  {!demo&&report?.serviceOrderId&&(orderSource?<Panel title={'Origem · OS '+(report.draftData?.orderReference??'')}>
   {orderPath&&<Link to={orderPath}>Abrir ordem de serviço</Link>}
+  {orderSource.assays&&<ul aria-label="Ensaios usados no laudo">
+   {Object.entries(orderSource.assays).map(([id,pin])=><li key={id}>
+    {report.draftData?.soilSamples?.find(sample=>sample.id===pin.sampleId)?.analyticalCode||report.draftData?.sampleCode} · método v{pin.methodVersion} · revisão {pin.revision}
+   </li>)}
+  </ul>}
   {orderSource.calculations&&<ul aria-label="Fichas de cálculo usadas no laudo">
    {Object.entries(orderSource.calculations).map(([id,version])=><li key={id}>
     {report.draftData?.soilSamples?.find(sample=>sample.id===id)?.analyticalCode || report.draftData?.sampleCode || 'Amostra'} · ficha de cálculo v{version}
    </li>)}
   </ul>}
   {report.draftData?.receiptRemarks&&<p style={{whiteSpace:'pre-wrap'}}>Ressalvas de recebimento: {report.draftData.receiptRemarks}</p>}
-  {report.status==='RASCUNHO'&&benchPending&&<p role="status">Há resultados de bancada pendentes. Após registrá-los, atualize os dados da origem na edição do rascunho.</p>}
+  {soilApprovalPending&&<p role="status">Aplique ao rascunho as fichas de solo aprovadas para enviar à revisão.</p>}
+  {soilStale&&<p role="alert">Uma análise foi revisada. Aplique as fichas atuais e confira o laudo novamente antes da validação ou emissão.</p>}
+  {soilSource&&soilFreshness==='unavailable'&&<p role="status">Não foi possível consultar a versão atual das fichas.</p>}
+  {report.status==='RASCUNHO'&&benchPending&&!soilApprovalPending&&<p role="status">Há resultados de bancada pendentes. Após registrá-los, atualize os dados da origem na edição do rascunho.</p>}
  </Panel>:<OrderInspectionNotes key={report.serviceOrderId} orderId={report.serviceOrderId} base={base} laboratoryId={user?.laboratoryId}/>)}
  {actionError&&<p className="error" role="alert">{actionError}</p>}
  {!actionError&&!demo&&report?.status==='VALIDADO'&&report.signatureStatus==='FAILED'&&
@@ -120,13 +159,15 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
   {needsOrderLink&&<button className="button primary" disabled={pending} onClick={()=>void attachToOrder()}>Vincular laudo à OS</button>}
   {report.status==='RASCUNHO'&&<>
    {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'+(intendedOrder?'?'+new URLSearchParams({os:intendedOrder}):'')}>Editar rascunho</Link>}
-   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf||benchPending} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
+   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf||benchPending||soilApprovalPending||soilStale} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
   </>}
   {report.status==='AGUARDANDO_VALIDACAO'&&user.role==='ADMIN'&&<>
    <button className="button" disabled={pending} onClick={()=>setReturning(true)}>Devolver para ajustes</button>
-   <button className="button primary" disabled={pending} onClick={()=>void transition('validate')}>Validar laudo</button>
+   <button className="button primary" disabled={pending||soilStale} onClick={()=>void transition('validate')}>Validar laudo</button>
   </>}
-  {report.status==='VALIDADO'&&user.role==='ADMIN'&&signer&&(signer.status==='VALID'||signer.status==='EXPIRING_SOON')&&
+  {report.status==='VALIDADO'&&user.role==='ADMIN'&&soilStale&&
+   <button className="button primary" disabled={pending} onClick={()=>setReturning(true)}>Reabrir para atualizar os cálculos</button>}
+  {report.status==='VALIDADO'&&user.role==='ADMIN'&&!soilStale&&signer&&(signer.status==='VALID'||signer.status==='EXPIRING_SOON')&&
    <button className="button primary" disabled={pending} onClick={()=>setConfirmIssue(true)}>
     {report.signatureStatus==='FAILED'?'Tentar emissão novamente':'Emitir e assinar'}
    </button>}

@@ -22,8 +22,10 @@ export const pigmentEntries = z.object({
 export type PigmentEntries = z.infer<typeof pigmentEntries>
 const readingNames = ['before664', 'before750', 'after665', 'after750'] as const
 
-export function calculatePigments(entries: PigmentEntries, mode: 'operational' | 'spreadsheet' = 'operational') {
-  const method = pigmentMethod
+type PigmentProfile = { [K in keyof typeof pigmentMethod]: string }
+
+export function calculatePigments(entries: PigmentEntries, mode: 'operational' | 'spreadsheet' = 'operational',
+  method: PigmentProfile = pigmentMethod, decimals = 2) {
   const volume = entries.volumeMl == null ? null : new Decimal(entries.volumeMl)
   if (volume?.lte(0)) throw new AppError(422, 'PIGMENT_VOLUME_POSITIVE')
   if (mode === 'spreadsheet' && entries.dilution) throw new AppError(422, 'PIGMENT_SPREADSHEET_ORIGINAL_ONLY')
@@ -69,7 +71,7 @@ export function calculatePigments(entries: PigmentEntries, mode: 'operational' |
     const reportable = raw && (forceZero ? new Decimal(0) : Decimal.max(0, raw))
     return {
       raw: raw?.toString() ?? null, reportable: reportable?.toString() ?? null,
-      display: reportable?.toFixed(2).replace('.', ',') ?? null, unit: 'µg/L',
+      display: reportable?.toFixed(decimals).replace('.', ',') ?? null, unit: 'µg/L',
     }
   }
   return {

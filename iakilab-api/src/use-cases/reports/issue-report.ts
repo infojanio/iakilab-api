@@ -65,7 +65,7 @@ export class IssueReportUseCase {
       const originalBytes =
         original &&
         (await this.storage.read(original.storageKey, original.sha256, original.byteLength))
-      const prepared = await renderReportPdf(report, laboratory.name, verifyAt, originalBytes)
+      const prepared = await renderReportPdf(report, laboratory, verifyAt, originalBytes)
       const signed = await setup.signer.signAndVerify(
         prepared,
         'Laudo emitido por ' + laboratory.name,
@@ -81,7 +81,12 @@ export class IssueReportUseCase {
     let completed
     try {
       completed = await this.issuance.complete(claim, code, metadata)
-    } catch {
+    } catch (error) {
+      if (error instanceof AppError && ['REPORT_SOIL_ANALYSIS_CHANGED', 'REPORT_SOIL_APPROVAL_REQUIRED', 'REPORT_BENCH_CHANGED'].includes(error.code)) {
+        await discard().catch(() => undefined)
+        await this.issuance.fail(claim, error.code)
+        throw error
+      }
       // A database transport error can leave commit outcome unknown. Keep the bytes in that case.
       const current = await this.issuance
         .fail(claim, 'REPORT_PUBLICATION_FAILED')

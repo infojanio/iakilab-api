@@ -10,7 +10,7 @@ export type DeviceEvent = {
   certificate?: string; nextAt?: string; adjustment?: string; result?: 'APPROVED' | 'FAILED'; adjustmentId?: string
   readings?: (Reading & { reference?: string })[]; stock?: Material[]
   calibrationType?: string; provider?: string; uncertainty?: string; criterion?: string; outcome?: string; conformity?: string
-  reason?: string; before?: string; after?: string; followUp?: string
+  reason?: string; before?: string; after?: string; followUp?: string; functionalCheck?: true
   maintenanceType?: string; completedAt?: string; parts?: string; cost?: string; documentType?: string
   author: { name: string }
  }

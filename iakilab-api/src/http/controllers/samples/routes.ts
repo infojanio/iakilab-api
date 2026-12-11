@@ -12,7 +12,7 @@ import { archiveSample } from './archive-sample.js'
 import { inspectSample } from './inspect-sample.js'
 import { saveSampleAnalysis } from './save-sample-analysis.js'
 import { startSampleAnalysis } from './start-sample-analysis.js'
-import { printLabels } from './print-labels.js'
+import { bottleLabel, printLabels } from './print-labels.js'
 
 export async function samplesRoutes(
   app: FastifyInstance,
@@ -24,6 +24,8 @@ export async function samplesRoutes(
   app.get('/samples/:id', secure, getSample(service.getSample))
   app.post('/samples', secure, createSample(service.createSample))
   app.post('/samples/labels', secure, printLabels(service.printLabels))
+  app.get('/samples/bottles/:code', secure, bottleLabel(service.printLabels))
+  app.patch('/samples/bottles/:code', secure, bottleLabel(service.printLabels,true))
   app.post('/samples/:id/inspection', secure, inspectSample(service.inspectSample))
   app.post('/samples/:id/analysis/start', secure, startSampleAnalysis(service.startSampleAnalysis))
   app.post('/samples/:id/analysis/result', secure, saveSampleAnalysis(service.saveSampleAnalysis))

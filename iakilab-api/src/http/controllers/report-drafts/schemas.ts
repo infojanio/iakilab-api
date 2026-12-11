@@ -28,6 +28,10 @@ export const draft = z
       sampleIds: z.array(z.uuid()).min(1).max(100).refine(ids => new Set(ids).size === ids.length),
       bench: z.record(z.uuid(),text),
       calculations: z.record(z.uuid(), z.number().int().positive()).optional(),
+      assays: z.record(z.uuid(),z.object({
+        sampleId:z.uuid(),methodId:z.uuid(),methodVersion:z.number().int().positive(),revision:z.number().int().positive(),
+      }).strict()).optional(),
+      soilAnalysisRequired: z.literal(true).optional(),
     }).strict().optional(),
     customerName: required,
     waterResults: z
@@ -35,6 +39,10 @@ export const draft = z
         result.extend({
           result: text,
           assayDate: z.union([z.literal(''), z.iso.date()]),
+          parameterKey: z.string().max(40).optional(),
+          origin: z.enum(['INSTRUMENT','FIELD','WORKSHEET','BENCH']).optional(),
+          sourceId: z.string().max(60).optional(),
+          disposition: z.string().max(500).optional(),
         }),
       )
       .max(300)
@@ -76,6 +84,7 @@ export const draft = z
     resultSentDate: text.optional(),
     issuedDate: text.optional(),
     sampleMunicipality: text.optional(),
+    sampleLocality: text.optional(),
     latitude: text.optional(),
     longitude: text.optional(),
     arrivalTime: text.optional(),

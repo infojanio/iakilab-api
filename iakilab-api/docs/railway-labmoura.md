@@ -51,3 +51,60 @@ Na imagem da API, use o importador compilado com os arquivos da cópia de homolo
 node build/scripts/import-legacy-reports.js /caminho/manifesto.json --check
 node build/scripts/import-legacy-reports.js /caminho/manifesto.json --apply
 ```
+
+## Homologação da análise de solo
+
+A migration aditiva `202612080005_soil_analysis_review_history` acrescenta o histórico de revisão. Antes de habilitar o piloto no ambiente isolado, aplique as migrations pelo comando de pré-implantação e selecione somente o UUID do laboratório de homologação em `SOIL_ANALYSIS_PILOT_LAB_ID`. A emissão de teste usa A1 sintético.
+
+| Regra proposta | Conferência da responsável técnica |
+|---|---|
+| A versão inclui Na na SB por padrão. `SOIL_ANALYSIS_INCLUDE_SODIUM=false` seleciona a variante sem Na. | Confirmar a inclusão de Na para o método do LabMoura. |
+| Entradas em cmolc/dm³. Com `SOIL_ANALYSIS_MASS_METHOD_VALIDATED=true`, K e Na em mg/dm³ são divididos por 391 e 230, respectivamente. | Validar unidades de origem e fatores antes de habilitar a conversão. As células D15 a D23 da planilha usam os valores diretamente, embora o rótulo das entradas seja mg/cm³. Solicitar correção explícita da unidade quando esse rótulo aparecer. |
+| A memória mantém os decimais intermediários e arredonda a apresentação para duas casas, com empates para cima. Ca/Mg é uma razão sem unidade. | Aprovar precisão, arredondamento, apresentação e critérios para resultados qualificados. O perfil atual preserva o qualificador e bloqueia somente os cálculos dependentes. |
+
+Na amostra histórica 250143, Ca = 2,70, Mg = 1,70 e K = 0,214 cmolc/dm³, com Na = 4 mg/dm³. Com Na convertido e incluído, a SB calculada é aproximadamente 4,63 cmolc/dm³. O PDF traz 8,61. O campo impresso “CTC/Efetiva” de 11,74 resulta da soma da SB impressa com a acidez potencial de 3,13. Essa operação corresponde à CTC a pH 7 (T). A CTC efetiva (t) soma Al à SB. O PDF histórico permanece com seus bytes originais.
+
+Na homologação, abra uma OS fictícia com duas amostras de solo. Registre a inspeção, incluindo uma ressalva, salve e envie as análises para revisão. Exercite a devolução com motivo e a aprovação técnica. Em um laudo de solo vinculado à OS encerrada, confira as diferenças da aplicação, a versão por amostra e as duas colunas no PDF. Revise uma das análises depois da aprovação e verifique se o rascunho exige nova conferência. Emita com A1 sintético, verifique o PDF baixado e compare o SHA-256 de um PDF histórico antes e depois do ensaio.
+
+Para repetir localmente com Node 22 ou superior, configure `DATABASE_URL` para o PostgreSQL local exclusivo `iakilab_test`. Em `iakilab-api/`, execute:
+
+```sh
+npm run db:generate
+npm run db:validate
+npx prisma migrate deploy
+npm run typecheck
+npm run build
+export TEST_A1_DIRECTORY="$(mktemp -d /tmp/iakilab-a1.XXXXXX)"
+export TEST_A1_PYTHON="$PWD/.venv/bin/python"
+"$TEST_A1_PYTHON" tests/create-a1-fixtures.py "$TEST_A1_DIRECTORY"
+RUN_POSTGRES_TESTS=true npm test -- --maxWorkers=1 --minWorkers=1
+```
+
+Use um ambiente Python com as dependências do assinador para gerar os certificados sintéticos. Em `iakilab-painel/`, rode `npm run build` e `npm test`.
+
+## Fichas de bancada por método
+
+A etapa **Ensaios e fichas de bancada** no detalhe da OS abre o catálogo e a grade. Os modelos disponíveis são leitura direta em água, fertilidade em solo e clorofila a e feofitina a em água. Cada laboratório cria suas próprias versões a partir dos modelos. Analistas podem configurar rascunhos, registrar fichas e enviá-las à revisão. A aprovação e o arquivamento de versões, assim como a aprovação e a devolução de fichas, usam a permissão administrativa do laboratório já aplicada às fichas de solo. A ativação de uma nova versão exige um caso de referência com valores esperados conferidos pela responsável técnica.
+
+A migration `202612080006_method_bench` cria `BenchMethod`, `BenchAssay` e `BenchRecord`. A versão do método fica fixada por atribuição. Cada lançamento e decisão acrescenta uma revisão com o estado, o autor, a data e a memória. O arquivamento restringe novas atribuições e mantém as existentes disponíveis. Os registros de solo e pigmentos anteriores continuam acessíveis pelos fluxos existentes.
+
+- `GET /bench?laboratoryId=<uuid>&orderId=<uuid>` retorna modelos, versões próprias e fichas da OS. `orderId` é opcional.
+- `POST /bench?laboratoryId=<uuid>` recebe `action`, com operações de catálogo (`create`, `configure`, `simulate`, `submit`, `approve`, `archive`) e de OS (`assign`, `preview`, `save`, `review`, `projection`). Simulações têm resposta identificada e ficam fora da projeção do laudo.
+- A grade envia `assayId`, `sampleId` e a revisão esperada. Erros por campo voltam sem gravar o lote. Depois da conferência da colagem, a posição visual das colunas deixa de interferir no mapeamento.
+- No rascunho vinculado à OS encerrada, **Aplicar ensaios aprovados** importa o resultado por amostra e registra o ensaio, a revisão e a versão do método. Alterações posteriores exigem outra aplicação e conferência. O backend valida a procedência e os valores na gravação, na revisão e na emissão.
+
+Na leitura direta, confirme a lista de parâmetros, referências, unidades e casas decimais. Os qualificadores permanecem no resultado apresentado. Em fertilidade, valide as conversões de K e Na, a inclusão de Na na SB, as proporções com T e o tratamento de resultados qualificados. O caso histórico 250143 está descrito na seção anterior.
+
+Para pigmentos, confirme os coeficientes 26,7 e 1,7, as correções a 750 nm, a conversão de mL para L, a faixa de absorbância, o volume de extrato, o caminho óptico e as regras de apresentação dos negativos. O modelo registra as leituras efetivamente usadas. O fator 1 indica leitura sem diluição. Fatores maiores representam diluição já realizada, informada pelo analista. A memória separa o alerta desse fator e conserva os resultados brutos. O laudo 796/2026 se refere a outra amostra e precisa ser substituído como referência por um laudo que reporte pigmentos.
+
+Em homologação, aplique a migration pelo comando de pré-implantação e use dois laboratórios fictícios. Clone e aprove versões com precisões distintas. Na OS de água, atribua leitura direta e pigmentos. Na OS de solo, cole uma grade com duas amostras, confira o mapeamento, inverta as colunas e salve. Aprove cada ficha, aplique ao rascunho e confira os valores no PDF. Salve uma nova revisão depois da aprovação para exercitar a exigência de revalidação. Para a emissão e retificação de teste, use A1 sintético e compare os bytes do PDF anterior.
+
+Para a verificação local, use o banco `iakilab_test` e os comandos da seção anterior. O teste `tests/method-bench.test.ts` cobre cálculo, isolamento, armazenamento atômico e atualização do laudo por revisão.
+
+## Etiquetas de amostras e frascos
+
+A migration `202612090001_bottle_labels` acrescenta um número sequencial único aos frascos persistidos, com preenchimento dos registros existentes. O formato impresso é `F-000001`. O QR contém somente esse código. Digite ou leia o código no campo de busca de Amostras e confirme com Enter para localizar o recipiente no laboratório ativo. A identificação anterior por código da amostra continua disponível. Frascos antigos representados apenas por quantidade permanecem com etiqueta legada.
+
+O contrato anterior de `POST /samples/labels` com `ids` continua disponível. O painel pede `detailed: true` para incluir dados da amostra e dos recipientes. A consulta por `bottles` usa o vínculo existente entre ponto, amostra e número. `GET /samples/bottles/:code` resolve o recipiente e `PATCH /samples/bottles/:code` registra finalidade e preservação. As consultas e edições usam o laboratório autorizado.
+
+A impressão avulsa usa A4 com margens de 10 mm. Cada etiqueta tem 90 mm de largura, altura mínima de 60 mm e QR de 20 mm. As dimensões ficam em `iakilab-painel/src/components/sample-labels.css`. Na impressora física do LabMoura, confira escala de 100%, margens da mídia, legibilidade em frasco curvo e leitura do QR pelo leitor usado na recepção.

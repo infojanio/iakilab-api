@@ -6,7 +6,7 @@ export type ServiceOrderData = Partial<Pick<
   ServiceOrder, 'number' | 'clientId' | 'internalUnit' | 'requestedService' | 'sampleOrigin' | 'deliveryDueDate'
 >>
 
-export type LinkedOrderReport = Pick<Report, 'id' | 'identification' | 'stage'> & {
+export type LinkedOrderReport = Pick<Report, 'id' | 'identification' | 'stage'> & Partial<Pick<Report,'kind'>> & {
   versions: Pick<ReportVersion, 'signatureStatus'>[]
   draftData?: Report['draftData']
   events?: { action: string; reason: string | null }[]
@@ -34,7 +34,7 @@ type OrderCollectionRoute = {
 export type ServiceOrderDetail = Omit<ServiceOrderSummary, 'samples' | 'client'> & {
   client: (Pick<Client, 'id' | 'name'> & Partial<Pick<Client, 'document' | 'email' | 'phone' | 'address'>>) | null
   laboratory?: Pick<Laboratory, 'name' | 'slug' | 'document' | 'phone' | 'street' | 'city' | 'postalCode' | 'avatarUrl'>
-  samples: (Sample & { soilAnalyses?: Pick<SoilAnalysis, 'kind' | 'stage' | 'calculation' | 'version'>[]; collectionBottles: {
+  samples: (Sample & { benchAssays?: {id:string;method?:{definition:unknown};records:{stage:string}[]}[]; soilAnalyses?: Pick<SoilAnalysis, 'kind' | 'stage' | 'calculation' | 'version' | 'revision'>[]; collectionBottles: {
     collected: boolean
     stop: Pick<CollectionStop, 'id' | 'location' | 'locality' | 'outcome'> & {route:OrderCollectionRoute}
   }[]; collectionStops: (Pick<CollectionStop, 'id' | 'location' | 'locality' | 'outcome'> & {route:OrderCollectionRoute})[]})[]

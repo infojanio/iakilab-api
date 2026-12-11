@@ -1,3 +1,4 @@
+import { PrismaBenchRepository } from '../../repositories/prisma/prisma-bench-repository.js'
 import { PrismaInventoryRepository } from '../../repositories/prisma/prisma-inventory-repository.js'
 import { PrismaAnalysisWorklistRepository } from '../../repositories/prisma/prisma-analysis-worklist-repository.js'
 import { PrismaSoilAnalysisRepository } from '../../repositories/prisma/prisma-soil-analysis-repository.js'
@@ -81,9 +82,10 @@ export async function makeServices(config: Config) {
         clients: new PrismaClientsRepository(prisma),
         samples: new PrismaSamplesRepository(prisma),
         soilAnalysis: new PrismaSoilAnalysisRepository(prisma),
+        bench: new PrismaBenchRepository(prisma),
         pigmentAnalysis: new PrismaSoilAnalysisRepository(prisma, 'PIGMENTS'),
         dashboard: new PrismaDashboardRepository(prisma),
-        drafts: new PrismaReportDraftsRepository(prisma),
+        drafts: new PrismaReportDraftsRepository(prisma, process.env.SOIL_ANALYSIS_PILOT_LAB_ID),
       },
       reports,
       storage,

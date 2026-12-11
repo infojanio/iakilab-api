@@ -71,6 +71,7 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  benchMethods BenchMethod[]
   stockEnabled Boolean?
   equipmentCategories FieldDeviceCategory[]
   stockItems StockItem[]
@@ -289,6 +290,7 @@ model Client {
   @@index([laboratoryId, active, name])
 }
 model Sample {
+  benchAssays BenchAssay[]
   analysisEquipment Json?
   soilAnalyses SoilAnalysis[]
   id String @id @default(uuid()) @db.Uuid
@@ -427,6 +429,9 @@ model CollectionPlan {
 }
 
 model CollectionBottle {
+  labelNumber Int @unique @default(autoincrement())
+  purpose String?
+  preservation String?
   laboratoryId String @db.Uuid
   stopId String @db.Uuid
   sampleId String @db.Uuid
@@ -574,6 +579,7 @@ model SoilAnalysis {
   reviewedBy String? @db.Uuid
   reviewedAt DateTime?
   reviewNote String?
+  reviewHistory Json?
   sample Sample @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
 
   @@id([laboratoryId, sampleId, kind, version])
@@ -688,4 +694,66 @@ model FieldDeviceAllocation {
   route CollectionRoute @relation(fields: [laboratoryId, routeId], references: [laboratoryId, id], onDelete: Restrict)
   @@id([laboratoryId, deviceId, routeId])
   @@index([laboratoryId, routeId])
+}
+
+enum BenchMethodStage {
+  DRAFT
+  REVIEW
+  APPROVED
+  ARCHIVED
+}
+
+model BenchMethod {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  familyId String @db.Uuid
+  version Int
+  revision Int @default(1)
+  stage BenchMethodStage @default(DRAFT)
+  definition Json
+  evidence Json?
+  reason String
+  authorId String @db.Uuid
+  createdAt DateTime @default(now())
+  approvedBy String? @db.Uuid
+  approvedAt DateTime?
+  archivedBy String? @db.Uuid
+  archivedAt DateTime?
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  assays BenchAssay[]
+
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, familyId, version])
+}
+
+model BenchAssay {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  sampleId String @db.Uuid
+  methodId String @db.Uuid
+  familyId String @db.Uuid
+  assignedBy String @db.Uuid
+  assignedAt DateTime @default(now())
+  parameterKeys String[] @default([])
+  revision Int @default(0)
+  sample Sample @relation(fields: [laboratoryId, sampleId], references: [laboratoryId, id], onDelete: Restrict)
+  method BenchMethod @relation(fields: [laboratoryId, methodId], references: [laboratoryId, id], onDelete: Restrict)
+  records BenchRecord[]
+
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, sampleId, familyId])
+}
+
+model BenchRecord {
+  laboratoryId String @db.Uuid
+  assayId String @db.Uuid
+  revision Int
+  stage SoilAnalysisStage
+  snapshot Json
+  actorId String @db.Uuid
+  recordedAt DateTime @default(now())
+  note String?
+  assay BenchAssay @relation(fields: [laboratoryId, assayId], references: [laboratoryId, id], onDelete: Restrict)
+
+  @@id([laboratoryId, assayId, revision])
 }

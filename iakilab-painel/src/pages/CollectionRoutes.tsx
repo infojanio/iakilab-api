@@ -7,7 +7,7 @@ import { conditionOptions, fieldOperations, type FieldProfile, type Measurement 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Heading, Modal, Panel, usePaths } from '../components/common'
-import { LabelPrint } from '../components/SampleLabels'
+import { LabelPrint, type PrintableLabel } from '../components/SampleLabels'
 import { useAuth } from '../context/AuthContext'
 import { date } from '../data/demo'
 import { ordersService, type ServiceOrderSummary } from '../services/service-orders'
@@ -254,6 +254,7 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
  const {state}=useLocation()
  const orderId=params.get('os')
  const [edit,setEdit]=useState<Edit|undefined>(()=>state?.inspectionSample?{kind:'box'}:undefined)
+ const activeLaboratoryName=useAuth().user?.laboratoryName
  const [printing,setPrinting]=useState<'labels'|'sheets'>()
  const [selected,setSelected]=useState<string[]>([])
  const [completing,setCompleting]=useState(false)
@@ -426,14 +427,14 @@ function RouteContent({id,lab,base}:{id:string; lab?:string; base:string}) {
     <p>A visita original de {edit.stop.location} continuará no histórico.</p>
     <RoutePlanFields lab={lab} plannedDate={localDay()} route={route}/>
    </ActionForm>}
-   {printing==='labels'&&<LabelPrint title="Etiquetas da rota" onClose={()=>setPrinting(undefined)} labels={printStops.flatMap(stop=>
+   {printing==='labels'&&<LabelPrint title="Etiquetas da rota" laboratoryId={lab} onClose={()=>setPrinting(undefined)} labels={printStops.flatMap<PrintableLabel>(stop=>
     stop.plannedBottles.length ? stop.plannedBottles.map(bottle=>({
-     id:stop.id+bottleKey(bottle), identification:bottle.sample.identification, origin:'Coleta própria',
+     id:stop.id+':'+bottle.sample.id+':'+bottle.number, identification:bottle.sample.identification, origin:'Coleta própria',
      serviceOrderNumber:bottle.sample.serviceOrder?.number??stop.orderNumber??undefined,
-     location:stop.location, bottleNumber:bottle.number,
+     location:stop.location, bottleNumber:bottle.number, bottleRef:{stopId:stop.id,sampleId:bottle.sample.id,number:bottle.number},
     })) : Array.from({length:stop.bottles},(_,index)=>({
      id:stop.id+'-'+index, identification:stop.sampleCode, origin:'Coleta própria', serviceOrderNumber:stop.orderNumber??undefined,
-     location:stop.location, bottleNumber:index+1,
+     location:stop.location, pointCode:stop.pointCode, laboratory:activeLaboratoryName, bottleNumber:index+1,
     })))}/>}
    {printing==='sheets'&&<FieldSheets route={route} stops={printStops} lab={lab} onClose={()=>setPrinting(undefined)}/>}
 

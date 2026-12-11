@@ -11,6 +11,7 @@ import { CollectionSchedule, CollectionRouteDetail } from './pages/CollectionRou
 import SampleDetail from './pages/SampleDetail'
 import Dashboard from './pages/Dashboard'
 import {Reports,ReportDetail} from './pages/Reports'
+import BenchMethods from './pages/BenchMethods'
 import OrderCalculations from './pages/OrderCalculations'
 import NewReport,{EditReport} from './pages/NewReport'
 import {Resources,Plans,PlatformDashboard,Validation,Settings} from './pages/Resources'
@@ -25,6 +26,7 @@ function Legacy({target}:{target:string}){const {pathname}=useLocation();return 
 function LegacyDetail(){const {id}=useParams();return <Legacy target={'reports/'+id}/>}
 function platformRoutes(authenticated = false){return <><Route index element={<PlatformDashboard/>}/><Route path="laboratories" element={<Resources type="laboratories"/>}/>{authenticated && <Route path="laboratories/:id" element={<PlatformLaboratory/>}/>}<Route path="plans" element={<Plans/>}/><Route path="subscriptions" element={<Resources type="subscriptions"/>}/><Route path="users" element={<Resources type="users"/>}/><Route path="settings" element={<Settings/>}/></>}
 export default function App(){return <AuthProvider><Routes><Route path="/" element={<Navigate to="/demo/app" replace/>}/><Route path="/login" element={<Login/>}/><Route path="/definir-senha" element={<DefinePassword/>}/><Route path="/consulta" element={<PublicConsult/>}/><Route path="/demo" element={<Outlet/>}><Route path="app" element={<Layout/>}>{LabRoutes()}</Route><Route path="platform" element={<Layout/>}>{platformRoutes()}</Route></Route><Route element={<PrivateRoute roles={['ADMIN','ANALISTA','SUPER_ADMIN']}/>}><Route element={<LabGate/>}><Route path="/app" element={<Layout/>}>{LabRoutes()}
+ <Route path="bench-methods" element={<BenchMethods/>}/>
  <Route path="service-orders/:id/calculations" element={<OrderCalculations/>}/>
  <Route path="soil-analysis" element={<AnalysisWorkPage kind="soil"/>}/>
  <Route path="soil-analysis/:sampleId" element={<AnalysisWorkPage kind="soil" view="sample"/>}/>

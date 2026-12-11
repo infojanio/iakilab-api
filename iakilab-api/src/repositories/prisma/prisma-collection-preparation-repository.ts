@@ -1,5 +1,5 @@
 import { digest } from '../../lib/crypto.js'
-import { equipmentCategories, equipmentDay, equipmentParameters, equipmentStatus } from '../../lib/equipment.js'
+import { equipmentCategories, equipmentDay, equipmentParameters, equipmentReleaseAssessment, equipmentStatus } from '../../lib/equipment.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import type { CollectionPreparationRepository, PreparationActor } from './Iprisma/collection-preparation-repository.js'
@@ -218,28 +218,15 @@ export class PrismaCollectionPreparationRepository implements CollectionPreparat
      return { ...publicDeviceEvent(existing), replayed: true }
     }
    }
+   const now = Date.now()
+   if (Date.parse(occurredAt) > now || kind === 'MAINTENANCE' && data.completedAt && Date.parse(data.completedAt) > now)
+    throw new AppError(422, 'PREPARATION_FUTURE_EVENT')
    if (kind === 'RELEASE') {
     const events = await tx.fieldDeviceEvent.findMany({ where: { laboratoryId: lab, deviceId: id } })
-    const current = events.filter(row => !events.some(candidate => candidate.supersedesId === row.id))
-     .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())
-    const latest = (eventKind: string) => current.find(row => row.kind === eventKind)
-    const verification = latest('VERIFICATION')
-    const calibration = latest('CALIBRATION')
-    const maintenance = latest('MAINTENANCE')
-    const details = (event?: typeof events[number]) => event?.record as Record<string, string> | undefined
-    const valid = [details(verification)?.result === 'APPROVED' ? verification : undefined,
-     details(calibration)?.conformity === 'APPROVED' ? calibration : undefined].filter(row => row !== undefined)
-    const reference = Math.max(0, ...valid.map(row => row.occurredAt.getTime()))
-    const hazards = events.filter(row => row.kind === 'ADJUSTMENT' || row.kind === 'MAINTENANCE' ||
-     row.kind === 'VERIFICATION' && details(row)?.result === 'FAILED' ||
-     row.kind === 'CALIBRATION' && details(row)?.conformity === 'FAILED')
-    const intervention = Math.max(Date.parse(details(maintenance)?.completedAt ?? '') || 0,
-     ...hazards.map(row => row.occurredAt.getTime()))
-    if (!reference || reference < intervention || Date.parse(occurredAt) < intervention ||
-     details(verification)?.result === 'FAILED' || details(calibration)?.conformity === 'FAILED' ||
-     (maintenance && !details(maintenance)?.completedAt)) throw new AppError(409, 'EQUIPMENT_RELEASE_REQUIRES_EVIDENCE')
+    const assessment = equipmentReleaseAssessment(events, new Date(occurredAt))
+    if (data.functionalCheck ? !assessment.functionalReleaseAllowed : !assessment.ready)
+     throw new AppError(409, 'EQUIPMENT_RELEASE_REQUIRES_EVIDENCE')
    }
-   if (Date.parse(occurredAt) > Date.now()) throw new AppError(422, 'PREPARATION_FUTURE_EVENT')
    let inheritedEvidence: Prisma.JsonValue = null
    if (supersedesId) {
     const original = await tx.fieldDeviceEvent.findFirst({ where: { laboratoryId: lab, deviceId: id, id: supersedesId, kind } })
@@ -281,7 +268,8 @@ export class PrismaCollectionPreparationRepository implements CollectionPreparat
      quantity: quantity.negated(), unitCost: lot.unitCost, kind: 'CONSUMPTION', actorId: actor.id, actorName: actor.name,
     } })
    }
-   if (kind === 'RELEASE' && (device.profile as { status?: string } | null)?.status === 'MAINTENANCE')
+   const status = (device.profile as { status?: string } | null)?.status
+   if (kind === 'RELEASE' && (status === 'MAINTENANCE' || status === 'UNAVAILABLE'))
     await tx.fieldDevice.update({ where: { laboratoryId_id: { laboratoryId: lab, id } },
      data: { profile: snapshotJson({ ...(device.profile as object), status: 'AVAILABLE' }) } })
    return publicDeviceEvent(event)

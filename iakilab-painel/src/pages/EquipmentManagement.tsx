@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Badge, Heading, Panel, SearchBox, usePaths } from '../components/common'
+import { Badge, Heading, Modal, Panel, SearchBox, usePaths } from '../components/common'
 import { EquipmentCatalog } from '../components/EquipmentCatalog'
 import { EventDetails, EventForm, eventNames } from '../components/PreparationCatalog'
 import { useAuth } from '../context/AuthContext'
@@ -15,6 +15,9 @@ import './inventory.css'
 
 type Data = Awaited<ReturnType<ReturnType<typeof equipmentService>['read']>>
 const message = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
+const equipmentLabel = ({ state }: Equipment) => state.operational === 'UNAVAILABLE' && state.maintenanceReleasePending
+ ? 'Aguardando liberação técnica' : state.operational === 'AVAILABLE' && state.blocking ? 'Uso bloqueado' : operationalLabels[state.operational]
+const canRegisterRelease = ({state,active}: Equipment) => active&&(state.releaseEvidenceReady||state.functionalReleaseAllowed)
 const indicators: [string, string, (device: Equipment) => boolean][] = [
  ['all','Equipamentos cadastrados',()=>true],
  ['available','Equipamentos disponíveis',d=>d.state.operational==='AVAILABLE'&&!d.state.blocking],
@@ -108,9 +111,11 @@ export function EquipmentList() {
        <th scope="row"><Link to={path+'/'+row.id}>{row.code}</Link></th><td>{row.name}</td><td>{row.profile?.category??'—'}</td>
        <td>{[row.profile?.manufacturer,row.profile?.model].filter(Boolean).join(' / ')||'—'}</td>
        <td>{usageLabels[row.profile?.usage??'BOTH']}</td><td>{row.parameters.map(value=>value.parameter).join(', ')||'—'}</td>
-       <td>{stockDate(row.state.calibrationDue)}</td><td><Badge tone={row.state.blocking?'aguardando_validacao':'teal'}>{operationalLabels[row.state.operational]}</Badge>
-        <div>{metrologicalLabels[row.state.metrological]}</div></td>
-       <td><details><summary>Ações</summary><Link to={path+'/'+row.id}>Visualizar e consultar histórico</Link>
+       <td>{stockDate(row.state.calibrationDue)}</td><td><Badge tone={row.state.blocking?'aguardando_validacao':'teal'}>{equipmentLabel(row)}</Badge>
+        {!(row.state.maintenanceReleasePending&&row.state.functionalReleaseAllowed)&&<div>{metrologicalLabels[row.state.metrological]}</div>}</td>
+       <td>{row.state.maintenanceReleasePending&&data?.canRelease&&canRegisterRelease(row)&&
+        <Link className="button primary small" to={path+'/'+row.id+'?tab=RELEASE&registrar=1'}>Liberar equipamento</Link>}
+        <details><summary>Ações</summary><Link to={path+'/'+row.id}>Visualizar e consultar histórico</Link>
         {admin&&<div><Link to={path+'/'+row.id+'/edit'}>Editar cadastro</Link></div>}
         {managementEvents.map(kind=><div key={kind}><Link to={path+'/'+row.id+'?tab='+kind+'&registrar=1'}>{procedureLabel(kind)}</Link></div>)}</details></td>
       </tr>)}</tbody>
@@ -274,25 +279,44 @@ export function EquipmentDetail() {
  const [query,setQuery]=useSearchParams()
  const tab=(query.get('tab')??'data') as Tab
  const [editing,setEditing]=useState<DeviceEvent>()
+ const [releaseOpen,setReleaseOpen]=useState(false)
+ const [releasedId,setReleasedId]=useState<string>()
  const [failure,setFailure]=useState('')
  const [from,setFrom]=useState('')
  const [to,setTo]=useState('')
  const row=data?.devices[0]
  const validEvent=Object.hasOwn(eventTabs,tab)&&tab!=='AUDIT'
- const canRegister=validEvent&&(tab!=='RELEASE'||data?.canRelease)
+ const canRelease=Boolean(user&&data?.canRelease&&row&&canRegisterRelease(row))
+ const canRegister=validEvent&&(tab!=='RELEASE'||canRelease)
+ const maintenance=row?.events.find(event=>event.id===row.state.maintenanceEventId)
  function choose(value:Tab, register=false) {setEditing(undefined);setQuery({tab:value,...(register&&{registrar:'1'})})}
+ function editProcedure(event:DeviceEvent) {setEditing(event);setQuery({tab:event.kind,registrar:'1'})}
  return <>
   <Link className="back-link" to={path}>Voltar aos equipamentos</Link>
   <Heading title={row?.name??'Equipamento'} description={row&&[row.code,row.profile?.manufacturer,row.profile?.model].filter(Boolean).join(' · ')}
    action={row&&user?.role==='ADMIN'&&<Link className="button" to={path+'/'+id+'/edit'}>Editar cadastro</Link>}/>
   {error&&<p role="alert" className="error">{error}</p>}
+  {releasedId===id&&releasedId&&<p role="status" className="notice">{row?.state.blocking===false?
+   'Liberação registrada. O equipamento está disponível.':row?
+    'Liberação registrada. Consulte o status atual do equipamento para verificar as pendências de uso.':'Liberação registrada. Atualizando o status…'}</p>}
   {!row&&!error&&<p role="status">Carregando equipamento…</p>}
   {row&&<>
-   <div className="stock-actions"><Badge tone={row.state.blocking?'aguardando_validacao':'teal'}>{operationalLabels[row.state.operational]}</Badge>
-    <span>{metrologicalLabels[row.state.metrological]}</span>
+   <div className="stock-actions"><Badge tone={row.state.blocking?'aguardando_validacao':'teal'}>{equipmentLabel(row)}</Badge>
+    {!(row.state.maintenanceReleasePending&&row.state.functionalReleaseAllowed)&&<span>{metrologicalLabels[row.state.metrological]}</span>}
     <span>Próxima calibração {stockDate(row.state.calibrationDue)}</span><span>Próxima manutenção {stockDate(row.state.maintenanceDue)}</span>
     {row.profile?.responsible&&<span>Responsável {row.profile.responsible}</span>}
    </div>
+   {!query.has('registrar')&&maintenance&&row.state.maintenanceOpen&&row.state.operational==='MAINTENANCE'&&<div className="notice stock-actions">
+    <p><strong>Manutenção em andamento.</strong> Registre a conclusão no procedimento já aberto.</p>
+    <button className="button primary" onClick={()=>editProcedure(maintenance)}>Registrar conclusão</button>
+   </div>}
+   {!query.has('registrar')&&row.state.operational==='UNAVAILABLE'&&row.state.maintenanceReleasePending&&<div className="notice stock-actions">
+    <p><strong>Manutenção concluída.</strong> {canRegisterRelease(row)?
+     (canRelease?'Confirme as condições de uso e registre a liberação aqui.':'O responsável técnico autorizado precisa registrar a liberação.'):
+     'Há uma pendência técnica. Registre a verificação ou a calibração aplicável para liberar o equipamento.'}</p>
+    {canRegisterRelease(row)?canRelease&&<button className="button primary" onClick={()=>setReleaseOpen(true)}>Liberar equipamento</button>:
+     <button className="button primary" onClick={()=>choose('VERIFICATION',true)}>Registrar verificação</button>}
+   </div>}
    <div className="stock-actions" role="group" aria-label="Seções do equipamento">
     {Object.entries({data:'Dados cadastrais',...eventTabs,usage:'Histórico de utilização'}).map(([key,label])=><button key={key}
      type="button" aria-pressed={tab===key} className={tab===key?'button primary':'button'} onClick={()=>choose(key as Tab)}>{label}</button>)}
@@ -333,23 +357,55 @@ export function EquipmentDetail() {
     </details>)}
    </Panel>}
    {Object.hasOwn(eventTabs,tab)&&<Panel title={eventTabs[tab as keyof typeof eventTabs]}
-    action={canRegister&&!query.has('registrar')&&<button className="button primary" onClick={()=>choose(tab,true)}>{procedureLabel(tab as EventKind)}</button>}>
-    {canRegister&&query.has('registrar')&&<>
+    action={canRegister&&!query.has('registrar')&&<button className="button primary" onClick={()=>tab==='RELEASE'?setReleaseOpen(true):choose(tab,true)}>{procedureLabel(tab as EventKind)}</button>}>
+    {canRegister&&tab!=='RELEASE'&&query.has('registrar')&&<>
      <button className="button" onClick={()=>choose(tab)}>Voltar ao histórico</button>
      <EventForm key={tab+(editing?.id??'new')} device={row} lab={user?.laboratoryId} fixedKind initialKind={tab as EventKind}
       original={editing} stockEnabled={data?.stockEnabled} saved={async()=>{choose(tab);reload()}}/>
     </>}
-    {!row.events.some(event=>tab==='DOCUMENT'?event.hasEvidence:event.kind===tab)&&<p>Nenhum registro nesta seção.</p>}
+    {!row.events.some(event=>tab==='DOCUMENT'?event.hasEvidence:event.kind===tab)&&<p>{tab==='RELEASE'&&row.state.maintenanceReleasePending?
+     'A manutenção foi concluída. A primeira liberação será registrada quando o responsável técnico confirmar o retorno ao uso.':
+     'Nenhum registro nesta seção.'}</p>}
     {row.events.filter(event=>tab==='DOCUMENT'?event.hasEvidence:event.kind===tab).map(event=><details key={event.id} id={'evento-'+event.id} className="preparation-record">
      <summary>{eventNames[event.kind]} · {fieldDateTime(event.occurredAt)}{row.events.some(other=>other.supersedesId===event.id)&&' · Corrigido'}</summary>
      {event.kind==='AUDIT'?<><p>{event.record.author.name}</p><details><summary>Alterações registradas</summary>
       <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(event.record,null,2)}</pre></details></>:<EventDetails event={event} lab={user?.laboratoryId}/>}
      {managementEvents.some(kind=>kind===event.kind)&&!row.events.some(other=>other.supersedesId===event.id)&&<button className="button small"
-      onClick={()=>{setEditing(event);setQuery({tab:event.kind,registrar:'1'})}}>Corrigir procedimento</button>}
+      onClick={()=>editProcedure(event)}>Corrigir procedimento</button>}
     </details>)}
    </Panel>}
+   {canRelease&&user&&(releaseOpen||tab==='RELEASE'&&query.has('registrar'))&&<QuickRelease key={row.id} device={row} lab={user.laboratoryId}
+    responsible={user.name} close={()=>{setReleaseOpen(false);if(tab==='RELEASE')choose(tab)}}
+    saved={()=>{setReleaseOpen(false);choose('RELEASE');setReleasedId(row.id);reload()}}/>}
   </>}
  </>
+}
+
+function QuickRelease({device,lab,responsible,close,saved}:{device:Equipment;lab?:string;responsible:string;close:()=>void;saved:()=>void}) {
+ const [pending,setPending]=useState(false)
+ const [error,setError]=useState('')
+ const needsCheck=!device.state.releaseEvidenceReady
+ const [{requestId,occurredAt}]=useState(()=>({requestId:crypto.randomUUID(),occurredAt:new Date().toISOString()}))
+ return <Modal title="Confirmar liberação técnica" onClose={()=>{if(!pending)close()}}>
+  <form className="collection-form" onSubmit={async event=>{
+   event.preventDefault()
+   if(pending)return
+   const reason=String(new FormData(event.currentTarget).get('reason')??'').trim()
+   if(!reason){setError('Informe a justificativa técnica.');return}
+   setPending(true);setError('')
+   try {
+    await preparationService.event(device.id,{kind:'RELEASE',requestId,occurredAt,responsible,...(needsCheck&&{functionalCheck:true}),
+     procedure:'Liberação técnica para retorno ao uso',reason,standards:[]},lab)
+    saved()
+   } catch(error) {setError(message(error));setPending(false)}
+  }}>
+   <p>{device.code} · {device.name}. A liberação será registrada no seu nome.</p>
+   {needsCheck&&<label><input type="checkbox" required disabled={pending}/> Verifiquei o funcionamento após a manutenção e confirmo que o equipamento está apto para uso.</label>}
+   <label className="field">{needsCheck?'O que foi conferido e qual foi o resultado?':'Justificativa técnica'}<textarea name="reason" rows={3} required maxLength={500} disabled={pending}/></label>
+   {error&&<p role="alert" className="error">{error}</p>}
+   <button className="button primary" disabled={pending}>{pending?'Registrando…':'Confirmar liberação'}</button>
+  </form>
+ </Modal>
 }
 
 function UsageRecords({deviceId,data,base,from,to}:{deviceId:string;data?:Data;base:string;from:string;to:string}) {

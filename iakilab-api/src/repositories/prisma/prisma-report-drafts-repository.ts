@@ -1,5 +1,7 @@
+import { requireCurrentBench } from './current-bench.js'
 import { createHash } from 'node:crypto'
 import { collectedForServiceOrder } from '../../use-cases/service-orders/service-order-next-step.js'
+import { hasCurrentSoilAnalysis, requireCurrentSoilAnalysis } from './current-soil-analysis.js'
 import { AppError } from '../../domain.js'
 import { approvedCalculation } from '../../use-cases/reports/approved-calculation.js'
 import { orderDraftSource, reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
@@ -12,11 +14,14 @@ import type {
 } from './Iprisma/report-drafts-repository.js'
 
 export class PrismaReportDraftsRepository implements ReportDraftsRepository {
-  constructor(private db: PrismaClient) {}
+  constructor(private db: PrismaClient, private soilPilot?: string) {}
 
   createDraft(laboratoryId: string, actorId: string, data: DraftData, original?: OriginalPdf) {
     return this.db.$transaction(async (db) => {
       const source = orderDraftSource(data.draftData)
+      const draftData = source && data.kind === 'SOIL' && laboratoryId === this.soilPilot
+        ? { ...data.draftData, orderSource: { ...source, soilAnalysisRequired: true } }
+        : data.draftData
       let id: string | undefined
       if (source) {
         const bytes = createHash('sha256').update(JSON.stringify([laboratoryId, actorId, source.requestId])).digest().subarray(0,16)
@@ -32,11 +37,11 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
             throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
           return existing
         }
-        await this.validateSamples(db, laboratoryId, data.kind, source, data.draftData)
+        await this.validateSamples(db, laboratoryId, data.kind, source, draftData)
       }
       const report = await db.report.create({
         data: {
-          ...data,
+          ...data, draftData,
           ...(source && { id, serviceOrderId: source.orderId }),
           laboratoryId,
           events: { create: { actorId, revision: 1, action: 'CREATED' } },
@@ -88,10 +93,14 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
     })
     if (samples.length !== source.sampleIds.length || samples.some(sample => !collectedForServiceOrder(sample))) throw new AppError(422, 'REPORT_SOURCE_SAMPLES')
     if (samples.some(sample => reportSampleKind(sample.type) !== kind)) throw new AppError(422, 'REPORT_SOURCE_MATRIX')
+    const benchReady=await requireCurrentBench(db,laboratoryId,kind,draft,requireResults)
+    if (source.assays && !order.operationalClosedAt) throw new AppError(422,'REPORT_CALCULATION_REQUIRED')
+    if (source.calculations || (requireResults && !source.sampleIds.every(id=>benchReady.has(id))))
+      await requireCurrentSoilAnalysis(db, laboratoryId, kind, draft)
     if (source.calculations) {
       await this.validateCalculations(db, laboratoryId, kind, source, draft, Boolean(order.operationalClosedAt))
     }
-    if (requireResults && samples.some(sample => !sample.analysisResult?.trim() && !source.calculations?.[sample.id]))
+    if (requireResults && samples.some(sample => !sample.analysisResult?.trim() && !source.calculations?.[sample.id] && !benchReady.has(sample.id)))
       throw new AppError(422, 'REPORT_SOURCE_PENDING')
     if (Object.keys(source.bench).length !== samples.length ||
       samples.some(sample => source.bench[sample.id] !== (sample.analysisResult ?? '')))
@@ -142,22 +151,42 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository {
 
   async transition(laboratoryId: string, id: string, change: DraftTransition) {
     return this.db.$transaction(async (db) => {
-      if (change.draft || change.action === 'SUBMITTED') {
+      if (change.draft || change.action === 'SUBMITTED' || change.action === 'VALIDATED' || change.from === 'VALIDATED') {
         const current = await db.report.findUnique({ where: { laboratoryId_id: { laboratoryId, id } } })
         const source = orderDraftSource(current?.draftData)
         const next = orderDraftSource(change.draft?.draftData)
         if (change.draft && (source || next)) {
-          if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId || Boolean(source.calculations) !== Boolean(next.calculations) ||
+          if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId ||
+            Boolean(source.soilAnalysisRequired) !== Boolean(next.soilAnalysisRequired) ||
+            (source.calculations && !next.calculations) || (source.assays && !next.assays) ||
+            (current?.kind !== 'SOIL' && Boolean(source.calculations) !== Boolean(next.calculations)) ||
             JSON.stringify(source.sampleIds) !== JSON.stringify(next.sampleIds))
             throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
         }
         if (source && current && current.revision === change.revision && current.stage === change.from) {
           if (current.serviceOrderId !== source.orderId) throw new AppError(409, 'REPORT_SOURCE_CONFLICT')
-          await this.validateSamples(db, laboratoryId, current.kind, next ?? source, change.draft?.draftData ?? current.draftData, change.action === 'SUBMITTED')
+          if (change.from === 'VALIDATED') {
+            if (current.issuanceAttempt) return null
+            let benchChanged=false
+            try { await requireCurrentBench(db,laboratoryId,current.kind,current.draftData,true) }
+            catch(error) {
+              if (!(error instanceof AppError) || error.code!=='REPORT_BENCH_CHANGED') throw error
+              benchChanged=true
+            }
+            if (!benchChanged && (current.kind!=='SOIL' || !source.calculations ||
+              await hasCurrentSoilAnalysis(db,laboratoryId,source))) return null
+          } else if (change.action === 'VALIDATED') {
+            const ready=await requireCurrentBench(db,laboratoryId,current.kind,current.draftData,true)
+            if (source.calculations || !source.sampleIds.every(id=>ready.has(id)))
+              await requireCurrentSoilAnalysis(db,laboratoryId,current.kind,current.draftData)
+          } else {
+            await this.validateSamples(db, laboratoryId, current.kind, next ?? source, change.draft?.draftData ?? current.draftData, change.action === 'SUBMITTED')
+          }
         }
       }
       const updated = await db.report.updateMany({
-        where: { id, laboratoryId, stage: change.from, revision: change.revision },
+        where: { id, laboratoryId, stage: change.from, revision: change.revision,
+          ...(change.from === 'VALIDATED' && { issuanceAttempt: null }) },
         data: { ...change.draft, stage: change.to, revision: { increment: 1 } },
       })
       if (updated.count === 0) return null

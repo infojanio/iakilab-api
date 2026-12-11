@@ -1,3 +1,5 @@
+import { makeManageBenchUseCase } from './make-manage-bench-use-case.js'
+import type { BenchRepository } from '../../repositories/prisma/Iprisma/bench-repository.js'
 import type { InventoryRepository } from '../../repositories/prisma/Iprisma/inventory-repository.js'
 import { makeManageInventoryUseCase } from './make-manage-inventory-use-case.js'
 import type { AnalysisWorklistRepository } from '../../repositories/prisma/Iprisma/analysis-worklist-repository.js'
@@ -54,6 +56,7 @@ type LaboratoryRepositories = {
   samples: SamplesRepository
   pigmentAnalysis?: PigmentAnalysisRepository
   soilAnalysis?: SoilAnalysisRepository
+  bench?: BenchRepository
   dashboard: DashboardRepository
   drafts: ReportDraftsRepository
 }
@@ -71,6 +74,7 @@ export function makeLaboratoryUseCases(
     inventory: repositories.inventory && makeManageInventoryUseCase(auth, repositories.inventory),
     analysisWorklists: repositories.analysisWorklists && makeAnalysisWorklistsUseCase(auth, repositories.analysisWorklists),
     orders: orders && {
+      bench: repositories.bench && makeManageBenchUseCase(auth, repositories.bench),
       pigmentAnalysis,
       createServiceOrder: makeCreateServiceOrderUseCase(auth, orders),
       listServiceOrders: makeListServiceOrdersUseCase(auth, orders),

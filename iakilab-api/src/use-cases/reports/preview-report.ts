@@ -22,6 +22,6 @@ export class PreviewReportUseCase {
     if (report.kind === 'PDF_UPLOAD') throw new AppError(422, 'STRUCTURED_REPORT_REQUIRED')
     if ('stage' in report && report.stage === 'ISSUED')
       throw new AppError(409, 'REPORT_ALREADY_ISSUED')
-    return renderReportPreview(report, laboratory.name)
+    return renderReportPreview(report, laboratory)
   }
 }

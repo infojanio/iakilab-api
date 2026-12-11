@@ -56,6 +56,7 @@ async function readResponse<T>(
       const draftImport = path.startsWith('/reports/drafts/import-pdf')
       const orderDraft = /^\/reports\/(?:drafts|[^/?]+\/submit)(?:\?|$)/.test(path) ||
         (init.method === 'PATCH' && /^\/reports\/[^/?]+(?:\?|$)/.test(path))
+      const methodBench = /^\/bench(?:\?|$)/.test(path) || /^\/service-orders\/[^/]+\/samples\//.test(path)
       const a1Configuration = path.startsWith('/reports/a1/configuration')
       const sampleWorkflow = /^\/samples\/[^/]+\/(inspection|analysis\/(start|result))(?:\?|$)/.test(path)
       const rectification = /^\/reports\/[^/]+\/(rectifications|rectification-pdf)(?:\?|$)/.test(path)
@@ -64,7 +65,7 @@ async function readResponse<T>(
       const managingUser = (path === '/users' && init.method === 'POST') ||
         (path.startsWith('/users/') && (init.method === 'PATCH' || init.method === 'DELETE'))
       const managingPlatform = /^\/(laboratories|subscriptions|plans)(?:[/?]|$)/.test(path)
-      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || a1Configuration || sampleWorkflow || rectification || collectionRoute || stock ? await response.json().catch(() => null) : null
+      const detail = path === '/sessions' || managingPlatform || managingUser || issuance || draftImport || orderDraft || methodBench || a1Configuration || sampleWorkflow || rectification || collectionRoute || stock ? await response.json().catch(() => null) : null
       const known = typeof detail?.code === 'string' && Object.hasOwn(signingErrors, detail.code)
       const duplicateImport = draftImport && response.status === 409 && detail?.code === 'DUPLICATE_RECORD'
       const workflowMessage = sampleWorkflow ? ({
@@ -105,6 +106,7 @@ async function readResponse<T>(
         PREPARATION_REFERENCE_NOT_FOUND: 'Um aparelho, evento ou lote selecionado está indisponível neste laboratório.',
         PREPARATION_INVALID_ADJUSTMENT: 'Selecione um ajuste anterior deste aparelho.',
         PREPARATION_FUTURE_EVENT: 'Informe uma data e hora de evento já ocorrido.',
+        EQUIPMENT_RELEASE_REQUIRES_EVIDENCE: 'Conclua a manutenção e registre uma verificação aprovada ou calibração conforme após a intervenção antes de liberar o equipamento.',
         INVALID_PDF: 'Selecione um arquivo PDF válido.',
         PDF_REQUIRED: 'Selecione a evidência em formato PDF.',
         PAYLOAD_TOO_LARGE: 'O arquivo excede o limite do envio.',
@@ -139,11 +141,24 @@ async function readResponse<T>(
         ACTIVE_LABORATORY_OR_PLAN_NOT_FOUND: 'O laboratório ou plano selecionado está indisponível.',
         ACTIVE_USER_NOT_FOUND: 'Nenhuma conta ativa foi encontrada para o e-mail informado.',
       } as Record<string,string>)[detail?.code] : undefined
-      const orderDraftMessage = orderDraft ? ({
+      const orderDraftMessage = orderDraft || methodBench || issuance ? ({
         REPORT_SOURCE_MATRIX: 'Confira se todas as amostras pertencem à matriz do modelo.',
         REPORT_SOURCE_SAMPLES: 'Uma ou mais amostras estão indisponíveis para este laudo.',
         REPORT_SOURCE_PENDING: 'Registre os resultados pendentes na bancada e atualize o rascunho antes de enviá-lo à revisão.',
         REPORT_SOURCE_REQUIRED: 'Confira datas, identificação e resultados obrigatórios de cada amostra antes de enviar à revisão.',
+        SOIL_INSPECTION_REQUIRED: 'A amostra precisa ser aceita ou aceita com ressalva no recebimento.',
+        SOIL_UNIT_CLARIFICATION: 'A unidade mg/cm³ exige esclarecimento técnico. Confira a unidade de origem antes de calcular.',
+        REPORT_SOIL_APPROVAL_REQUIRED: 'Aplique as fichas de solo aprovadas de todas as amostras antes de enviar o laudo à revisão.',
+        BENCH_BATCH_METHOD:'Selecione ensaios da mesma versão de método.',
+        BENCH_REVISION_CONFLICT:'Uma revisão mudou. Recarregue os registros antes de salvar.',
+        BENCH_INSPECTION:'O preenchimento depende do aceite na inspeção.',
+        BENCH_SOIL_SOURCE_CHANGED:'A ficha primária precisa estar aprovada na revisão vinculada. Atualize a origem dos indicadores e confira o cálculo.',
+        BENCH_INCOMPLETE:'Confira entradas pendentes e alertas antes de enviar à revisão.',
+        BENCH_KNOWN_CASE:'Os valores esperados precisam corresponder aos resultados do caso conhecido.',
+        BENCH_SAMPLE_LINKED:'A amostra tem ensaios atribuídos e deve permanecer vinculada à OS.',
+        BENCH_ASSIGNMENT:'Confira a matriz, o recebimento e a aprovação da versão do método.',
+        REPORT_BENCH_CHANGED:'Aplique e confira as revisões aprovadas dos ensaios antes de prosseguir.',
+        REPORT_SOIL_ANALYSIS_CHANGED: 'A análise de solo mudou desde a conferência. Atualize o rascunho com as novas fichas aprovadas.',
         REPORT_CALCULATION_REQUIRED: 'Confira se a OS foi encerrada e se todas as amostras têm uma ficha de cálculo aprovada e apta.',
         REPORT_CALCULATION_REFRESH: 'Os resultados do laudo devem corresponder à ficha aprovada. Atualize da origem e confira os cálculos.',
         REPORT_SOURCE_REFRESH: 'Os resultados da origem mudaram. Abra a edição, use Atualizar da origem e salve o rascunho.',

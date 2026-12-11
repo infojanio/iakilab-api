@@ -15,12 +15,14 @@ export class ManageCollectionPreparationUseCase {
   const lab = await this.auth.tenant(scope.actor, scope.laboratoryId)
   const { id, name } = scope.actor.user
   const actor = { id, name }
+  const technicalUsers = process.env.EQUIPMENT_TECHNICAL_USER_IDS?.split(',').map(value => value.trim()).filter(Boolean) ?? []
+  const canRelease = scope.actor.role === 'ADMIN' || technicalUsers.includes(id)
   switch (command.action) {
    case 'catalog': return { ...await this.repository.catalog(lab) as object, stockEnabled: await this.auth.stockEnabled(lab, this.stockPilot) }
    case 'equipment-catalog': return this.repository.equipmentCatalog(lab)
    case 'import-equipment': return this.repository.importEquipment(lab, command.items, actor)
    case 'equipment': return { ...await this.repository.equipment?.(lab, command.id) as object, stockEnabled: await this.auth.stockEnabled(lab, this.stockPilot),
-    canRelease: Boolean(process.env.EQUIPMENT_TECHNICAL_USER_IDS?.split(',').map(value => value.trim()).includes(id)) }
+    canRelease }
    case 'category': return this.repository.saveCategory?.(lab, command.name)
    case 'return-device': return this.repository.returnDevice?.(lab, command.id, command.routeId, command.condition, command.damage, actor)
    case 'device': return this.repository.saveDevice(lab, command.id, command.data, actor)
@@ -32,7 +34,7 @@ export class ManageCollectionPreparationUseCase {
    case 'evidence': return this.download(lab, command.id)
    case 'event': {
     if (command.data.kind === 'DOCUMENT' && !command.attachment) throw new AppError(422, 'PDF_REQUIRED')
-    if (command.data.kind === 'RELEASE' && !process.env.EQUIPMENT_TECHNICAL_USER_IDS?.split(',').map(value => value.trim()).includes(id))
+    if (command.data.kind === 'RELEASE' && !canRelease)
      throw new AppError(403, 'ROLE_NOT_ALLOWED')
     if (command.data.stock?.length && !(await this.auth.stockEnabled(lab, this.stockPilot))) throw new AppError(404, 'STOCK_LOT_NOT_FOUND')
     const file = command.attachment ? await this.storage.savePdf(lab, command.attachment) : undefined

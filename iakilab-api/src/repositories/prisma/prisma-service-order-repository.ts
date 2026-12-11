@@ -1,3 +1,4 @@
+import { lockBenchSamples } from './lock-bench-samples.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import { receiveSample } from './prisma-samples-repository.js'
@@ -12,6 +13,7 @@ const orderReports = {
     id: true,
     identification: true,
     stage: true,
+    kind: true,
     draftData: true,
     versions: { orderBy: { number: 'desc' }, take: 1, select: { signatureStatus: true } },
   },
@@ -67,9 +69,10 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
           select:{collected:true,stop:{select:{id:true,locality:true,location:true,outcome:true,
             route:{select:orderRoute}}}}
         },collectionStops:{select:{id:true,location:true,locality:true,outcome:true,route:{select:orderRoute}}},
+          benchAssays: { select:{id:true,method:{select:{definition:true}},records:{orderBy:{revision:'desc'},take:1,select:{stage:true}}} },
           soilAnalyses: {
-            where: { stage: 'APPROVED' }, orderBy: { version: 'desc' }, take: 1,
-            select: { kind: true, stage: true, calculation: true, version: true },
+            where: { OR: [{ kind: 'SOIL' }, { stage: 'APPROVED' }] }, orderBy: { version: 'desc' }, take: 1,
+            select: { kind: true, stage: true, calculation: true, version: true, revision: true },
           },
         } },
         collectionStops: {
@@ -228,6 +231,11 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
         WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${orderId}::uuid FOR UPDATE`
       if (!order) return false
       if (order.operationalClosedAt) throw new AppError(409, 'ORDER_ALREADY_CLOSED')
+      if (!attach) {
+        await lockBenchSamples(tx,laboratoryId,[id])
+        if (await tx.benchAssay.count({where:{laboratoryId,sampleId:id,sample:{serviceOrderId:orderId}}}))
+          throw new AppError(409,'BENCH_SAMPLE_LINKED')
+      }
       const where: Prisma.SampleWhereInput = attach
         ? { active: true, collectedAt: { not: null }, OR: [{ serviceOrderId: null }, { serviceOrderId: orderId }] }
         : { serviceOrderId: orderId }

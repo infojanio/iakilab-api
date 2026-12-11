@@ -26,16 +26,20 @@ export function approvedCalculation(sheet?: ApprovedSheet) {
   }
   if (sheet.kind !== 'SOIL') return
   const calculation = sheet.calculation as unknown as SoilCalculation
-  if (calculation.missing.length) return
+  if (calculation.missing.length || calculation.qualified?.length) return
   for (const [index, field] of soilFields.entries()) {
     const value = calculation.normalized[field]
-    if (value === undefined) return
+    if (value === undefined) {
+      if (field === 'Na' && calculation.method?.includeSodium === false) continue
+      return
+    }
     rows.push({ id: 'os-calculo-solo-entrada-' + index, parameter: field,
       unit: chargeUnit, result: value.replace('.', ',') })
   }
   for (const [index, row] of calculation.results.entries()) {
-    if (row.display !== null) rows.push({ id: 'os-calculo-solo-indice-' + index,
-      parameter: row.label, unit: row.unit, result: row.display })
+    const result = row.display ?? (row.reason === 'ZERO_DENOMINATOR' ? 'Não calculável' : null)
+    if (result !== null) rows.push({ id: 'os-calculo-solo-indice-' + index,
+      parameter: row.label, unit: row.unit, result })
   }
   return { kind: sheet.kind, version: sheet.version, method: calculation.version, rows }
 }

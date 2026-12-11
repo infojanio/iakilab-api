@@ -12,14 +12,14 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 const value = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
 const optional = (form: FormData, key: string) => value(form,key) || undefined
 const timestamp = (form: FormData, key: string) => value(form,key) ? new Date(value(form,key)).toISOString() : undefined
-const localInput = (time = new Date().toISOString()) => {
+const localInput = (time = new Date().toISOString(), seconds = false) => {
  const date = new Date(time)
- return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16)
+ return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,seconds?19:16)
 }
-function Input({ name, label, initial, type = 'text', required = false, min }: {
- name: string; label: string; initial?: string | number | null; type?: string; required?: boolean; min?: number
+function Input({ name, label, initial, type = 'text', required = false, min, step }: {
+ name: string; label: string; initial?: string | number | null; type?: string; required?: boolean; min?: number; step?: number
 }) {
- return <label className="field">{label}<input name={name} type={type} required={required} defaultValue={initial ?? ''} maxLength={500} min={min}/></label>
+ return <label className="field">{label}<input name={name} type={type} required={required} defaultValue={initial ?? ''} maxLength={500} min={min} step={step}/></label>
 }
 
 function Form({ children, save }: { children: ReactNode; save: (data: FormData) => Promise<void> }) {
@@ -91,7 +91,8 @@ export function EventDetails({ event, lab }: { event: DeviceEvent; lab?: string 
  return <div className="preparation-record">
   <p>{fieldDateTime(event.occurredAt)} · {record.responsible} · {record.procedure}</p>
   {record.certificate && <p>Certificado {record.certificate}</p>}
-  {record.nextAt && <p>Próxima calibração {fieldDateTime(record.nextAt)}</p>}
+  {record.nextAt && <p>{event.kind==='MAINTENANCE'?'Próxima manutenção':'Próxima calibração'} {fieldDateTime(record.nextAt)}</p>}
+  {record.functionalCheck && <p>Conferência funcional aprovada pelo responsável técnico.</p>}
   {record.adjustment && <p>Ajuste realizado {record.adjustment}</p>}
   {record.result && <p>Resultado {record.result === 'APPROVED' ? 'Aprovado' : 'Reprovado'}</p>}
   {record.adjustmentId && <p>Ajuste vinculado <a href={'#evento-'+record.adjustmentId}>{record.adjustmentId}</a></p>}
@@ -183,7 +184,7 @@ export function EventForm({ device, original, lab, initialKind, adjustmentId, sa
    <label className="field">Tipo de evento<select value={kind} disabled={fixedKind || Boolean(original)} onChange={event => setKind(event.target.value as EventKind)}>
     {Object.entries(eventNames).filter(([key]) => fixedKind ? key === kind : ['CALIBRATION','ADJUSTMENT','VERIFICATION','MAINTENANCE'].includes(key)).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
    </select></label>
-   <Input name="occurredAt" label="Data e hora" type="datetime-local" initial={localInput(original?.occurredAt)} required/>
+   <Input name="occurredAt" label="Data e hora" type="datetime-local" step={1} initial={localInput(original?.occurredAt,true)} required/>
    <Input name="responsible" label="Responsável" initial={record?.responsible} required/>
    <Input name="procedure" label="Procedimento ou referência" initial={record?.procedure} required/>
    <Input name="notes" label="Observações" initial={record?.notes}/>
@@ -214,8 +215,9 @@ export function EventForm({ device, original, lab, initialKind, adjustmentId, sa
     <label className="field">Tipo<select name="maintenanceType" defaultValue={record?.maintenanceType ?? 'PREVENTIVE'}>
      <option value="PREVENTIVE">Preventiva</option><option value="CORRECTIVE">Corretiva</option>
     </select></label>
-    <Input name="completedAt" type="datetime-local" label="Conclusão" initial={record?.completedAt ? localInput(record.completedAt) : undefined}/>
-    <Input name="nextAt" type="datetime-local" label="Próxima manutenção" initial={record?.nextAt ? localInput(record.nextAt) : undefined}/>
+    <Input name="completedAt" type="datetime-local" step={1} label="Data e hora da conclusão" initial={record?.completedAt ? localInput(record.completedAt,true) : undefined}/>
+    <Input name="nextAt" type="datetime-local" label="Data prevista da próxima manutenção" initial={record?.nextAt ? localInput(record.nextAt) : undefined}/>
+    <p>Informe a conclusão quando o serviço terminar. A próxima data serve para o controle preventivo. O retorno ao uso depende da evidência e da liberação técnica.</p>
     <Input name="provider" label="Prestador de serviço" initial={record?.provider}/>
     <Input name="parts" label="Peças substituídas" initial={record?.parts}/>
     <Input name="cost" label="Custo" initial={record?.cost}/>

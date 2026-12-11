@@ -178,7 +178,7 @@ Sob `/collection-routes/preparation`:
 - `POST /devices/:id/events` mantém o contrato de calibrações, verificações e ajustes e aceita manutenção, documento PDF e liberação. `GET /events/:id/evidence` serve a evidência privada. Consumo de estoque exige `requestId` e é transacional e idempotente. As movimentações apontam para o equipamento e o procedimento.
 - O despacho e a execução da ficha de campo preservam o vínculo com a rota. Uma medição pode enviar `equipmentId` e a API valida a associação, o parâmetro e as condições de uso. A rota de registro de resultado de bancada aceita `equipment` com IDs e parâmetros opcionais. Ambos os fluxos guardam as condições verificadas e os identificadores dos eventos usados.
 
-A liberação exige o UUID do usuário autorizado em `EQUIPMENT_TECHNICAL_USER_IDS` na API e um procedimento conforme depois da intervenção. Essa variável é independente do perfil administrativo. Os controles usam o calendário de São Paulo. A data de implantação deixa de determinar o prazo do controle quando existe um procedimento correspondente.
+Administradores podem liberar equipamentos no laboratório ativo. Analistas precisam de autorização explícita pelo UUID do usuário em `EQUIPMENT_TECHNICAL_USER_IDS` na API. Após uma manutenção concluída sem reprovação registrada ou intervenção posterior, o responsável pode documentar uma conferência funcional aprovada no próprio evento de liberação. A conferência fica no histórico de Liberações. Calibrações, verificações e seus vencimentos continuam sendo controlados pelos registros correspondentes. Os controles usam o calendário de São Paulo. A data de implantação deixa de determinar o prazo do controle quando existe um procedimento correspondente.
 
 ### Teste local
 

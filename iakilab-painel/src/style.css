@@ -28,3 +28,61 @@
   align-items: flex-start;
   gap: 8px;
 }
+
+.bench-grid { max-height: 60vh; overflow: auto; }
+.bench-grid thead th { position: sticky; top: 0; z-index: 1; background: var(--surface, white); }
+.bench-grid table { width: max-content; white-space: normal; }
+.bench-grid th, .bench-grid td { width: 12rem; padding: .55rem .75rem; overflow-wrap: anywhere; vertical-align: top; }
+.bench-grid td input, .bench-grid td textarea { display: block; width: 100%; padding: .45rem .6rem; }
+.bench-grid td input { max-width: 8rem; }
+.bench-grid td input[type="date"] { max-width: 11rem; }
+.bench-grid td textarea { resize: vertical; }
+.bench-grid td small.error { display: block; margin: .25rem 0 0; padding: .25rem .4rem; }
+.bench-grid-single table { width: min(100%, 27rem); table-layout: fixed; }
+.bench-grid-single th, .bench-grid-single td { width: auto; }
+.bench-grid-single th:first-child { width: 40%; }
+
+.bench-matrix-nav { display: flex; flex-wrap: wrap; gap: .6rem; margin-block: 0 1rem; }
+.bench-method-list { display: grid; gap: .7rem; margin-block: 1rem; }
+.bench-method-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: 1rem; border: 1px solid var(--border, #dce6e8); border-radius: .6rem; }
+.bench-method-card h3, .bench-method-card p { margin: 0 0 .35rem; }
+.bench-method-card h3 small { color: #586b75; font-weight: 500; }
+.bench-state { display: inline-block; font-size: .85rem; border-radius: .35rem; padding: .15rem .45rem; background: #eef3f5; color: #314c56; }
+.bench-state-approved { background: #e5f5ec; color: #205b3b; }
+.bench-state-review { background: #fff1d9; color: #775019; }
+.bench-archived, .bench-legacy, .bench-test-output { margin-block: 1rem; }
+.bench-archived > summary, .bench-legacy > summary { cursor: pointer; font-weight: 600; }
+.bench-legacy > .panel { margin-top: .75rem; }
+.bench-test-help { margin-block: .5rem; line-height: 1.5; }
+.bench-test-comparison { table-layout: fixed; white-space: normal; }
+.bench-test-comparison th, .bench-test-comparison td { padding: .45rem; overflow-wrap: anywhere; }
+.bench-test-calculated { width: 17%; }
+.bench-test-expected { width: 26%; }
+.bench-test-verdict { width: 27%; }
+.bench-test-comparison input { display: block; width: 100%; max-width: 8rem; padding: .4rem; }
+.bench-test-mismatch { color: #963f32; font-weight: 600; }
+
+.bench-workspace-header,.bench-group-heading,.bench-queue-item { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.75rem; }
+.bench-workspace-header { margin-bottom:1rem; }
+.bench-workspace-header .heading { margin-bottom:0; flex:1; }
+.bench-step-nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 11rem),1fr)); gap:.6rem; margin-bottom:1rem; }
+.bench-step-nav .button { display:grid; justify-items:start; gap:.3rem; text-align:left; white-space:normal; }
+.bench-step-nav [aria-current="step"] { border-color:var(--teal); background:#ebf6f4; color:#15534f; }
+.bench-queue-table { white-space:normal; }
+.bench-queue-item { padding:.65rem 0; border-bottom:1px solid var(--border); }
+.bench-method-group,.bench-open-sheet { margin-block:1rem; padding:.8rem; border:1px solid var(--border); border-radius:.6rem; }
+.bench-review-content { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 16rem),1fr)); gap:1rem; }
+.bench-review-content > section { min-width:0; }
+.bench-grid th:first-child { position:sticky; left:0; background:#fafcfc; }
+.bench-grid thead th:first-child { z-index:2; }
+
+.bench-plan-next { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; padding:.85rem 1rem; margin-bottom:1rem; border:1px solid #c9e2de; border-radius:.55rem; background:#f0f8f6; }
+.bench-plan-next > div { flex:1 1 20rem; }
+.bench-plan-next p+p { margin-top:.4rem; }
+.bench-plan-assay + .bench-plan-assay { margin-top:.65rem; }
+.bench-queue-table select { max-width:min(25rem, 100%); }
+.bench-origin-row th:first-child { background:#e6f3ef; }
+.bench-catalog-origin { margin-block:0 1rem; }
+.bench-method-status { display:flex; flex-wrap:wrap; gap:.35rem; margin-block:.35rem; }
+.bench-state-in-use { background:#e2f2f3; color:#15535b; }
+.bench-method-samples { overflow-wrap:anywhere; }

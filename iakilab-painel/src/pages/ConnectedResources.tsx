@@ -1,7 +1,7 @@
 import { SubscriptionRowActions } from '../components/SubscriptionRowActions'
 import { SubscriptionIndicators } from '../components/SubscriptionIndicators'
 import { LaboratoryImages } from '../components/LaboratoryImages'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Printer } from 'lucide-react'
 import {
@@ -12,8 +12,9 @@ import {
   SearchBox,
   usePaths,
 } from '../components/common'
+import { formatBottleNumber } from '../services/collection-routes'
 import { SampleForm } from '../components/SampleForm'
-import { samplesService } from '../services/resources'
+import { samplesService, type BottleLabel } from '../services/resources'
 import { SampleLabels } from '../components/SampleLabels'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, request } from '../services/api'
@@ -137,6 +138,25 @@ function ResourceTable({ resource }: { resource: Resource }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [sampleCode, setSampleCode] = useState('')
+  const [bottle,setBottle]=useState<BottleLabel>()
+  const [bottleError,setBottleError]=useState('')
+  const [bottlePending,setBottlePending]=useState(false)
+  const lookupTerm=useRef('')
+  const isBottleCode=/^F-\d{6,10}$/i.test(sampleCode.trim())
+  async function findBottle(event:FormEvent) {
+    event.preventDefault()
+    if(!isBottleCode||bottlePending)return
+    const query=sampleCode.trim()
+    setBottlePending(true);setBottleError('');setBottle(undefined)
+    try{
+      const result=await samplesService.bottle(query,user?.laboratoryId)
+      if(lookupTerm.current===query)setBottle(result)
+    }catch(error){
+      if(lookupTerm.current===query)setBottleError(error instanceof ApiError&&error.status===404?
+        'Frasco indisponível no laboratório ativo.':'Não foi possível consultar o frasco.')
+    }
+    finally{setBottlePending(false)}
+  }
   const [catalogSearch, setCatalogSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [planFilter, setPlanFilter] = useState('')
@@ -385,11 +405,14 @@ function ResourceTable({ resource }: { resource: Resource }) {
         </div>}
         {isSamples && (
           <div className="filters">
-            <SearchBox
-              value={sampleCode}
-              onChange={setSampleCode}
-              placeholder="Pesquisar pelo código da amostra"
-            />
+            <form className="bottle-search" onSubmit={findBottle}>
+              <SearchBox value={sampleCode} onChange={value=>{
+                lookupTerm.current=value.trim();setSampleCode(value);setBottle(undefined);setBottleError('')
+              }} placeholder="Código da amostra ou do frasco"/>
+              {isBottleCode&&<button className="button" disabled={bottlePending}>
+                {bottlePending?'Localizando…':'Localizar frasco'}
+              </button>}
+            </form>
             <label className="field">Fila
               <select value={['recebimento','analise','recoleta'].includes(queue) ? queue : ''} onChange={event => {
                 const next = new URLSearchParams(params)
@@ -422,6 +445,15 @@ function ResourceTable({ resource }: { resource: Resource }) {
                 Limpar seleção
               </button>
             )}
+            {bottleError&&<p className="error" role="alert">{bottleError}</p>}
+            {bottle&&<div className="bottle-lookup-result" role="status">
+              <strong>{bottle.code} · Amostra {bottle.identification} · Frasco {formatBottleNumber(bottle.bottleNumber)}</strong>
+              {bottle.purpose&&<span>{bottle.purpose}</span>}
+              {bottle.collected?<Link className="button" to={base+'/samples/'+bottle.sampleId+'?'+new URLSearchParams({frasco:bottle.code})+'#inspecao'}>
+                Abrir inspeção da amostra
+              </Link>:<><span>Frasco previsto, aguardando registro de coleta.</span>
+                <Link className="button" to={base+'/collection-routes/'+bottle.routeId}>Abrir rota</Link></>}
+            </div>}
           </div>
         )}
         {loading ? (

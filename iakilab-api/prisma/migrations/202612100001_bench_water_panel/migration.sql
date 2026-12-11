@@ -1,0 +1,1 @@
+ALTER TABLE "BenchAssay" ADD COLUMN "parameterKeys" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

@@ -31,7 +31,7 @@ export const deviceEventInput = z.discriminatedUnion('kind', [
   parts: text.optional(), cost: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).optional(), outcome: text.optional(),
  }).strict(),
  eventBase.extend({ kind: z.literal('DOCUMENT'), documentType: z.enum(['MANUAL','CERTIFICATE','INVOICE','SOP','MAINTENANCE','REPORT','OTHER']) }).strict(),
- eventBase.extend({ kind: z.literal('RELEASE'), reason: text }).strict(),
+ eventBase.extend({ kind: z.literal('RELEASE'), reason: text, functionalCheck: z.literal(true).optional() }).strict(),
 ]).refine(row => Boolean(row.supersedesId) === Boolean(row.correctionReason))
  .refine(row => !row.stock?.length || Boolean(row.requestId) && ['CALIBRATION','VERIFICATION','ADJUSTMENT'].includes(row.kind))
  .refine(row => !('nextAt' in row) || !row.nextAt || Date.parse(row.nextAt) >= Date.parse(row.occurredAt))

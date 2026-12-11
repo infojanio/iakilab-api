@@ -6,7 +6,7 @@ import { fieldDateTime } from '../services/field-operations'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Panel, usePaths } from './common'
 import { useAuth } from '../context/AuthContext'
-import { samplesService } from '../services/resources'
+import { samplesService, type BottleLabel } from '../services/resources'
 import type { InspectionDecision, SampleDTO } from '../types/report'
 
 export const inspectionLabels: Record<InspectionDecision,string> = {
@@ -15,8 +15,8 @@ export const inspectionLabels: Record<InspectionDecision,string> = {
  REJECTED: 'Rejeitada',
 }
 
-export function SampleInspection({ sample, laboratoryId, routeId, originOrder, onChange }: {
- sample: SampleDTO; laboratoryId?: string; routeId?:string; originOrder?:string; onChange: (updated: SampleDTO) => void
+export function SampleInspection({ sample, laboratoryId, routeId, originOrder, locatedBottle, bottleError, onChange }: {
+ sample: SampleDTO; laboratoryId?: string; routeId?:string; originOrder?:string; locatedBottle?:BottleLabel; bottleError?:string; onChange: (updated: SampleDTO) => void
 }) {
  const {base}=usePaths()
  const {user}=useAuth()
@@ -38,6 +38,8 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
  const visits=sample.fieldVisits??[]
  const boxes=visits.filter(visit=>visit.route.boxReceipt)
  const [selectedRoute,setSelectedRoute]=useState(()=>boxes.find(visit=>visit.route.id===routeId)?.route.id||boxes[0]?.route.id||'')
+ const locatedRoute=boxes.find(visit=>visit.route.id===locatedBottle?.routeId)?.route.id
+ useEffect(()=>{if(locatedRoute)setSelectedRoute(locatedRoute)},[locatedRoute])
  const box=boxes.find(visit=>visit.route.id===selectedRoute)
  const requiresBox=visits.some(visit=>visit.fieldRecord)
  const read=(data:FormData,key:string)=>String(data.get(key)??'').trim()
@@ -77,6 +79,11 @@ export function SampleInspection({ sample, laboratoryId, routeId, originOrder, o
  return <>
   {error&&<p className="error" role="alert">{error}</p>}
   <div id="inspecao" tabIndex={-1}>
+   {bottleError&&<p role="alert" className="error">{bottleError}</p>}
+   {locatedBottle&&<Panel title="Frasco localizado"><p>
+    <strong>{locatedBottle.code} · Frasco {formatBottleNumber(locatedBottle.bottleNumber)}</strong>
+    {locatedBottle.purpose&&' · '+locatedBottle.purpose}
+   </p></Panel>}
   <Panel title="Inspeção no recebimento">
    {sample.inspectionDecision ? <dl>
     <dt>Decisão</dt><dd>{inspectionLabels[sample.inspectionDecision]}</dd>

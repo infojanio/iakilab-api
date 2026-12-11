@@ -3,7 +3,14 @@ import {API_URL,request,notAvailable} from './api'
 import type {ClientDTO,SampleDTO,InspectionDecision,LaboratoryDTO,PlanDTO,SubscriptionDTO} from '../types/report'
 function futureResource<T>(path:string){return {list:(laboratoryId?:string)=>request<T[]>(`${path}${laboratoryId?'?laboratoryId='+encodeURIComponent(laboratoryId):''}`),byId:(id:string,laboratoryId?:string)=>request<T>(`${path}/${encodeURIComponent(id)}${laboratoryId?'?laboratoryId='+encodeURIComponent(laboratoryId):''}`),create:async(_data:Partial<T>)=>notAvailable(),update:async(_id:string,_data:Partial<T>)=>notAvailable()}}
 export const clientsService=futureResource<ClientDTO>('/clients')
-export type SampleLabel = Pick<SampleDTO, 'id' | 'identification' | 'origin'> & { serviceOrderNumber?: string; bottles?: { number: number; location: string }[] }
+export type LabelDetails = { laboratory?:string; type?:string; collectedAt?:string|null; collector?:string|null;
+ pointCode?:string|null; location?:string|null; locality?:string|null; property?:string|null; plot?:string|null; depth?:string|null }
+export type BottleReference={stopId:string;sampleId:string;number:number}
+export type BottleLabel = LabelDetails & {id:string;sampleId:string;routeId:string;collected:boolean;
+ identification:string;origin:string;serviceOrderNumber?:string;bottleNumber:number;code:string;qr:string;
+ purpose:string|null;preservation:string|null}
+export type SampleLabel = Pick<SampleDTO, 'id' | 'identification' | 'origin'> & {
+ serviceOrderNumber?:string;details?:LabelDetails;bottles?:{number:number;location:string}[];containers?:BottleLabel[] }
 export type SampleFields = Pick<SampleDTO, 'identification' | 'type' | 'collectedAt' | 'analyses'
  | 'collectionPoint' | 'property' | 'plot' | 'depth'> & { origin?: string }
 
@@ -37,8 +44,17 @@ export const samplesService = {
  labels(ids: string[], laboratoryId?: string) {
   const query = laboratoryId ? '?' + new URLSearchParams({ laboratoryId }) : ''
   return request<SampleLabel[]>('/samples/labels' + query, {
-   method: 'POST', body: JSON.stringify({ ids }),
+   method: 'POST', body: JSON.stringify({ ids, detailed:true }),
   })
+ },
+ bottleLabels(bottles:BottleReference[],laboratoryId?:string) {
+  return request<BottleLabel[]>(samplePath(laboratoryId,'/labels'),{method:'POST',body:JSON.stringify({bottles})})
+ },
+ bottle(code:string,laboratoryId?:string) {
+  return request<BottleLabel>(samplePath(laboratoryId,'/bottles/'+encodeURIComponent(code)))
+ },
+ updateBottleLabel(code:string,metadata:{purpose:string|null;preservation:string|null},laboratoryId?:string) {
+  return request<BottleLabel>(samplePath(laboratoryId,'/bottles/'+encodeURIComponent(code)),{method:'PATCH',body:JSON.stringify(metadata)})
  },
 }
 function samplePath(laboratoryId?: string, path = '') {

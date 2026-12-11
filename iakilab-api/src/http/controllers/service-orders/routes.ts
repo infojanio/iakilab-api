@@ -1,3 +1,4 @@
+import { bench } from './bench.js'
 import { confirmOrderCollection, receiveServiceOrder } from './receive-service-order.js'
 import { pigmentAnalysis } from '../samples/pigment-analysis.js'
 import type { FastifyInstance } from 'fastify'
@@ -19,6 +20,10 @@ export async function serviceOrderRoutes(
   operations: NonNullable<ReturnType<typeof makeLaboratoryUseCases>['orders']>,
 ) {
   const secure = { preHandler: verifyJWT(auth) }
+  if (operations.bench) {
+    app.get("/bench", secure, bench(operations.bench))
+    app.post("/bench", secure, bench(operations.bench, true))
+  }
   app.get('/service-orders', secure, listServiceOrders(operations.listServiceOrders))
   app.post('/service-orders', secure, createServiceOrder(operations.createServiceOrder))
   if (operations.pigmentAnalysis) {

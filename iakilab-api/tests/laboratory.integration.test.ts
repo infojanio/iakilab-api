@@ -1546,5 +1546,5 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
         console.log('OS LabMoura homologação · revisão concluída · assinatura indisponível (%s)', signerStatus.json().status)
       }
     } finally { await app.close() }
-  }, 180000)
+  }, process.env.TEST_A1_DIRECTORY ? 360_000 : 180_000)
 })

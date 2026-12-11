@@ -9,6 +9,7 @@ import { AppError } from '../domain.js'
 const ink = '#183638'
 const teal = '#14595B'
 const margin = 42
+type LaboratoryHeader = string | {name:string; document?:string|null; phone?:string|null; city?:string|null; street?:string|null; postalCode?:string|null}
 type ReportLayout = Pick<ReportRecord, 'kind' | 'identification'> & { draftData: unknown }
 
 function object(value: unknown): Record<string, unknown> {
@@ -35,7 +36,7 @@ function date(input: unknown) {
   return iso ? iso[3] + '/' + iso[2] + '/' + iso[1] : text
 }
 
-async function renderStructured(report: ReportLayout, laboratoryName: string): Promise<Buffer> {
+async function renderStructured(report: ReportLayout, laboratory: LaboratoryHeader): Promise<Buffer> {
   const draft = object(report.draftData)
   const document = new PDFKit({
     size: 'A4',
@@ -52,6 +53,12 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
   const bottom = () => document.page.height - margin
 
   function header() {
+    const profile = typeof laboratory==='string'?{name:laboratory}:laboratory
+    const laboratoryName = profile.name
+    const contact = [
+      [profile.street,profile.city,profile.postalCode&&'CEP '+profile.postalCode].filter(Boolean).join(' · '),
+      [profile.document&&'CNPJ '+profile.document,profile.phone].filter(Boolean).join(' · '),
+    ].filter(Boolean)
     if (laboratoryName.trim().toLowerCase() === 'labmoura') {
       const y = document.y
       const left = margin + 94
@@ -63,11 +70,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
         .text('LAB MOURA ANÁLISE DE ÁGUA, EFLUENTES E CONSULTORIA AMBIENTAL LTDA', left, y, {
           width: identityWidth,
         })
-      for (const line of [
-        'Rua Antônio Moura, nº 42 · Povoado Coité · Porto Franco – MA',
-        'CEP 65970-000 · CNPJ 07.650.440/0001-33 · (62) 99329-4573',
-        'albani@labmoura.com.br · www.labmoura.com.br',
-      ])
+      for (const line of contact)
         document.fillColor(ink).fontSize(8).text(line, left, document.y, { width: identityWidth })
       document.x = margin
       document.y = Math.max(document.y, y + 48)
@@ -75,6 +78,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
       return
     }
     document.fillColor(teal).fontSize(13).text(laboratoryName)
+    for(const line of contact) document.fillColor(ink).fontSize(8).text(line)
     document.moveDown(0.55)
   }
 
@@ -232,6 +236,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
       ...(draft.sampleOriginalIdentification ? [['Identificação original', draft.sampleOriginalIdentification] as [string, unknown]] : []),
       ['Identificação da amostra', draft.sampleType],
       ['Local', draft.sampleOrigin],
+      ...(draft.sampleLocality ? [['Localidade',draft.sampleLocality] as [string,unknown]] : []),
       ['Município da coleta', draft.sampleMunicipality],
       [
         'Data / hora da coleta',
@@ -256,7 +261,8 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
       table(['Parâmetro','Resultado','Unidade','Data'],[0.4,0.22,0.18,0.2],
         field.map(row => [shown(row.parameter),shown(row.result,'Pendente'),shown(row.unit,'—'),date(row.assayDate)||'—']))
     }
-    const results = records(draft.waterResults)
+    const results = records(draft.waterResults).filter(row=>!(value(row.id).startsWith('os-bancada-')&&
+      value(row.parameter).trim().toLowerCase()==='registro de bancada'))
     function waterTable(title: string, rows: Record<string, unknown>[]) {
       heading(title)
       if (!rows.length) {
@@ -271,7 +277,7 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
           shown(row.result, draft.orderSource ? 'Pendente' : '—'),
           date(row.assayDate) || '—',
           shown(row.unit, '—'),
-          shown(row.reference, 'Não definido'),
+          shown(row.reference, 'Referência não configurada'),
           shown(row.method, '—'),
         ]),
       )
@@ -307,8 +313,8 @@ async function renderStructured(report: ReportLayout, laboratoryName: string): P
   return finished
 }
 
-export async function renderReportPreview(report: ReportLayout, laboratoryName: string) {
-  const pdf = await PDFDocument.load(await renderStructured(report, laboratoryName))
+export async function renderReportPreview(report: ReportLayout, laboratory: LaboratoryHeader) {
+  const pdf = await PDFDocument.load(await renderStructured(report, laboratory))
   const font = await pdf.embedFont(StandardFonts.HelveticaBold)
   for (const page of pdf.getPages()) {
     page.drawText('PRÉVIA PARA CONFERÊNCIA · SEM EMISSÃO OU ASSINATURA', {
@@ -323,12 +329,12 @@ export async function renderReportPreview(report: ReportLayout, laboratoryName: 
 }
 
 export async function renderReportPdf(
-  report: ReportRecord,
-  laboratoryName: string,
+  report: ReportLayout,
+  laboratory: LaboratoryHeader,
   verificationUrl: URL,
   original?: Buffer,
 ) {
-  const bytes = original ?? (await renderStructured(report, laboratoryName))
+  const bytes = original ?? (await renderStructured(report, laboratory))
   let pdf: PDFDocument
   try {
     pdf = await PDFDocument.load(bytes, { updateMetadata: false })

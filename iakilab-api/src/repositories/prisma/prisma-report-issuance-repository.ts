@@ -1,4 +1,7 @@
+import { requireCurrentBench } from './current-bench.js'
+import { orderDraftSource } from '../../use-cases/reports/order-draft-source.js'
 import { randomUUID } from 'node:crypto'
+import { requireCurrentSoilAnalysis } from './current-soil-analysis.js'
 import { AppError } from '../../domain.js'
 import type { ReportRecord } from './Iprisma/reports-repository.js'
 import { Prisma } from '@prisma/client'
@@ -17,23 +20,39 @@ export class PrismaReportIssuanceRepository implements ReportIssuanceRepository 
   constructor(private db: PrismaClient) {}
 
   async claim(claim: IssuanceClaim, now: Date, expiredBefore: Date) {
-    const updated = await this.db.report.updateMany({
-      where: {
-        ...candidate(claim),
-        OR: [{ issuanceAttempt: null }, { issuanceStartedAt: { lt: expiredBefore } }],
-      },
-      data: {
-        issuanceAttempt: claim.attempt,
-        issuanceStartedAt: now,
-        issuanceFailedAt: null,
-        issuanceFailureCode: null,
-      },
+    return this.db.$transaction(async tx => {
+      const report = await tx.report.findFirst({ where: candidate(claim), select: { kind: true, draftData: true } })
+      if (!report) return false
+      const ready=await requireCurrentBench(tx,claim.laboratoryId,report.kind,report.draftData,true)
+      const source=orderDraftSource(report.draftData)
+      if (source?.calculations || !source?.sampleIds.every(id=>ready.has(id)))
+        await requireCurrentSoilAnalysis(tx,claim.laboratoryId,report.kind,report.draftData)
+      const updated = await tx.report.updateMany({
+        where: {
+          ...candidate(claim),
+          OR: [{ issuanceAttempt: null }, { issuanceStartedAt: { lt: expiredBefore } }],
+        },
+        data: {
+          issuanceAttempt: claim.attempt,
+          issuanceStartedAt: now,
+          issuanceFailedAt: null,
+          issuanceFailureCode: null,
+        },
+      })
+      return updated.count === 1
     })
-    return updated.count === 1
   }
 
   async complete(claim: IssuanceClaim, code: string, file: StoredPdf) {
     return this.db.$transaction(async (tx) => {
+      const pending = await tx.report.findFirst({
+        where: { ...candidate(claim), issuanceAttempt: claim.attempt }, select: { kind: true, draftData: true },
+      })
+      if (!pending) return false
+      const ready=await requireCurrentBench(tx,claim.laboratoryId,pending.kind,pending.draftData,true)
+      const source=orderDraftSource(pending.draftData)
+      if (source?.calculations || !source?.sampleIds.every(id=>ready.has(id)))
+        await requireCurrentSoilAnalysis(tx,claim.laboratoryId,pending.kind,pending.draftData)
       const now = new Date()
       const updated = await tx.report.updateMany({
         where: { ...candidate(claim), issuanceAttempt: claim.attempt },

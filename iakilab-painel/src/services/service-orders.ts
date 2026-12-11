@@ -34,6 +34,7 @@ export type OrderReport = {
  identification: string
  stage: 'DRAFT' | 'AWAITING_VALIDATION' | 'VALIDATED' | 'ISSUED'
  signatureVerified: boolean
+ kind?: 'WATER' | 'SOIL' | 'PDF_UPLOAD'
  sampleIds?: string[]
  returned?: boolean
  returnReason?: string | null
@@ -58,11 +59,13 @@ export type OrderCalculation = {
 export type OrderSample = Omit<SampleDTO,'collectedAt' | 'collectionOrigin'> & {
  collectedAt: string | null
  approvedCalculation?: OrderCalculation
+ benchAssays?:{id:string;kind?:'DIRECT'|'SOIL'|'PIGMENTS';records:{stage:string}[]}[]
+ soilAnalysis?: { stage: 'UNSTARTED' | 'DRAFT' | 'IN_REVIEW' | 'RETURNED' | 'APPROVED'; version?: number; revision?: number }
  collectionOrigin?: {locality:string|null;location:string;outcome?:'COLLECTED'|'PARTIAL'|'NOT_COLLECTED'|null;route:Pick<OrderCollectionRoute,'id' | 'name'>}
 }
 
 export type GuideAction = {
- kind: 'ADD'|'PLAN'|'DISPATCH'|'FIELD'|'BOX'|'RESCHEDULE'|'INSPECT'|'RECOLLECT'|'START'|'RESULT'|'VISIT'|'CREATE_REPORT'|
+ kind: 'ADD'|'PLAN'|'DISPATCH'|'FIELD'|'BOX'|'RESCHEDULE'|'INSPECT'|'RECOLLECT'|'START'|'RESULT'|'BENCH_ANALYSIS'|'SOIL_ANALYSIS'|'VISIT'|'CREATE_REPORT'|
   'DRAFT'|'RETURNED'|'REVIEW'|'ISSUE'|'OPEN_REPORT'|'CHECK_REPORT'|'NONE'
  sampleId?: string; routeId?: string; stopId?: string; reportId?: string; detail?: string
 }
@@ -76,7 +79,9 @@ export type ServiceOrderDetail = ServiceOrderSummary & {
  collectionRoutes?: OrderCollectionRoute[]
  samples: OrderSample[]
  reports: OrderReport[]
- pending: Record<WorkQueue, string[]>
+ soilAnalysisEnabled?: boolean
+ pending: Record<WorkQueue, string[]> & { benchAssays?:{id:string;kind?:'DIRECT'|'SOIL'|'PIGMENTS';records:{stage:string}[]}[]
+ soilAnalysis?: string[];benchAnalysis?:string[] }
 }
 
 export type OrderReceptionInput = {

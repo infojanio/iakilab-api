@@ -26,7 +26,10 @@ export function requireReportResults(kind: string, data: unknown) {
   const soilReady = kind === 'SOIL' && snapshot.soilSamples?.some(sample => hasResults(sample.results))
   const source = orderDraftSource(data)
   if (source) {
-    if (source.sampleIds.some(id => !source.bench[id]?.trim() && !source.calculations?.[id])) {
+    const methodSamples=new Set(Object.values(source.assays??{}).map(row=>row.sampleId))
+    if (kind === 'SOIL' && source.soilAnalysisRequired && !source.calculations && !source.sampleIds.every(id=>methodSamples.has(id)))
+      throw new AppError(422, 'REPORT_SOIL_APPROVAL_REQUIRED')
+    if (source.sampleIds.some(id => !source.bench[id]?.trim() && !source.calculations?.[id] && !methodSamples.has(id))) {
       throw new AppError(422, 'REPORT_SOURCE_PENDING')
     }
     const samples = snapshot.soilSamples

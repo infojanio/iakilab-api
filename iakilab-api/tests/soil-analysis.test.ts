@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
+import { PrismaServiceOrderRepository } from '../src/repositories/prisma/prisma-service-order-repository.js'
 import type { Actor } from '../src/domain.js'
 import type { SoilAnalysisRepository } from '../src/repositories/prisma/Iprisma/soil-analysis-repository.js'
 import { PrismaSoilAnalysisRepository } from '../src/repositories/prisma/prisma-soil-analysis-repository.js'
 import { AuthService } from '../src/use-cases/auth/auth-service.js'
 import { calculateSoil, chargeUnit, soilEntries, soilFields } from '../src/use-cases/soil-analysis/calculate.js'
 import { ManageSoilAnalysisUseCase } from '../src/use-cases/soil-analysis/manage-soil-analysis.js'
+import { approvedCalculation } from '../src/use-cases/reports/approved-calculation.js'
 import { GetLaboratoryProfileUseCase } from '../src/use-cases/users/get-laboratory-profile.js'
 import { MemoryAuth } from './memory-auth.js'
 
@@ -33,7 +35,7 @@ describe('cálculo químico de solo', () => {
   it('reproduz a ODS com o exemplo em cmolc/dm³', () => {
     const calculation = calculateSoil(example)
     expect(calculation.results.map(row => row.display)).toEqual([
-      '7,3', '11,3', '9,3', '64,60', '21,51', '22,12', '12,39', '19,47', '35,40',
+      '7,30', '11,30', '9,30', '64,60', '21,51', '22,12', '12,39', '19,47', '35,40', '3,90', '1,79',
     ])
     expect(calculation.results[3]?.value).not.toBe('64.60')
     expect(calculation.original['H + Al']?.value).toBe('4.0')
@@ -50,25 +52,41 @@ describe('cálculo químico de solo', () => {
     for (const invalid of ['-1', '1e4', 'NaN', '1,2', '']) {
       expect(soilEntries.safeParse({ Ca: entry(invalid) }).success).toBe(false)
     }
-    expect(soilEntries.safeParse({ Ca: { value: '1', unit: 'mg/cm³' } }).success).toBe(false)
+    expect(() => calculateSoil(soilEntries.parse({ Ca: { value: '1', unit: 'mg/cm³' } }))).toThrow('SOIL_UNIT_CLARIFICATION')
     expect(soilEntries.safeParse({ Unknown: entry('1') }).success).toBe(false)
+  })
+
+  it('versiona a inclusão de Na e preserva qualificadores sem convertê-los em números', () => {
+    const withoutNa = calculateSoil({ ...example, Na: null }, false, false)
+    expect(withoutNa.method).toMatchObject({ includeSodium: false })
+    expect(withoutNa.missing).toEqual([])
+    const projection = approvedCalculation({ kind: 'SOIL', stage: 'APPROVED', version: 1, calculation: withoutNa })
+    expect(projection?.rows.find(row => row.parameter === 'Na')).toBeUndefined()
+    expect(projection?.rows.find(row => row.parameter === 'SB')?.result).toBe('6,10')
+    expect(withoutNa.results.slice(0, 3).map(row => row.value)).toEqual(['6.1', '10.1', '8.1'])
+    expect(withoutNa.results.find(row => row.label === 'Ca / Mg')).toMatchObject({ display: '1,79', unit: '' })
+    const qualified = calculateSoil({ ...example, Mg: { ...entry('0.01'), qualifier: '<' } })
+    expect(qualified.original.Mg).toMatchObject({ value: '0.01', qualifier: '<' })
+    expect(qualified.normalized).not.toHaveProperty('Mg')
+    expect(qualified.results.find(row => row.label === 'SB')).toMatchObject({ value: null, reason: 'QUALIFIED_INPUT' })
+    expect(qualified.origin.Mg).toBe('MANUAL')
   })
 
   it('distingue dados pendentes de zero e calcula resultados independentes', () => {
     const partial = calculateSoil({ ...example, Al: null })
     expect(partial.missing).toEqual(['Al'])
-    expect(partial.results[1]?.display).toBe('11,3')
+    expect(partial.results[1]?.display).toBe('11,30')
     expect(partial.results[4]?.reason).toBe('PENDING_INPUT')
     const zero = calculateSoil(Object.fromEntries(soilFields.map(field => [field, entry('0')])))
     expect(zero.missing).toEqual([])
     expect(zero.results.slice(0, 3).map(row => row.value)).toEqual(['0', '0', '0'])
-    expect(zero.results.slice(3).every(row => row.reason === 'ZERO_DENOMINATOR' && row.value === null)).toBe(true)
+    expect(zero.results.filter(row => row.label !== 'Ca + Mg').slice(3).every(row => row.reason === 'ZERO_DENOMINATOR' && row.value === null)).toBe(true)
   })
 })
 
 it('exige acesso ao laboratório piloto, amostra de solo e perfil de revisão', async () => {
   const repository: SoilAnalysisRepository = {
-    sample: vi.fn().mockResolvedValue({ type: 'Solo', identification: 'S1' }),
+    sample: vi.fn().mockResolvedValue({ type: 'Solo', identification: 'S1', inspectionDecision: 'ACCEPTED' }),
     latest: vi.fn(), change: vi.fn(),
   }
   const lab = randomUUID()
@@ -80,8 +98,8 @@ it('exige acesso ao laboratório piloto, amostra de solo e perfil de revisão', 
   expect(repository.change).not.toHaveBeenCalled()
   expect(repository.sample).toHaveBeenCalledTimes(1)
   await expect(service.execute(adminScope, id, approve)).resolves.toBeUndefined()
-  expect(repository.change).toHaveBeenCalledWith(lab, id, adminScope.actor.user.id, approve)
-  vi.mocked(repository.sample).mockResolvedValue({ type: 'Água', identification: 'W1' })
+  expect(repository.change).toHaveBeenCalledWith(lab, id, adminScope.actor.user.id, approve, undefined)
+  vi.mocked(repository.sample).mockResolvedValue({ type: 'Água', identification: 'W1', inspectionDecision: null })
   await expect(service.execute(analystScope, id, { action: 'get' })).resolves.toEqual({ enabled: false })
 })
 
@@ -92,19 +110,28 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('salva, devolve, aprova e pr
   const db = new PrismaClient()
   const lab = randomUUID()
   const other = randomUUID()
-  const id = randomUUID()
+  const [id, rejected] = [randomUUID(), randomUUID()]
   const repository = new PrismaSoilAnalysisRepository(db)
   const { service, analystScope, adminScope } = setup(repository, lab)
   try {
     await db.laboratory.createMany({ data: [lab, other].map(id => ({ id, name: id, slug: id })) })
-    await db.sample.create({ data: {
-      id, laboratoryId: lab, identification: 'S1', type: 'Solo', origin: 'Teste', status: 'Em análise', collectedAt: new Date(), analyses: [],
-    } })
+    const order = await db.serviceOrder.create({ data: { laboratoryId: lab, number: '1', sampleOrigin: 'EXTERNAL_DELIVERY' } })
+    await db.sample.createMany({ data: [id, rejected].map(sampleId=>({
+      id: sampleId, laboratoryId: lab, serviceOrderId: order.id, identification: sampleId, type: 'Solo',
+      origin: 'Teste', status: 'Em análise', collectedAt: new Date(), analyses: [],
+    })) })
+    const save = { action: 'save', expected: null, entries: example } as const
+    await expect(service.execute(analystScope, id, save, order.id)).rejects.toMatchObject({ code:'SOIL_INSPECTION_REQUIRED' })
+    await new PrismaServiceOrderRepository(db).receiveOrder(lab, order.id, { close:false, boxes:[], samples:[
+      { sampleId:id, inspection:{decision:'ACCEPTED_WITH_RESERVATION', condition:'Íntegra', reason:'Ressalva de teste'} },
+      { sampleId:rejected, inspection:{decision:'REJECTED', condition:'Violada', reason:'Amostra violada'} },
+    ] }, {id:analystScope.actor.user.id,name:analystScope.actor.user.name})
+    await expect(service.execute(analystScope, rejected, save, order.id)).rejects.toMatchObject({ code:'SOIL_INSPECTION_REQUIRED' })
+    await expect(service.execute(analystScope, id, save, randomUUID())).rejects.toMatchObject({ status:404 })
     await expect(service.execute({ actor: { ...analystScope.actor, laboratoryId: other } }, id, { action: 'get' }))
       .rejects.toMatchObject({ status: 404 })
-    const save = { action: 'save', expected: null, entries: example } as const
     const concurrent = await Promise.allSettled([
-      service.execute(analystScope, id, save), service.execute(analystScope, id, save),
+      service.execute(analystScope, id, save, order.id), service.execute(analystScope, id, save, order.id),
     ])
     expect(concurrent.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     expect(concurrent.find(result => result.status === 'rejected')).toMatchObject({ reason: { status: 409 } })
@@ -119,6 +146,10 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('salva, devolve, aprova e pr
       entries: { ...example, Ca: entry('8') } })
     expect(await repository.latest(lab, id)).toMatchObject({ version: 2, stage: 'DRAFT' })
     expect(await repository.latest(lab, id, true)).toEqual(approved)
+    expect((await repository.history(lab,id))[1].events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action:'return', note:'Conferir Ca' }),
+      expect.objectContaining({ action:'approve', actorId:adminScope.actor.user.id }),
+    ]))
     const bytes = await service.execute(adminScope, id, { action: 'pdf', version: 1 })
     expect(Buffer.isBuffer(bytes)).toBe(true)
     expect((await PDFDocument.load(bytes as Buffer)).getPageCount()).toBeGreaterThan(0)
@@ -126,7 +157,8 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('salva, devolve, aprova e pr
   } finally {
     await db.soilAnalysis.deleteMany({ where: { laboratoryId: lab } })
     await db.sample.deleteMany({ where: { laboratoryId: lab } })
+    await db.serviceOrder.deleteMany({ where: { laboratoryId: lab } })
     await db.laboratory.deleteMany({ where: { id: { in: [lab, other] } } })
     await db.$disconnect()
   }
-})
+}, 30_000)

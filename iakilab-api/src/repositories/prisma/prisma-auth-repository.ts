@@ -25,7 +25,7 @@ export class PrismaAuthRepository implements AuthRepository {
   laboratory(id: string) {
     return this.db.laboratory.findUnique({
       where: { id },
-      select: { id: true, name: true, active: true, stockEnabled: true },
+      select: { id: true, name: true, active: true, stockEnabled: true, document: true, phone: true, city: true, street: true, postalCode: true },
     })
   }
   async createSession(session: Session) {

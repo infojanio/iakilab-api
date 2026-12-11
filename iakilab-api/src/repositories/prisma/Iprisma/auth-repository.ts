@@ -6,7 +6,8 @@ export interface AuthRepository {
   findUserByEmail(email: string): Promise<Account | null>
   findUser(id: string): Promise<Account | null>
   memberships(userId: string): Promise<Membership[]>
-  laboratory(id: string): Promise<{ id: string; name: string; active: boolean; stockEnabled?: boolean | null } | null>
+  laboratory(id: string): Promise<{ id: string; name: string; active: boolean; stockEnabled?: boolean | null;
+    document?: string | null; phone?: string | null; city?: string | null; street?: string | null; postalCode?: string | null } | null>
   createSession(session: Session): Promise<void>
   session(id: string): Promise<Session | null>
   refreshSession(hash: string): Promise<Session | null>

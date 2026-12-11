@@ -2,12 +2,23 @@ import { request, requestReportPreview } from './api'
 
 export const soilFields = ['Ca', 'Mg', 'K', 'Na', 'H + Al', 'Al'] as const
 export type SoilField = typeof soilFields[number]
+export const soilAnalysisStages = {
+ UNSTARTED: 'Aguardando análise', DRAFT: 'Em preenchimento', IN_REVIEW: 'Aguardando revisão',
+ RETURNED: 'Devolvida', APPROVED: 'Aprovada',
+} as const
 export const chargeUnit = 'cmolc/dm³'
-export type SoilEntries = Partial<Record<SoilField, { value: string; unit: typeof chargeUnit | 'mg/dm³' }>>
+export type SoilEntries = Partial<Record<SoilField, { value: string; unit: typeof chargeUnit | 'mg/dm³'; qualifier?: '<' | '≤' | '>' | '≥' }>>
 
+export type SoilMethod = { version: string; includeSodium: boolean; chargeDecimals: number; ratioDecimals: number; percentDecimals: number }
+export type SoilHistory = { version: number; stage: SoilSheet['stage']; events: {
+ action: 'save' | 'submit' | 'approve' | 'return'; actorId: string; author?: string; occurredAt: string; revision: number; note?: string
+}[] }
 export type SoilCalculation = {
   original: SoilEntries
   missing: SoilField[]
+  qualified?: SoilField[]
+  method?: SoilMethod
+  normalized?: Partial<Record<SoilField,string>>
   conversions: { field: SoilField; divisor: number }[]
   results: {
     label: string
@@ -15,7 +26,7 @@ export type SoilCalculation = {
     formula: string
     display: string | null
     operands: Record<string, string | null>
-    reason: 'PENDING_INPUT' | 'ZERO_DENOMINATOR' | null
+    reason: 'PENDING_INPUT' | 'ZERO_DENOMINATOR' | 'QUALIFIED_INPUT' | null
   }[]
 }
 
@@ -32,12 +43,15 @@ type Availability = { enabled: false } | {
   current: SoilSheet | null
   approvedVersion?: number
   canReview: boolean
+  canAnalyze: boolean
+  history: SoilHistory[]
+  method: SoilMethod
   massMethodValidated: boolean
 }
 
-export function soilAnalysisService(sampleId: string, lab?: string) {
+export function soilAnalysisService(sampleId: string, lab?: string, orderId?: string) {
   const path = '/samples/' + encodeURIComponent(sampleId) + '/soil-analysis'
-  const query = lab ? '?' + new URLSearchParams({ laboratoryId: lab }) : ''
+  const query = '?' + new URLSearchParams({ ...(lab && { laboratoryId: lab }), ...(orderId && { serviceOrderId: orderId }) })
   const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
   return {
     get: () => request<Availability>(path + query),

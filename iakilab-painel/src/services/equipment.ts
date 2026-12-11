@@ -21,7 +21,8 @@ export type Equipment = Device & {
  profile: Profile | null; parameters: { parameter: string }[]; allocations?: Allocation[]
  state: { operational: keyof typeof operationalLabels; metrological: keyof typeof metrologicalLabels
   calibrationDue?: string; calibrationStatus: 'EXPIRED' | 'DUE' | 'MISSING' | 'OK' | 'NA'; verificationPending: boolean
-  maintenanceDue?: string; maintenancePending: boolean; maintenanceUpcoming: boolean; blocking: boolean }
+  maintenanceDue?: string; maintenancePending: boolean; maintenanceUpcoming: boolean; blocking: boolean
+  maintenanceEventId?: string; maintenanceOpen?: boolean; maintenanceReleasePending?: boolean; releaseEvidenceReady?: boolean; functionalReleaseAllowed?: boolean }
 }
 type EquipmentData = { historicalRoutes?: {id:string;name?:string;dispatchedAt:string}[]; fieldMeasurements?: {id:string;routeId:string;location:string;measurement:{parameter:string;measuredAt:string;equipment:{state:{metrological:keyof typeof metrologicalLabels}}}}[]
  used?: { id:string; identification:string; analysisEquipment:{id:string;at:string;parameter?:string;state:{metrological:keyof typeof metrologicalLabels}}[] }[]; devices: Equipment[]; parameters: string[]; categories: string[]; canRelease: boolean; stockEnabled: boolean }

@@ -1,3 +1,4 @@
+import { bottleLabel,bottleLabelSelect,type BottleReference } from './bottle-label-data.js'
 import { equipmentTrace } from './equipment-trace.js'
 import { lockPreparation, snapshotJson } from './collection-preparation-evaluation.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
@@ -77,6 +78,42 @@ export class PrismaSamplesRepository implements SamplesRepository {
         ...(serviceOrder && { serviceOrderNumber: serviceOrder.number }),
         ...(bottles.length && { bottles }),
       }
+    })
+  }
+
+  async detailedSampleLabels(laboratoryId:string,ids:string[]) {
+    const rows=await this.db.sample.findMany({where:{laboratoryId,active:true,collectedAt:{not:null},id:{in:ids}},
+      select:{id:true,identification:true,origin:true,type:true,collectedAt:true,collectionPoint:true,depth:true,plot:true,property:true,
+        laboratory:{select:{name:true}},serviceOrder:{select:{number:true}},
+        collectionBottles:{where:{collected:true},orderBy:[{number:'asc'},{stopId:'asc'}],select:bottleLabelSelect},
+        collectionStops:{where:{outcome:'COLLECTED'},orderBy:[{collectedAt:'desc'},{executedAt:'desc'},{id:'asc'}],take:1,
+          select:{bottles:true,location:true,pointCode:true}},
+      }})
+    return rows.map(({id,identification,origin,laboratory,serviceOrder,collectionBottles,collectionStops,...details})=>{
+      const legacy=collectionStops[0]
+      return {id,identification,origin,serviceOrderNumber:serviceOrder?.number,
+        details:{...details,laboratory:laboratory.name,pointCode:legacy?.pointCode,location:legacy?.location??details.collectionPoint},
+        bottles:legacy?Array.from({length:legacy.bottles},(_,index)=>({number:index+1,location:legacy.location})):undefined,
+        containers:collectionBottles.map(bottleLabel)}
+    })
+  }
+
+  async bottleLabels(laboratoryId:string,refs:BottleReference[]) {
+    const rows=await this.db.collectionBottle.findMany({where:{laboratoryId,sample:{active:true},OR:refs},select:bottleLabelSelect})
+    return rows.map(bottleLabel)
+  }
+
+  async bottleByCode(laboratoryId:string,labelNumber:number) {
+    const row=await this.db.collectionBottle.findFirst({where:{laboratoryId,labelNumber,sample:{active:true}},select:bottleLabelSelect})
+    return row&&bottleLabel(row)
+  }
+
+  async updateBottleLabel(laboratoryId:string,labelNumber:number,metadata:{purpose:string|null;preservation:string|null}) {
+    return this.db.$transaction(async db=>{
+      const {count}=await db.collectionBottle.updateMany({where:{laboratoryId,labelNumber,sample:{active:true}},data:metadata})
+      if(!count)return null
+      const row=await db.collectionBottle.findFirstOrThrow({where:{laboratoryId,labelNumber},select:bottleLabelSelect})
+      return bottleLabel(row)
     })
   }
 

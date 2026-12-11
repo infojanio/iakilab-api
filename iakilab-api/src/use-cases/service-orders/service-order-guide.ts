@@ -4,7 +4,7 @@ import { collectedForServiceOrder } from './service-order-next-step.js'
 
 type Action = {
  kind: 'ADD' | 'PLAN' | 'DISPATCH' | 'FIELD' | 'BOX' | 'RESCHEDULE' | 'INSPECT' | 'RECOLLECT' | 'START' | 'RESULT' |
- 'VISIT' | 'CREATE_REPORT' | 'DRAFT' | 'RETURNED' | 'REVIEW' | 'ISSUE' | 'OPEN_REPORT' | 'CHECK_REPORT' | 'NONE'
+ 'BENCH_ANALYSIS' | 'SOIL_ANALYSIS' | 'VISIT' | 'CREATE_REPORT' | 'DRAFT' | 'RETURNED' | 'REVIEW' | 'ISSUE' | 'OPEN_REPORT' | 'CHECK_REPORT' | 'NONE'
  sampleId?: string
  routeId?: string
  stopId?: string
@@ -24,7 +24,7 @@ function reportAction(report: ServiceOrderDetail['reports'][number]): Action {
  return action('DRAFT', report.identification, target)
 }
 
-export function serviceOrderGuide(order: ServiceOrderDetail) {
+export function serviceOrderGuide(order: ServiceOrderDetail, soilStatus = new Map<string, string>()) {
  const own = order.sampleOrigin === 'OWN_COLLECTION'
  const active = order.samples.filter(sample => sample.active)
  const reportIds = new Map<string, typeof order.reports[number]>()
@@ -54,7 +54,9 @@ export function serviceOrderGuide(order: ServiceOrderDetail) {
   else if (!sample.inspectionDecision) next = action('INSPECT', sample.identification, target)
   else if (sample.inspectionDecision === 'REJECTED')
    next = action(sample.recollectionResolvedAt ? 'NONE' : 'RECOLLECT', sample.identification, target)
-  else if (!sample.analysisResult) next = action(sample.analysisStartedAt ? 'RESULT' : 'START', sample.identification, target)
+  else if (soilStatus.has(sample.id) && soilStatus.get(sample.id) !== 'APPROVED')
+   next = action(sample.benchAssays?.length ? 'BENCH_ANALYSIS' : 'SOIL_ANALYSIS', soilStatus.get(sample.id), target)
+  else if (!sample.analysisResult && soilStatus.get(sample.id) !== 'APPROVED') next = action(sample.analysisStartedAt ? 'RESULT' : 'START', sample.identification, target)
   else {
    const report = reportIds.get(sample.id)
    next = report ? { ...reportAction(report), ...target } : unknown
@@ -72,7 +74,7 @@ export function serviceOrderGuide(order: ServiceOrderDetail) {
   [pendingStop.location, pendingStop.route.name].filter(Boolean).join(' · '), { routeId: pendingStop.route.id, stopId: pendingStop.id })
  const first = (...kinds: Action['kind'][]) => rows.find(row => kinds.includes(row.next.kind))?.next
  const next = routeAction || (!active.length ? action('ADD') : undefined)
-  || first('BOX', 'INSPECT', 'RECOLLECT') || first('PLAN', 'RESCHEDULE') || first('START', 'RESULT')
+  || first('BOX', 'INSPECT', 'RECOLLECT') || first('PLAN', 'RESCHEDULE') || first('BENCH_ANALYSIS', 'SOIL_ANALYSIS', 'START', 'RESULT')
   || (order.sampleOrigin !== 'EXTERNAL_DELIVERY' && !order.visitCompletedAt ? action('VISIT') : undefined)
   || first('CREATE_REPORT')
   || order.reports.map(reportAction).find(report => report.kind !== 'OPEN_REPORT')
@@ -80,7 +82,7 @@ export function serviceOrderGuide(order: ServiceOrderDetail) {
  return { next, samples: rows, progress: {
   registered: active.length, collected: active.filter(collectedForServiceOrder).length,
   inspected: active.filter(sample => Boolean(sample.inspectionDecision)).length,
-  analyzed: active.filter(sample => Boolean(sample.analysisResult)).length,
+  analyzed: active.filter(sample => (soilStatus.has(sample.id) ? soilStatus.get(sample.id) === 'APPROVED' : Boolean(sample.analysisResult))).length,
   issued: order.reports.filter(report => report.stage === 'ISSUED').length,
  } }
 }

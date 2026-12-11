@@ -28,6 +28,9 @@ it('calcula vencimento, verificação reprovada e bloqueio por retirada', () => 
  const release = {...record,id:randomUUID(),kind:'RELEASE',occurredAt:new Date('2026-12-07T10:00:00Z'),record:{}}
  expect(equipmentStatus({active:true,profile:{controls:{}}},[record,healthy],false,at).blocking).toBe(true)
  expect(equipmentStatus({active:true,profile:{controls:{}}},[record,healthy,release],false,at).blocking).toBe(false)
+ const maintenance = {...record,id:randomUUID(),kind:'MAINTENANCE',record:{completedAt:'2026-12-06T16:00:00Z'}}
+ expect(equipmentStatus({active:true,profile:{controls:{}}},[maintenance],false,at).functionalReleaseAllowed).toBe(true)
+ expect(equipmentStatus({active:true,profile:{controls:{}}},[maintenance,record],false,at).functionalReleaseAllowed).toBe(false)
  expect(equipmentStatus({ active: true }, [], true, at)).toMatchObject({ operational: 'IN_USE', blocking: true })
 })
 
@@ -53,10 +56,17 @@ it('separa administração cadastral, acesso entre laboratórios e autorização
  expect(repository.equipmentCatalog).toHaveBeenCalledWith(lab)
  expect(repository.importEquipment).toHaveBeenCalledTimes(1)
  expect(repository.importEquipment).toHaveBeenCalledWith(lab, batch.items, actor)
- await expect(useCase.execute({ actor: { ...user, role: 'ADMIN' } }, { action: 'event', id: randomUUID(), data: {
+ const release = { action: 'event', id: randomUUID(), data: {
   kind: 'RELEASE', occurredAt: new Date().toISOString(), responsible: actor.name, procedure: 'Análise', reason: 'Teste', standards: [],
- } })).rejects.toMatchObject({ status: 403 })
+ } } as const
+ const releaseCommand = { ...release, data: { ...release.data, standards: [] } }
+ await expect(useCase.execute({ actor: user }, { action: 'equipment' })).resolves.toMatchObject({canRelease:false})
+ await expect(useCase.execute({ actor: admin }, { action: 'equipment' })).resolves.toMatchObject({canRelease:true})
+ await expect(useCase.execute({ actor: user }, releaseCommand)).rejects.toMatchObject({ status: 403 })
+ await expect(useCase.execute({ actor: admin, laboratoryId: other }, releaseCommand)).rejects.toMatchObject({ status: 403 })
  expect(repository.addEvent).not.toHaveBeenCalled()
+ await useCase.execute({ actor: admin }, releaseCommand)
+ expect(repository.addEvent).toHaveBeenCalledWith(lab,release.id,releaseCommand.data,actor,undefined)
 })
 
 it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('baixa padrões uma vez, bloqueia alocação duplicada e devolve com trilha', async () => {
@@ -104,6 +114,24 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('baixa padrões uma vez, blo
   await routes.dispatch(lab,second.id,{}, {name:actor.name,at:now},selection)
   await repository.returnDevice(lab,device.id,second.id,'Avaria registrada',true,actor)
   expect(await repository.equipment(lab,device.id)).toMatchObject({devices:[{state:{operational:'MAINTENANCE',blocking:true}}]})
+  const maintenance = await db.fieldDeviceEvent.findFirstOrThrow({ where: { laboratoryId:lab,deviceId:device.id,kind:'MAINTENANCE' } })
+  const completedAt = new Date().toISOString()
+  const nextAt = new Date(Date.now()+7*86400000).toISOString()
+  const procedure = { occurredAt:maintenance.occurredAt.toISOString(), responsible:actor.name, procedure:'Reparo', standards:[] }
+  await repository.addEvent(lab,device.id,{ ...procedure,kind:'MAINTENANCE',maintenanceType:'CORRECTIVE',completedAt,nextAt,
+   supersedesId:maintenance.id,correctionReason:'Conclusão do reparo' },actor)
+  expect(await repository.equipment(lab,device.id)).toMatchObject({devices:[{state:{operational:'UNAVAILABLE',blocking:true,
+   maintenanceOpen:false,maintenanceReleasePending:true,maintenanceUpcoming:true,releaseEvidenceReady:false,functionalReleaseAllowed:true}}]})
+  const release = { ...procedure,kind:'RELEASE' as const,reason:'Retorno ao uso' }
+  await expect(repository.addEvent(lab,device.id,{...release,occurredAt:completedAt},actor))
+   .rejects.toMatchObject({code:'EQUIPMENT_RELEASE_REQUIRES_EVIDENCE'})
+  await repository.saveDevice(lab,device.id,{code:device.code,name:device.name,type:device.type,active:true,
+   profile:{usage:'BOTH',status:'UNAVAILABLE',controls:{}}},actor)
+  await repository.addEvent(lab,device.id,{...release,functionalCheck:true,occurredAt:new Date().toISOString()},actor)
+  expect(await repository.equipment(lab,device.id)).toMatchObject({devices:[{state:{operational:'AVAILABLE',blocking:false,
+   maintenanceReleasePending:false,maintenanceUpcoming:true},events:expect.arrayContaining([
+    expect.objectContaining({kind:'RELEASE',record:expect.objectContaining({functionalCheck:true,reason:'Retorno ao uso'})}),
+   ])}]})
  } finally {
   await db.stockMovement.deleteMany({where:{laboratoryId}})
   await db.stockLot.deleteMany({where:{laboratoryId}})
@@ -116,7 +144,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('baixa padrões uma vez, blo
   await db.laboratory.deleteMany({where:{id:laboratoryId}})
   await db.$disconnect()
  }
-}, 15000)
+}, 30000)
 
 it.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('importa unidades com códigos próprios e preserva o controle metrológico', async () => {
  const url = new URL(process.env.DATABASE_URL ?? '')

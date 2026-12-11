@@ -4,6 +4,8 @@ export type OrderDraftSource = {
   requestId: string
   bench: Record<string, string>
   calculations?: Record<string, number>
+  assays?: Record<string, { sampleId:string; methodId:string; methodVersion:number; revision:number }>
+  soilAnalysisRequired?: true
 }
 
 export function orderDraftSource(data: unknown): OrderDraftSource | undefined {

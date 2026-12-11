@@ -1,0 +1,22 @@
+import type { BenchMethod, BenchRecord } from '@prisma/client'
+import type { BenchCalculation, Definition, Readings } from '../../../use-cases/bench/calculation.js'
+
+export type BatchReading = { assayId: string; sampleId: string; revision: number; readings: Readings }
+export type MethodChange =
+  | { action:'create'; definition:Definition; reason:string; previousId?:string }
+  | { action:'configure'; id:string; revision:number; definition:Definition; reason:string }
+  | { action:'submit'; id:string; revision:number; readings:Readings; expected:Record<string,string> }
+  | { action:'approve'|'archive'; id:string; revision:number }
+
+export interface BenchRepository {
+  methods(lab: string): Promise<BenchMethod[]>
+  changeMethod(lab: string, actor: string, change: MethodChange,
+    evidence: (method: BenchMethod, readings: Readings, expected: Record<string,string>) => BenchCalculation): Promise<BenchMethod>
+  workspace(lab: string, orderId: string): Promise<unknown>
+  projection(lab:string,orderId:string,sampleIds:string[]): Promise<unknown>
+  assign(lab: string, actor: string, orderId: string, sampleIds: string | string[], methodId: string, parameterKeys?: string[]): Promise<unknown>
+  batch(lab: string, actor: string, orderId: string, rows: BatchReading[], save: boolean,
+    calculate: (method: BenchMethod, readings: Readings, parameterKeys?: string[]) => BenchCalculation): Promise<unknown>
+  review(lab:string, actor:string, orderId:string, assayId:string, revision:number,
+    action:'submit'|'approve'|'return', note?:string): Promise<BenchRecord>
+}

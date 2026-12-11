@@ -7,6 +7,7 @@ import { FieldPlanner, RoutePointExecution } from '../pages/CollectionRoutes'
 import { ApiError } from '../services/api'
 import { collectionRoutesService, outcomeLabels, type Route } from '../services/collection-routes'
 import { fieldOperations, type FieldProfile } from '../services/field-operations'
+import { soilAnalysisStages } from '../services/soil-analysis'
 import { orderSampleKind, orderSampleRestriction } from '../services/order-report-draft'
 import { isPigmentSample } from '../services/pigment-analysis'
 import { samplesService } from '../services/resources'
@@ -21,7 +22,7 @@ import { RouteDispatch } from './RouteDispatch'
 import { orderStops, ServiceOrderDocument, serviceOrderLogo } from './ServiceOrderDocument'
 import { SampleForm } from './SampleForm'
 import { inspectionLabels } from './SampleInspection'
-import { LabelPrint, SampleLabelCards, type PrintableLabel } from './SampleLabels'
+import { LabelPrint, SampleLabelCards, printLabels, useBottleLabels, type PrintableLabel } from './SampleLabels'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date())
 const collectionStages=['Preparar coleta','Registrar retorno','Receber e encerrar']
@@ -68,9 +69,19 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
  const closed=order?.nextStep==='COMPLETED'
  const pendingDispatch=summaries.filter(route=>!route.dispatchedAt)
  const pendingField=summaries.filter(route=>route.executionPending)
- const stages=own?collectionStages:deliveryStages
+ const soilWorkspace=Boolean(order?.soilAnalysisEnabled&&order.samples.some(sample=>sample.active!==false&&orderSampleKind(sample.type)==='SOIL'))
+ const soilSamples=order?.samples.filter(sample=>sample.active!==false&&orderSampleKind(sample.type)==='SOIL')??[]
+ const soilPending=soilWorkspace&&Boolean(order?.pending.soilAnalysis?.length)
+ const methodPending=Boolean(order?.pending.benchAnalysis?.length)
+ const analysisWorkspace=soilWorkspace||Boolean(order?.samples.some(sample=>sample.benchAssays?.length))
+ const analysisPending=methodPending||soilPending
+ const hasBenchSamples=Boolean(order?.samples.some(sample=>!orderSampleRestriction(sample)))
+ const receiptStages=own?collectionStages:deliveryStages
+ const stages=analysisWorkspace?[...receiptStages,'Análise','Laudo']:receiptStages
+ const soilPath=base+'/service-orders/'+id+'/calculations'
  const planning=own&&(!summaries.length||pendingDispatch.length>0||!order?.collectionDocumentsPrintedAt)
  const step=own?(planning?0:pendingField.length?1:2):(order?.samples.some(sample=>sample.active!==false)?1:0)
+ const workflowStep=closed&&analysisWorkspace?(analysisPending?receiptStages.length:receiptStages.length+1):step
  const hasArrivals=Boolean(order?.samples.some(sample=>sample.active!==false&&sample.collectedAt))
  const points=routes?.flatMap(route=>route.stops.map(stop=>({route,stop})))??[]
  const selectable=points.filter(({route,stop})=>route.dispatchedAt&&!stop.outcome&&
@@ -85,13 +96,14 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
   setRoutes(undefined)
   setReload(value=>value+1)
  }
- const labels=routes?.flatMap(route=>route.stops.flatMap(stop=>stop.plannedBottles.length
+ const labels=routes?.flatMap(route=>route.stops.flatMap<PrintableLabel>(stop=>stop.plannedBottles.length
   ? stop.plannedBottles.filter(b=>b.sample.serviceOrderId===id&&b.sample.active!==false).map(b=>({
    id:stop.id+':'+b.sample.id+':'+b.number, identification:b.sample.identification, origin:'Coleta própria',
    serviceOrderNumber:order?.number, location:stop.location, bottleNumber:b.number,
+   bottleRef:{stopId:stop.id,sampleId:b.sample.id,number:b.number},
   })) : stop.serviceOrderId===id ? Array.from({length:stop.bottles},(_,index)=>({
    id:stop.id+':'+index,identification:stop.sampleCode,origin:'Coleta própria',serviceOrderNumber:order?.number,
-   location:stop.location,bottleNumber:index+1,
+   location:stop.location,pointCode:stop.pointCode,laboratory:order?.laboratory?.name,bottleNumber:index+1,
   })) : []))
  const refresh=async()=>{
   setOrder(await ordersService.detail(id,lab))
@@ -132,15 +144,28 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
     <div><dt>Prazo</dt><dd>{order.deliveryDueDate?date(order.deliveryDueDate):'Sem prazo'}</dd></div>
    </dl>
    <ol className="operational-stages" aria-label="Etapas da ordem">
-    {stages.map((title,index)=><li key={title} aria-current={!closed&&index===step?'step':undefined}>
-     <span>{index+1}</span>{title}{(closed||index<step)&&<small>Concluída</small>}
+    {stages.map((title,index)=><li key={title} aria-current={(!closed||analysisWorkspace)&&index===workflowStep?'step':undefined}>
+     <span>{index+1}</span>{title}{((closed&&!analysisWorkspace)||index<workflowStep)&&<small>Concluída</small>}
     </li>)}
    </ol>
    <section id="proxima-acao" tabIndex={-1} className={closed?'order-next-action order-next-report':'order-next-action'}>
-    <h2>{closed?'Ordem encerrada':stages[step]}</h2>
+    <h2>{closed?'Recebimento concluído':stages[step]}</h2>
     {closed?<>
      <p>{order.operationalClosedAt?'Encerrada em '+new Date(order.operationalClosedAt).toLocaleString('pt-BR')+'.':'Atendimento concluído.'}</p>
-     <OrderReportNextAction order={order} base={base} selectSamples={()=>setEditor('report')}/>
+     {hasBenchSamples?<>
+      <p>As amostras aceitas estão disponíveis para análise.</p>
+      <div className="order-row-actions">
+       <Link className="button primary" to={soilPath}>Ir para análise de bancada</Link>
+       {order.reports.length>0&&<a className="button" href="#laudos-da-os" onClick={()=>{
+        const panel=document.getElementById('laudos-da-os')
+        if(panel instanceof HTMLDetailsElement)panel.open=true
+       }}>Ver laudos da OS</a>}
+      </div>
+     </>:<>
+      <p>Nenhuma amostra aceita para análise. {order.pending.recollection.length?'Consulte as amostras rejeitadas para acompanhar a recoleta.':'Confira a situação de recebimento na lista de amostras.'}</p>
+      {order.samples.length>0&&<a className="button" href="#amostras-da-os">Consultar amostras e inspeção</a>}
+      <OrderReportNextAction order={order} base={base} selectSamples={()=>setEditor('report')}/>
+     </>}
     </>:<>
      {own&&planning&&<>
       {!summaries.length?<p>Crie ou vincule uma rota com os pontos de coleta, amostras e frascos previstos.</p>:
@@ -171,12 +196,25 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
        {(hasArrivals||own&&summaries.length>0)&&<button className="button primary" disabled={own&&!routes}
         onClick={()=>setEditor('receive')}>{order.pending.reception.length||own&&hasArrivals&&summaries.some(route=>!route.boxReceived)?'Conferir recebimento':'Encerrar OS'}</button>}
       </div>
-      {hasArrivals&&<p>Depois de concluir o recebimento e encerrar a OS, o próximo passo é preparar o laudo das amostras aceitas.</p>}
+      {hasArrivals&&<p>{soilWorkspace?'Após a inspeção, encaminhe as amostras de solo aceitas para análise. Encerre o recebimento para abrir o laudo.':'Depois de concluir o recebimento e encerrar a OS, o próximo passo é preparar o laudo das amostras aceitas.'}</p>}
      </>}
     </>}
     {routeError&&<p className="error" role="alert">{routeError} <button className="text-button" onClick={()=>setReload(value=>value+1)}>Tentar novamente</button></p>}
     {own&&routes===undefined&&!routeError&&<p role="status">Carregando rotas vinculadas…</p>}
    </section>
+   <p><Link className="button" to={soilPath}>Ensaios e fichas de bancada</Link></p>
+   {soilWorkspace&&soilSamples.length>0&&<Panel title="Análise de solo">
+    <div className="table-wrap"><table>
+     <thead><tr><th>Código analítico</th><th>Profundidade</th><th>Recebimento</th><th>Situação da análise</th><th>Ação</th></tr></thead>
+     <tbody>{soilSamples.filter(sample=>!sample.benchAssays?.length).map(sample=><tr key={sample.id}>
+      <th scope="row">{sample.identification}</th><td>{sample.depth||'—'}</td>
+      <td>{sample.inspectionDecision ? inspectionLabels[sample.inspectionDecision] : 'Aguardando inspeção'}
+       {sample.inspectionReason&&<small className="cell-sub">{sample.inspectionReason}</small>}</td>
+      <td>{sample.soilAnalysis ? soilAnalysisStages[sample.soilAnalysis.stage] : 'Análise indisponível'}</td>
+      <td>{sample.soilAnalysis&&<Link className="button small" to={soilPath+'?'+new URLSearchParams({amostra:sample.id})}>Análise de solo</Link>}</td>
+     </tr>)}</tbody>
+    </table></div>
+   </Panel>}
    {own&&summaries.length>0&&<details className="operational-reports">
     <summary>Rotas e documentos da coleta ({summaries.length})</summary>
     <ul className="order-linked-routes">{summaries.map(route=><li key={route.id}>
@@ -185,7 +223,7 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
     </li>)}</ul>
     <button className="button" disabled={!routes} onClick={()=>setEditor('print')}>Ver documentos e reimprimir</button>
    </details>}
-   {(points.length>0||unlinkedSamples.length>0)&&<Panel title={own?'Pontos e amostras':'Amostras entregues'}>
+   {(points.length>0||unlinkedSamples.length>0)&&<div id="amostras-da-os"><Panel title={own?'Pontos e amostras':'Amostras entregues'}>
     <div className="table-wrap"><table className="order-execution-table">
      <thead><tr><th scope="col">{own?'Ponto / origem':'Origem'}</th><th scope="col">Amostras</th><th scope="col">Situação</th></tr></thead>
      <tbody>
@@ -211,7 +249,7 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
       </tr>)}
      </tbody>
     </table></div>
-   </Panel>}
+   </Panel></div>}
    <details id="laudos-da-os" className="operational-reports">
     <summary>Laudos{order.reports.length?' ('+order.reports.length+')':''}</summary>
     <div className="order-row-actions">
@@ -222,7 +260,7 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
     </div>
     {order.reports.map(report=><p key={report.id}><Link to={base+'/reports/'+report.id+'?os='+id}>{report.identification}</Link></p>)}
    </details>
-   {!order.operationalClosedAt&&order.samples.some(sample=>sample.active!==false&&sample.collectedAt&&isPigmentSample(sample.type))&&
+   {!order.operationalClosedAt&&order.samples.some(sample=>sample.active!==false&&sample.collectedAt&&isPigmentSample(sample.type)&&!sample.benchAssays?.some(assay=>assay.kind==='PIGMENTS'))&&
     <details className="operational-reports"><summary>Clorofila e feofitina</summary>
      <PigmentAnalysis orderId={id} laboratoryId={lab} samplePath={sampleId=>base+'/samples/'+sampleId+'#pigmentos'}/>
     </details>}
@@ -254,7 +292,7 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
    {editor==='print'&&routes&&<OrderDocuments order={order} routes={routes} labels={labels??[]} lab={lab}
     onClose={closeEditor} onLabels={()=>setEditor('labels')} onConfirm={!closed&&!pendingDispatch.length&&!order.collectionDocumentsPrintedAt?confirmPrinting:undefined}
     confirming={confirming} confirmationError={error}/>}
-   {editor==='labels'&&<LabelPrint title="Etiquetas da ordem de serviço" labels={labels} onClose={()=>setEditor('print')}/>}
+   {editor==='labels'&&<LabelPrint title="Etiquetas da ordem de serviço" labels={labels} laboratoryId={lab} onClose={()=>setEditor('print')}/>}
    {!closed&&editor==='receive'&&routes&&<OrderReception order={order} routes={routes} lab={lab} onClose={closeEditor} onSave={updated=>{
     setOrder(updated);setReload(value=>value+1)
     if(updated.nextStep==='COMPLETED')requestAnimationFrame(()=>document.getElementById('proxima-acao')?.focus())
@@ -325,7 +363,8 @@ function OrderDocuments({order,routes,labels,lab,onClose,onLabels,onConfirm,conf
  const [error,setError]=useState('')
  const logo=serviceOrderLogo(order)
  const [loadedLogo,setLoadedLogo]=useState<string>()
- const printReady=(!logo||loadedLogo===logo)&&(orderOnly||Boolean(profiles))
+ const enriched=useBottleLabels(labels,lab)
+ const printReady=(!logo||loadedLogo===logo)&&(orderOnly||Boolean(profiles)&&enriched.ready)
  useEffect(()=>{
   let active=true
   if(orderOnly)return
@@ -334,11 +373,11 @@ function OrderDocuments({order,routes,labels,lab,onClose,onLabels,onConfirm,conf
  },[lab,orderOnly])
  return <Modal title={orderOnly?"Ordem de serviço":"Documentos da coleta"} onClose={()=>{if(!confirming)onClose()}}>
   {!orderOnly&&<p>Imprima o conjunto ou use a impressão separada para as etiquetas.</p>}
-  {(error||confirmationError)&&<p role="alert" className="error">{error||confirmationError}</p>}
+  {(error||confirmationError||enriched.error)&&<p role="alert" className="error">{error||confirmationError||enriched.error}</p>}
   {!orderOnly&&!profiles&&!error&&<p role="status">Carregando fichas…</p>}
   <div className="modal-actions">
    {!!labels.length&&<button className="button" disabled={confirming} onClick={onLabels}>Imprimir só etiquetas</button>}
-   <button className={onConfirm?'button':'button primary'} disabled={!printReady||confirming} onClick={()=>window.print()}>{orderOnly?"Imprimir OS":"Imprimir documentos"}</button>
+   <button className={onConfirm?'button':'button primary'} disabled={!printReady||confirming} onClick={()=>void printLabels('.order-label-grid').catch(()=>setError('Não foi possível carregar os códigos QR.'))}>{orderOnly?"Imprimir OS":"Imprimir documentos"}</button>
    {onConfirm&&<button className="button primary" disabled={!printReady||confirming} onClick={onConfirm}>
     {confirming?'Confirmando…':'Confirmar impressão'}
    </button>}
@@ -347,7 +386,7 @@ function OrderDocuments({order,routes,labels,lab,onClose,onLabels,onConfirm,conf
    <ServiceOrderDocument order={order} routes={routes} logo={logo} onLogoReady={()=>setLoadedLogo(logo)}/>
    {!orderOnly&&routes.map(route=><div key={route.id}>{orderStops(route,order.id)
     .map(stop=><CollectionSheet key={stop.id} route={route} stop={{...stop,plannedBottles:stop.plannedBottles.filter(b=>b.sample.serviceOrderId===order.id&&b.sample.active!==false)}} profile={profiles?.find(row=>row.collectionType===stop.collectionType)}/>)}</div>)}
-   {!!labels.length&&<section className="order-print-labels"><h3>Etiquetas da coleta</h3><SampleLabelCards labels={labels} className="order-label-grid"/></section>}
+   {!!enriched.labels?.length&&<section className="order-print-labels"><h3>Etiquetas da coleta</h3><SampleLabelCards labels={enriched.labels} className="order-label-grid"/></section>}
   </div>
 
  </Modal>

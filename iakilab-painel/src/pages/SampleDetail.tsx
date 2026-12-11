@@ -12,7 +12,7 @@ import { SampleInspection } from '../components/SampleInspection'
 import { SampleLabels } from '../components/SampleLabels'
 import { useAuth } from '../context/AuthContext'
 import { date } from '../data/demo'
-import { samplesService } from '../services/resources'
+import { samplesService, type BottleLabel } from '../services/resources'
 import type { SampleDTO } from '../types/report'
 
 export default function SampleDetail() {
@@ -37,7 +37,21 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
   return () => { active = false }
  }, [id, laboratoryId])
 
- const { state, hash } = useLocation()
+ const { state, hash, search } = useLocation()
+ const code=new URLSearchParams(search).get('frasco')
+ const [bottle,setBottle]=useState<BottleLabel>()
+ const [bottleError,setBottleError]=useState('')
+ useEffect(()=>{
+  setBottle(undefined);setBottleError('')
+  if(!code)return
+  let active=true
+  samplesService.bottle(code,laboratoryId).then(value=>{
+   if(!active)return
+   if(value.sampleId===id)setBottle(value)
+   else setBottleError('O frasco informado pertence a outra amostra.')
+  }).catch(()=>{if(active)setBottleError('Frasco indisponível no laboratório ativo.')})
+  return()=>{active=false}
+ },[code,id,laboratoryId])
  const loaded = Boolean(sample)
  useEffect(() => {
   if (!loaded || !['#inspecao','#analise','#recoleta','#pigmentos'].includes(hash)) return
@@ -71,7 +85,7 @@ function SampleDetailContent({ id, base, laboratoryId }: { id: string; base: str
     {sample.serviceOrderId&&<><dt>Ordem de serviço</dt><dd><Link to={base+'/service-orders/'+sample.serviceOrderId}>Abrir OS</Link></dd></>}
     <dt>Análises</dt><dd>{sample.analyses.join(', ') || '—'}</dd>
    </dl></Panel> : <p role="status">Carregando amostra…</p>}
-  {sample&&<SampleInspection sample={sample} laboratoryId={laboratoryId} routeId={state?.fromCollectionRoute} originOrder={state?.originOrder||sample.serviceOrderId} onChange={setSample}/>}
+  {sample&&<SampleInspection sample={sample} laboratoryId={laboratoryId} routeId={state?.fromCollectionRoute} locatedBottle={bottle} bottleError={bottleError} originOrder={state?.originOrder||sample.serviceOrderId} onChange={setSample}/>}
   {sample && /^(solo|soil)\b/i.test(sample.type.trim()) && <SoilAnalysis sampleId={id} laboratoryId={laboratoryId}/>}
   {sample && isPigmentSample(sample.type) &&
    <div id="pigmentos" tabIndex={-1}><PigmentAnalysis laboratoryId={laboratoryId} sample={sample}/></div>}

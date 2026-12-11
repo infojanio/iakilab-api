@@ -1,0 +1,171 @@
+import { soilPrimarySource } from '../../use-cases/bench/soil-source.js'
+import { benchFieldReadings, benchFieldSource } from './bench-field-readings.js'
+import { isDeepStrictEqual } from 'node:util'
+import { lockBenchSamples } from './lock-bench-samples.js'
+import { benchProjection } from './current-bench.js'
+import { randomUUID } from 'node:crypto'
+import type { Prisma, PrismaClient } from '@prisma/client'
+import { AppError } from '../../domain.js'
+import { definitionSchema, matrix, requireComplete, type BenchCalculation } from '../../use-cases/bench/calculation.js'
+import { reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
+import type { BenchRepository } from './Iprisma/bench-repository.js'
+
+const accepted = (decision: string | null) => decision === 'ACCEPTED' || decision === 'ACCEPTED_WITH_RESERVATION'
+const missing = () => new AppError(404,'RECORD_NOT_FOUND')
+const conflict = () => new AppError(409,'BENCH_REVISION_CONFLICT')
+const sameForm = (previous:ReturnType<typeof definitionSchema.parse>,next:ReturnType<typeof definitionSchema.parse>) =>
+ previous.kind===next.kind&&(previous.kind!=='DIRECT'||next.kind==='DIRECT'&&previous.reportPanel===next.reportPanel)
+const latest = { orderBy:{revision:'desc'}, take:1 } as const
+
+export class PrismaBenchRepository implements BenchRepository {
+  constructor(private db:PrismaClient) {}
+
+  methods(laboratoryId:string) {
+    return this.db.benchMethod.findMany({where:{laboratoryId}, orderBy:[{familyId:'asc'},{version:'desc'}]})
+  }
+
+  changeMethod: BenchRepository['changeMethod'] = (laboratoryId,authorId,change,evidence) => this.db.$transaction(async db => {
+    if (change.action === 'create') {
+      const previous = change.previousId && await db.benchMethod.findUnique({where:{laboratoryId_id:{laboratoryId,id:change.previousId}}})
+      if (change.previousId && !previous) throw missing()
+      if (previous && !sameForm(definitionSchema.parse(previous.definition),change.definition)) throw conflict()
+      const familyId = previous ? previous.familyId : randomUUID()
+      await db.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${familyId},0))`
+      const newest = await db.benchMethod.findFirst({where:{laboratoryId,familyId},orderBy:{version:'desc'}})
+      if (previous && (newest?.id !== previous.id || !['APPROVED','ARCHIVED'].includes(previous.stage))) throw conflict()
+      return db.benchMethod.create({data:{laboratoryId,authorId,familyId,version:(newest?.version ?? 0)+1,
+        reason:change.reason,definition:change.definition}})
+    }
+    const {id,revision}=change
+    const current=await db.benchMethod.findUnique({where:{laboratoryId_id:{laboratoryId,id}}})
+    if (!current) throw missing()
+    if (current.revision !== revision) throw conflict()
+    const data: Prisma.BenchMethodUpdateManyMutationInput = {revision:{increment:1}}
+    if (change.action === 'configure' && current.stage === 'DRAFT') {
+      if (!sameForm(definitionSchema.parse(current.definition),change.definition)) throw conflict()
+      Object.assign(data,{definition:change.definition,reason:change.reason,authorId})
+    } else if (change.action === 'submit' && current.stage === 'DRAFT') {
+      Object.assign(data,{stage:'REVIEW',evidence:{calculation:evidence(current,change.readings,change.expected),
+        expected:change.expected,actorId:authorId,recordedAt:new Date().toISOString()}})
+    } else if (change.action === 'approve' && current.stage === 'REVIEW') {
+      Object.assign(data,{stage:'APPROVED',approvedBy:authorId,approvedAt:new Date()})
+    } else if (change.action === 'archive' && current.stage === 'APPROVED') {
+      Object.assign(data,{stage:'ARCHIVED',archivedBy:authorId,archivedAt:new Date()})
+    } else throw conflict()
+    const result=await db.benchMethod.updateMany({where:{laboratoryId,id,revision},data})
+    if (!result.count) throw conflict()
+    return db.benchMethod.findUniqueOrThrow({where:{laboratoryId_id:{laboratoryId,id}}})
+  })
+
+  async workspace(laboratoryId:string, orderId:string) {
+    const order=await this.db.serviceOrder.findUnique({where:{laboratoryId_id:{laboratoryId,id:orderId}},select:{
+      id:true,number:true,samples:{where:{active:true},orderBy:{identification:'asc'},select:{
+        id:true,identification:true,type:true,depth:true,inspectionDecision:true,inspectionReason:true,
+        collectionBottles:benchFieldSource,benchAssays:{orderBy:{assignedAt:'asc'},include:{method:true,records:{orderBy:{revision:'desc'}}}},
+      }},
+    }})
+    if (!order) throw missing()
+    return {...order,samples:order.samples.map(({collectionBottles,...sample})=>({
+      ...sample,fieldReadings:benchFieldReadings(sample.id,collectionBottles),
+    }))}
+  }
+
+  projection(lab:string,orderId:string,sampleIds:string[]) {
+    return benchProjection(this.db,lab,orderId,sampleIds)
+  }
+
+  assign: BenchRepository['assign'] = (laboratoryId,assignedBy,orderId,sampleIds,methodId,selection) => this.db.$transaction(async db => {
+    const ids=[...new Set(typeof sampleIds==='string'?[sampleIds]:sampleIds)].sort()
+    await lockBenchSamples(db,laboratoryId,ids)
+    await db.$queryRaw`SELECT id FROM "BenchMethod" WHERE "laboratoryId"=${laboratoryId}::uuid AND id=${methodId}::uuid FOR UPDATE`
+    const samples=await db.sample.findMany({where:{laboratoryId,id:{in:ids},serviceOrderId:orderId,active:true}})
+    const method=await db.benchMethod.findUnique({where:{laboratoryId_id:{laboratoryId,id:methodId}}})
+    if (samples.length!==ids.length || !method) throw missing()
+    const definition=definitionSchema.parse(method.definition)
+    const panel=definition.kind==='DIRECT'&&Boolean(definition.reportPanel)
+    const parameterKeys=definition.kind==='DIRECT'&&panel?definition.parameters.filter(field=>selection?selection.includes(field.key):field.required).map(field=>field.key):[]
+    if (selection&&(!panel||selection.length!==parameterKeys.length)||panel&&!parameterKeys.length) throw new AppError(422,'BENCH_ASSIGNMENT')
+    const assignments=[]
+    for (const sample of samples) {
+      const key={laboratoryId,sampleId:sample.id,familyId:method.familyId}
+      const current=await db.benchAssay.findUnique({where:{laboratoryId_sampleId_familyId:key}})
+      if(current?.methodId===methodId&&isDeepStrictEqual(current.parameterKeys,parameterKeys)){assignments.push(current);continue}
+      if(current) throw conflict()
+      if (method.stage!=='APPROVED'||reportSampleKind(sample.type)!==matrix(definition)||sample.inspectionDecision==='REJECTED'||
+        panel&&!accepted(sample.inspectionDecision)) throw new AppError(422,'BENCH_ASSIGNMENT')
+      assignments.push(await db.benchAssay.create({data:{...key,assignedBy,methodId,parameterKeys}}))
+    }
+    return selection?assignments:assignments[0]
+  })
+
+  batch: BenchRepository['batch'] = (laboratoryId,actorId,orderId,rows,save,calculate) => this.db.$transaction(async db => {
+    if (save) await lockBenchSamples(db,laboratoryId,rows.map(row=>row.sampleId))
+    const assays=await db.benchAssay.findMany({
+      where:{laboratoryId,id:{in:rows.map(row=>row.assayId)},sample:{serviceOrderId:orderId,active:true}},
+      include:{method:true,sample:{select:{inspectionDecision:true,collectionBottles:benchFieldSource}},records:latest},
+    })
+    if (assays.length !== rows.length || new Set(assays.map(row=>row.methodId)).size !== 1) throw new AppError(422,'BENCH_BATCH_METHOD')
+    const sourceIds=rows.flatMap(row=>row.readings.soilSource?[row.readings.soilSource.assayId]:[])
+    const origins=sourceIds.length?await db.benchAssay.findMany({where:{laboratoryId,id:{in:sourceIds},sample:{serviceOrderId:orderId}},
+      include:{method:true,records:latest}}):[]
+    const outcomes=rows.map(row=>{
+      const assay=assays.find(item=>item.id===row.assayId)!
+      if (assay.sampleId!==row.sampleId) throw missing()
+      if (assay.revision!==row.revision || assay.records[0]?.stage==='IN_REVIEW') throw conflict()
+      if (!accepted(assay.sample.inspectionDecision)) throw new AppError(422,'BENCH_INSPECTION')
+      const pin=row.readings.soilSource
+      let readings=row.readings
+      if(pin) {
+        const method=definitionSchema.parse(assay.method.definition)
+        const origin=soilPrimarySource(origins,assay.sampleId,pin,false)
+        if(method.kind!=='SOIL'||!origin) throw new AppError(409,'BENCH_SOIL_SOURCE_CHANGED')
+        readings={...readings,cells:Object.fromEntries(Object.entries(origin.cells).filter(([key])=>method.sodium||key!=='soil3'))}
+      }
+      const calculation=calculate(assay.method,readings,assay.parameterKeys)
+      if(pin&&origins.find(row=>row.id===pin.assayId)?.records[0]?.stage!=='APPROVED')
+        calculation.alerts.push('A ficha primária vinculada precisa ser aprovada antes da revisão dos indicadores.')
+      const fieldReadings=benchFieldReadings(row.sampleId,assay.sample.collectionBottles)
+      for(const [key,detail] of Object.entries(row.readings.details??{})) {
+        if(detail.origin!=='FIELD')continue
+        const field=fieldReadings.find(source=>source.id===detail.sourceId&&source.key===key)
+        if(!field||field.value!==row.readings.cells[key]||field.unit!==detail.unit||field.date!==detail.date)
+          calculation.errors[key]='Selecione novamente a medição de campo registrada ou informe outra origem'
+      }
+      return {...row,readings,calculation}
+    })
+    const saved=save && outcomes.every(row=>!Object.keys(row.calculation.errors).length)
+    if (saved) for (const row of outcomes) {
+      const previous=assays.find(assay=>assay.id===row.assayId)?.records[0]?.snapshot as unknown as BenchCalculation|undefined
+      if (previous && isDeepStrictEqual(previous.original,row.readings)) continue
+      await db.benchAssay.update({where:{id:row.assayId},data:{revision:{increment:1}}})
+      await db.benchRecord.create({data:{laboratoryId,assayId:row.assayId,revision:row.revision+1,
+        stage:'DRAFT',actorId,snapshot:row.calculation}})
+    }
+    return {saved,rows:outcomes}
+  })
+
+  review: BenchRepository['review'] = (laboratoryId,actorId,orderId,id,revision,action,note) => this.db.$transaction(async db=>{
+    const previous=await db.benchAssay.findFirst({where:{laboratoryId,id,sample:{serviceOrderId:orderId,active:true}},select:{sampleId:true}})
+    if (!previous) throw missing()
+    await lockBenchSamples(db,laboratoryId,[previous.sampleId])
+    const assay=await db.benchAssay.findFirst({where:{laboratoryId,id,sample:{serviceOrderId:orderId,active:true}},
+      include:{sample:{select:{inspectionDecision:true}},records:latest}})
+    if (!assay || !accepted(assay.sample.inspectionDecision)) throw new AppError(422,'BENCH_INSPECTION')
+    const [record]=assay.records
+    if (!record || assay.revision!==revision) throw conflict()
+    if (action==='submit' ? !['DRAFT','RETURNED'].includes(record.stage) : record.stage!=='IN_REVIEW') throw conflict()
+    if (action!=='return') {
+      const snapshot=record.snapshot as unknown as BenchCalculation
+      const pin=snapshot.original.soilSource
+      if(pin){
+        const origins=await db.benchAssay.findMany({where:{laboratoryId,sampleId:assay.sampleId,id:pin.assayId},
+          include:{method:true,records:latest}})
+        if(!soilPrimarySource(origins,assay.sampleId,pin,true))throw new AppError(409,'BENCH_SOIL_SOURCE_CHANGED')
+      }
+      requireComplete(snapshot)
+    }
+    await db.benchAssay.update({where:{id},data:{revision:{increment:1}}})
+    return db.benchRecord.create({data:{laboratoryId,assayId:id,revision:revision+1,actorId,note,
+      stage:action==='submit'?'IN_REVIEW':action==='return'?'RETURNED':'APPROVED',snapshot:record.snapshot as Prisma.InputJsonValue}})
+  })
+}

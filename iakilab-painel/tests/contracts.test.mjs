@@ -250,3 +250,48 @@ test('Bottle preparations suggest local stock by catalog origin and exact bottle
   assert.deepEqual(suggestedMaterials(items, bottle, 'identification').map(row => row.item?.id), ['imported', 'label'])
   assert.deepEqual(suggestedMaterials(items, bottle, 'rinsing').map(row => row.item?.id), ['imported', 'water', 'label'])
 })
+
+test('Water draft application keeps groups and proposes manual replacements without duplicating a revision',async()=>{
+  const {prepareMethodDraft}=await moduleOf('src/services/order-report-draft.ts')
+  const row=(id,parameter,result,group='PHYSICOCHEMICAL')=>({
+    id,parameter,result,group,method:'Procedimento fictício',unit:'mg/L',assayDate:'2026-12-10',reference:'',
+  })
+  const current={...templates.createStructuredDraft('WATER'),sampleCode:'A001',
+    waterResults:[row('manual-free','Cloro livre','0,23'),row('os-bancada-a-0','Registro de bancada','Aprovado')],
+    orderSource:{orderId:'order',requestId:'request',sampleIds:['sample'],bench:{sample:'Aprovado'}},
+  }
+  const rows=[row('os-ensaio-free','Cloro residual livre','< 0,01'),row('os-ensaio-total','Cloro residual total','1,2'),
+    {...row('os-ensaio-ecoli','Escherichia coli','Ausente','BACTERIOLOGICAL'),unit:'',reference:'Critério B: <1 NMP/100 mL'},
+  ]
+  const projection=[{assayId:'assay',sampleId:'sample',methodId:'method',methodVersion:1,revision:3,approved:true,rows}]
+  const proposed=prepareMethodDraft(current,projection)
+  assert.equal(current.waterResults[0].result,'0,23')
+  assert.equal(proposed.differences[0].previous,'0,23')
+  assert.deepEqual(proposed.draft.waterResults,rows)
+  assert.deepEqual(prepareMethodDraft(proposed.draft,projection).draft,proposed.draft)
+  assert.throws(()=>prepareMethodDraft(current,[{...projection[0],approved:false,sampleIdentification:'A001',
+    pendingParameters:['Cloro residual total']}]),/A001 .* Cloro residual total/)
+})
+
+test('Soil application keeps K units, marks manual alternatives, and maps by sample ID',async()=>{
+  const {prepareMethodDraft}=await moduleOf('src/services/order-report-draft.ts')
+  const initial=templates.createStructuredDraft('SOIL')
+  const source={orderId:'os',requestId:'req',sampleIds:['a','b'],bench:{}}
+  const draft={...initial,orderSource:source,soilParameters:initial.soilParameters.filter(row=>row.id==='soil-9'),
+    soilSamples:[{id:'b',analyticalCode:'B',depth:'20–40 cm',results:{}},{id:'a',analyticalCode:'A',depth:'0–20 cm',results:{'soil-9':'0,200'}}]}
+  const row=(id,unit,result,parameter='K')=>({id,unit,result,parameter,method:'Método fictício',group:'SOIL',assayDate:'2026-12-10'})
+  const a=row('os-ensaio-solo-soil-9','cmolc/dm³','0,100')
+  const b=row('os-ensaio-solo-soil-10','mg/dm³','39,1')
+  const index=row('os-ensaio-fertility-index0','cmolc/dm³','7,30','SB')
+  const group=(sampleId,assayId,rows)=>({sampleId,assayId,rows,methodId:assayId,methodVersion:1,revision:3,approved:true})
+  const groups=[group('a','primary-a',[a,b]),group('b','primary-b',[{...a,result:'0,400'}]),group('a','fertility-a',[index])]
+  const proposed=prepareMethodDraft(draft,groups)
+  assert.equal(proposed.differences[0].previous,'0,200')
+  assert.deepEqual(proposed.draft.soilParameters.map(row=>row.id),[a.id,b.id,index.id])
+  assert.deepEqual(proposed.draft.soilSamples.map(sample=>[sample.id,sample.results[a.id],sample.results[index.id]]),[
+    ['b','0,400',undefined],['a','0,100','7,30'],
+  ])
+  assert.equal(draft.soilSamples[1].results['soil-9'],'0,200')
+  assert.deepEqual(prepareMethodDraft(proposed.draft,groups).draft,proposed.draft)
+  assert.throws(()=>prepareMethodDraft(draft,[...groups,group('a','extra',[{...a,result:'0,200'}])]),/Resultados concorrentes/)
+})
