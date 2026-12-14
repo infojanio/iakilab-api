@@ -1,3 +1,6 @@
+import type { PdfStorage } from '../../lib/pdf-storage.js'
+import type { ReportExportRepository } from '../../repositories/prisma/Iprisma/report-export-repository.js'
+import { makeExportLaboratoryReports } from './make-export-laboratory-reports.js'
 import { makeManageLaboratoryRegistrationUseCase } from './make-manage-laboratory-registration-use-case.js'
 import { makeManagePlatformMembershipUseCase } from './make-manage-platform-membership-use-case.js'
 import { makeChangeSubscriptionUseCase } from './make-change-subscription-use-case.js'
@@ -20,6 +23,8 @@ import { makeUpdateUserUseCase } from './make-update-user-use-case.js'
 import { makeDeleteUserUseCase } from './make-delete-user-use-case.js'
 
 type PlatformRepositories = {
+  reports: ReportExportRepository
+  downloads: PdfStorage
   users: UsersRepository
   laboratories: LaboratoriesRepository
   plans: PlansRepository
@@ -35,6 +40,7 @@ export function makePlatformUseCases(repositories: PlatformRepositories, recover
       deleteUser: makeDeleteUserUseCase(repositories.users),
     },
     laboratories: {
+      exportReports: makeExportLaboratoryReports(repositories.reports, repositories.downloads),
       firstAccess,
       membership: makeManagePlatformMembershipUseCase(repositories.users),
       registration: makeManageLaboratoryRegistrationUseCase(repositories.laboratories),

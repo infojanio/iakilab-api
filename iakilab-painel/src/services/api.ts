@@ -133,6 +133,9 @@ async function readResponse<T>(
       } as Record<string,string>)[detail?.code] : undefined
       const stalePdfUpload = rectification && detail?.code === 'REPORT_REVISION_OR_STAGE_CONFLICT'
       const platformMessage = managingPlatform || managingUser ? ({
+        REPORT_ZIP_EMPTY: 'Nenhum laudo assinado foi emitido no período selecionado.',
+        REPORT_ZIP_FILE_UNAVAILABLE: 'Um PDF está indisponível ou não passou na verificação de integridade. Nenhum ZIP foi entregue.',
+        REPORT_ZIP_FAILED: 'Não foi possível gerar o ZIP. Tente novamente.',
         LABORATORY_USER_LIMIT_REACHED: 'O limite de vínculos ativos do plano foi atingido.',
         SUBSCRIPTION_SAME_PLAN: 'Selecione um plano diferente do atual.',
         SUBSCRIPTION_PERIOD_OVERLAP: 'O período informado se sobrepõe a outra vigência.',
@@ -254,4 +257,19 @@ export function downloadPlatformBackup() {
    throw new ApiError('A API retornou um pacote de backup inesperado.',502)
   return {filename,sha256,blob:await response.blob()}
  },{timeoutMs:540_000})
+}
+
+export function downloadLaboratoryReports(id: string, from: string, signal?: AbortSignal) {
+  const path = '/laboratories/' + encodeURIComponent(id) + '/reports.zip'
+  const query = from ? '?from=' + encodeURIComponent(from) : ''
+  return readResponse(path + query, { signal, headers: { Accept: 'application/zip' } }, async response => {
+    const filename = 'laudos-' + id.toLowerCase() + '.zip'
+    if (response.headers.get('Content-Type') !== 'application/zip' ||
+        response.headers.get('Content-Disposition') !== 'attachment; filename="' + filename + '"')
+      throw new ApiError('A API não retornou o ZIP esperado.', 502)
+    const blob = await response.blob()
+    if (!blob.size || (response.headers.has('Content-Length') && Number(response.headers.get('Content-Length')) !== blob.size))
+      throw new ApiError('O download do ZIP ficou incompleto. Tente novamente.', 502)
+    return { filename, blob }
+  }, { timeoutMs: 540_000 })
 }

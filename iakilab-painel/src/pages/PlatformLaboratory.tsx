@@ -1,3 +1,4 @@
+import { LaboratoryReportExport } from '../components/LaboratoryReportExport'
 import { LaboratoryImages } from '../components/LaboratoryImages'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
@@ -147,6 +148,7 @@ function LaboratoryDetailPage({ id }: { id: string }) {
         </form>
         {saved && <p role="status">Cadastro atualizado.</p>}
       </Panel>
+      <LaboratoryReportExport id={id} name={detail.name}/>
       <Panel title="Equipe">
         <MembershipActions laboratoryId={id} members={detail.memberships} onSaved={reload}/>
       </Panel>

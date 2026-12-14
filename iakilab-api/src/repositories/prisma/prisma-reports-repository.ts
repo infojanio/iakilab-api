@@ -1,10 +1,35 @@
+import type { ReportExportRepository } from './Iprisma/report-export-repository.js'
 import type { PrismaClient, Prisma, ReportStage } from '@prisma/client'
 import type { ReportsRepository, ReportFilters } from './Iprisma/reports-repository.js'
 const include = {
   versions: { orderBy: { number: 'desc' as const }, take: 1, include: { files: true } },
 }
-export class PrismaReportsRepository implements ReportsRepository {
+export class PrismaReportsRepository implements ReportsRepository, ReportExportRepository {
   constructor(private db: PrismaClient) {}
+  issuedVersions(laboratoryId: string, from?: Date) {
+    return this.db.laboratory.findUnique({
+      where: { id: laboratoryId },
+      select: {
+        versions: {
+          where: {
+            laboratoryId, issuedAt: { not: null, gte: from },
+            signatureStatus: 'VERIFIED', signatureVerifiedAt: { not: null },
+            report: { laboratoryId, stage: 'ISSUED' },
+          },
+          orderBy: [{ issuedAt: 'asc' }, { id: 'asc' }],
+          select: {
+            number: true, issuedAt: true, signedSha256: true,
+            report: { select: { identification: true, rectificationNumber: true } },
+            files: {
+              where: { laboratoryId, kind: 'SIGNED' },
+              select: { storageKey: true, sha256: true, byteLength: true },
+            },
+          },
+        },
+      },
+    })
+  }
+
   async list(laboratoryId: string, f: ReportFilters) {
     const where: Prisma.ReportWhereInput = {
       laboratoryId,

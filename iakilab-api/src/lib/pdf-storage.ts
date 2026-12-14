@@ -3,7 +3,7 @@ import {realpath,readFile,mkdir,writeFile,unlink} from 'node:fs/promises'
 import path from 'node:path'
 import {digest} from './crypto.js'
 import {AppError} from '../domain.js'
-export interface PdfStorage { read(key:string,sha256:string,byteLength:number):Promise<Buffer> }
+export interface PdfStorage { read(key:string,sha256:string,byteLength:number,reportLaboratoryId?:string):Promise<Buffer> }
 export class LocalPdfStorage implements PdfStorage {
  constructor(private root:string){}
  async saveOriginal(laboratoryId:string,bytes:Buffer){

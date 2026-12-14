@@ -14,6 +14,14 @@ Backend multi-tenant para o painel IAkiLab criado no ChatGPT Sites. O LabMoura �
 
 A emissão prepara o QR, assina e verifica o PDF antes da publicação. O acervo histórico tem um importador próprio com conferência sem gravação. Veja [emissão e legado](docs/emissao-e-legado.md) e [implantação na Railway e migração da Hostinger](docs/railway-labmoura.md).
 
+## Exportar laudos em ZIP
+
+Em Administração da plataforma → Laboratórios, abra o cadastro e selecione **Baixar laudos em ZIP**. Apenas um `SUPER_ADMIN` autenticado pode usar `GET /laboratories/:id/reports.zip`, inclusive após suspensão ou fim da assinatura. A exceção se limita à entrega do acervo.
+
+Sem parâmetros, a exportação inclui todo o histórico assinado e verificado, inclusive as retificações. O filtro opcional `?from=2026-03-02` usa a emissão de cada versão a partir de 00h do dia informado em UTC−03:00 fixo, inclusive (03:00 UTC). O `manifesto.json` lista identificação, emissão em UTC, versão na série de retificações (`version`), revisão do registro (`revision`), nome e SHA-256 do PDF. A resposta é privada e sem cache.
+
+O servidor precisa de espaço temporário para o ZIP completo. Se faltar um PDF ou o hash divergir mesmo após a recuperação configurada, a entrega inteira é cancelada (`409 REPORT_ZIP_FILE_UNAVAILABLE`). Um período vazio retorna `404 REPORT_ZIP_EMPTY`.
+
 ## Rodar no Linux e VS Code
 
 Requisitos: Node.js 22 ou superior, npm e PostgreSQL. Com Docker Compose, o serviço opcional usa a porta local 5433.

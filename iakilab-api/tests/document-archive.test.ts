@@ -1,3 +1,4 @@
+import { makeExportLaboratoryReports } from '../src/use-cases/_factories/make-export-laboratory-reports.js'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -294,6 +295,17 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
 
       await rename(root, join(directory, 'volume-indisponivel'))
       await expect(local.read(signedTask.storageKey, signedTask.sha256, signedTask.byteLength)).rejects.toMatchObject({ status: 404 })
+      const zip = await makeExportLaboratoryReports(reports, recovery).execute(
+        { ...actor, role:'SUPER_ADMIN', laboratoryId:null }, lab, undefined, new AbortController().signal,
+      )
+      const chunks: Buffer[] = []
+      for await (const chunk of zip.stream) chunks.push(chunk)
+      const archiveBytes = Buffer.concat(chunks)
+      expect(archiveBytes.includes(originalSigned)).toBe(true)
+      expect(archiveBytes.includes(originalRectified)).toBe(true)
+      expect(archiveBytes.includes(originalOrder)).toBe(false)
+      await expect(recovery.read(signedTask.storageKey, signedTask.sha256, signedTask.byteLength, randomUUID()))
+        .rejects.toMatchObject({ status: 404 })
       const publicDownload = new DownloadPublicReportUseCase(issuance, recovery)
       const restoredSigned = await publicDownload.execute(issued.publicCode!)
       const restoredOrder = await orders.execute(scope, order.id, { action: 'download', version: 1 })

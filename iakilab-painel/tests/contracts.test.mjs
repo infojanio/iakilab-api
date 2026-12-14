@@ -295,3 +295,29 @@ test('Soil application keeps K units, marks manual alternatives, and maps by sam
   assert.deepEqual(prepareMethodDraft(proposed.draft,groups).draft,proposed.draft)
   assert.throws(()=>prepareMethodDraft(draft,[...groups,group('a','extra',[{...a,result:'0,200'}])]),/Resultados concorrentes/)
 })
+
+test('ZIP de laudos usa a sessão, aceita período completo e distingue falhas de entrega', async () => {
+  const client = await moduleOf('src/services/api.ts', {VITE_API_URL:'https://api.example.test', VITE_SECURE_API_ENABLED:'true'})
+  const previous = globalThis.fetch
+  const id = 'feee0eef-fb83-4ba5-a27a-49809efacdef'
+  client.setAccessToken('fixture')
+  try {
+    for (const from of ['', '2026-03-02']) {
+      let call
+      globalThis.fetch = async (url, init) => {
+        call = {url, authorization:init.headers.get('Authorization')}
+        return new Response('fixture', {headers:{'Content-Type':'application/zip',
+          'Content-Disposition':'attachment; filename="laudos-'+id+'.zip"'}})
+      }
+      const result = await client.downloadLaboratoryReports(id,from)
+      assert.equal(result.filename,'laudos-'+id+'.zip')
+      assert.equal(call.authorization,'Bearer fixture')
+      assert.equal(call.url,'https://api.example.test/laboratories/'+id+'/reports.zip'+(from?'?from='+from:''))
+    }
+    for (const [status,code,message] of [[404,'REPORT_ZIP_EMPTY',/Nenhum laudo/],
+      [409,'REPORT_ZIP_FILE_UNAVAILABLE',/indisponível/],[500,'REPORT_ZIP_FAILED',/gerar o ZIP/]]) {
+      globalThis.fetch = async () => Response.json({code},{status})
+      await assert.rejects(client.downloadLaboratoryReports(id,''),message)
+    }
+  } finally { globalThis.fetch = previous }
+})

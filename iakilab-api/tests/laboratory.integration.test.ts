@@ -150,6 +150,7 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       collectionPlanning: makeCollectionPlanningUseCase(auth,new PrismaCollectionPlanningRepository(db)),
       collections: makeCollectionRoutesUseCase(auth, new PrismaCollectionRoutesRepository(db)),
       authentication, reports: makeReportReadingUseCases(repo, storage), platform: makePlatformUseCases({
+      reports: repo, downloads: storage,
       users: new PrismaUsersRepository(db),
       laboratories: new PrismaLaboratoriesRepository(db),
       plans: new PrismaPlansRepository(db),

@@ -80,6 +80,7 @@ export async function makeServices(config: Config) {
       downloads,
     ),
     platform: makePlatformUseCases({
+      reports, downloads,
       users: new PrismaUsersRepository(prisma),
       laboratories: new PrismaLaboratoriesRepository(prisma),
       plans: new PrismaPlansRepository(prisma),

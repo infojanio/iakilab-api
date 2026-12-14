@@ -1,3 +1,5 @@
+import { verifyUserRole } from '../../middlewares/verify-user-role.js'
+import { exportLaboratoryReports } from './export-laboratory-reports.js'
 import type { FastifyInstance } from 'fastify'
 import type { AuthService } from '../../../use-cases/auth/auth-service.js'
 import type { makePlatformUseCases } from '../../../use-cases/_factories/make-platform-use-cases.js'
@@ -17,6 +19,14 @@ export async function laboratoriesRoutes(
   const secure = { preHandler: verifyJWT(auth) }
   app.get('/laboratories', secure, listLaboratories(service.listLaboratories))
   app.get('/laboratories/:id', secure, getLaboratoryDetail(service.registration))
+  app.get('/laboratories/:id/reports.zip', {
+    preHandler: [secure.preHandler, verifyUserRole('SUPER_ADMIN')],
+    exposeHeadRoute: false,
+    onSend: async (_request, reply, payload) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return payload
+    },
+  }, exportLaboratoryReports(service.exportReports))
   const registration = { ...secure, bodyLimit: laboratoryRegistrationBodyLimit }
   app.patch('/laboratories/:id', registration, updateLaboratoryRegistration(service.registration))
   app.put('/laboratories/:id/memberships', secure, saveMembership(service.membership))

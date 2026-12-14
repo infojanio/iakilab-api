@@ -31,13 +31,16 @@ export class PrismaDocumentArchive implements ArchiveStatusReader {
 
   recoverableStorage(local: PdfStorage, remote: ArchiveObjects): PdfStorage {
     return {
-      read: async (storageKey, sha256, byteLength) => {
+      read: async (storageKey, sha256, byteLength, reportLaboratoryId) => {
         try {
           return await local.read(storageKey, sha256, byteLength)
         } catch (error) {
           if (!(error instanceof AppError && ['PDF_NOT_FOUND', 'PDF_INTEGRITY_FAILURE'].includes(error.code))) throw error
           const task = await this.db.documentArchive.findFirst({
-            where: { storageKey, sha256, byteLength, status: 'ARCHIVED' },
+            where: {
+              storageKey, sha256, byteLength, status: 'ARCHIVED',
+              ...(reportLaboratoryId ? { laboratoryId: reportLaboratoryId, kind: 'REPORT' as const } : {}),
+            },
           })
           if (!task) throw error
           const bytes = await remote.read(task.objectKey, byteLength).catch(error => {
