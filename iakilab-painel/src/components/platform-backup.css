@@ -60,3 +60,29 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.platform-backup .backup-success {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid #9bd6b8;
+  border-radius: 8px;
+  background: #effbf4;
+  color: #14543c;
+  overflow-wrap: anywhere;
+}
+
+.platform-backup .backup-success strong {
+  font-size: 15px;
+}
+
+.platform-backup .backup-success p {
+  margin: 4px 0 0;
+}
+
+.platform-backup .backup-success code {
+  display: block;
+  user-select: all;
+}

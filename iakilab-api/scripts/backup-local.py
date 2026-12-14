@@ -115,7 +115,7 @@ def inventory(root):
     return files, directories
 
 
-def check_references(files, env=None):
+def check_references(files, env=None, report=lambda code: None):
     checked = 0
     for table, identifier, key, sha, length, predicate in REFERENCES:
         if query(f"""SELECT to_regclass('public."{table}"') IS NOT NULL""", env) != "t":
@@ -129,9 +129,14 @@ def check_references(files, env=None):
             checked += 1
             actual = files.get("volume/" + storage_key) if isinstance(storage_key, str) else None
             if actual is None:
+                report("PDF_MISSING")
                 raise BackupError(f"Arquivo ausente. Registro {table} {record_id}.")
-            if actual["sha256"] != expected_sha or str(actual["size"]) != expected_size:
-                raise BackupError(f"Integridade inválida. Registro {table} {record_id}.")
+            if actual["sha256"] != expected_sha:
+                report("HASH_MISMATCH")
+                raise BackupError("Hash do arquivo referenciado inválido.")
+            if str(actual["size"]) != expected_size:
+                report("SIZE_MISMATCH")
+                raise BackupError("Tamanho do arquivo referenciado inválido.")
     return checked
 
 
@@ -226,6 +231,11 @@ def verify_package(args, root):
 
 
 def create(args):
+    def report(code):
+        if args.diagnostics:
+            print(code, flush=True)
+
+    report("PRECHECK")
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", args.environment):
         raise BackupError("Informe hash completo do commit e um identificador simples de ambiente.")
     if args.output.suffix != ".age" or args.output.exists() or args.output.is_symlink():
@@ -236,20 +246,31 @@ def create(args):
         root = Path(temp)
         staging = root / "capture"
         staging.mkdir()
+        for program, code in (("psql", "PSQL_MISSING"), ("pg_dump", "PG_DUMP_MISSING"),
+                              ("pg_restore", "PG_RESTORE_MISSING"), ("age", "AGE_MISSING")):
+            if not shutil.which(program):
+                report(code)
+                raise BackupError("Dependência ausente: " + program)
         major = server_major()
         if client_major("pg_dump") < major:
             raise BackupError("pg_dump mais antigo que o servidor.")
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        report("FULL_DUMP")
         run(["pg_dump", "-w", "--format=custom", "--file", str(staging / DUMP)], "Dump PostgreSQL")
+        report("DUMP_CATALOG")
         run(["pg_restore", "--list", str(staging / DUMP)], "Leitura do catálogo do dump")
+        report("VOLUME_COPY")
         if args.volume:
             copy_volume(args.volume, staging / "volume")
         else:
             with args.volume_tar.open("rb") as source:
                 extract(source, staging, volume_only=True)
             (staging / "pdfs").rename(staging / "volume")
+        report("INVENTORY")
         files, directories = inventory(staging)
-        checked = check_references(files)
+        report("REFERENCES")
+        checked = check_references(files, report=report)
+        report("MANIFEST")
         manifest = {
             "format": FORMAT, "environment": args.environment, "created_utc": stamp,
             "deployed_commit": args.commit, "postgres_major": major,
@@ -260,7 +281,9 @@ def create(args):
         }
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
         encrypted = root / "package.age"
+        report("ENCRYPTION")
         encrypt(staging, encrypted, args.recipients)
+        report("PUBLISH")
         os.link(encrypted, args.output)
         parent_fd = os.open(args.output.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -352,6 +375,7 @@ def main():
     export.add_argument("--recipients", type=Path, required=True)
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--writes-paused", required=True, action="store_true")
+    export.add_argument("--diagnostics", action="store_true", help="Emitir códigos de etapa na saída padrão.")
     export.set_defaults(execute=create)
     for name, execute in (("verify", verify), ("restore", restore)):
         command = commands.add_parser(name)
@@ -368,7 +392,8 @@ def main():
     try:
         args.execute(args)
     except BackupError as error:
-        print(str(error), file=sys.stderr)
+        if not getattr(args, "diagnostics", False):
+            print(str(error), file=sys.stderr)
         return 1
     except (OSError, ValueError, EOFError, tarfile.TarError, KeyboardInterrupt):
         print("Operação interrompida ou inválida. Confira arquivos, permissões e espaço livre.", file=sys.stderr)

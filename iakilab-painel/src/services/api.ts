@@ -172,7 +172,7 @@ async function readResponse<T>(
       const backupMessage = platformBackup ? ({
         BACKUP_DISABLED:'A exportação pelo painel está desativada neste ambiente.',
         BACKUP_IN_PROGRESS:'Já existe um backup em andamento.',
-        BACKUP_DRAIN_TIMEOUT:'A API ainda tem requisições em andamento. Tente em outra janela.',
+        BACKUP_DRAIN_TIMEOUT:'O backup não começou. Após 30 segundos, ainda havia operações em andamento. A pausa foi liberada. Aguarde a conclusão das operações e tente novamente.',
         BACKUP_EXPORT_FAILED:'A exportação falhou. Confira a configuração do backup, as ferramentas, o espaço e o volume no servidor.',
       } as Record<string,string>)[detail?.code] : undefined
       const stockMessage = stock ? stockMessages[detail?.code] : undefined

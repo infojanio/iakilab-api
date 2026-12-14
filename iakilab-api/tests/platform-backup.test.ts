@@ -91,6 +91,14 @@ it('exige SUPER_ADMIN, drena requisições existentes e entrega um pacote autent
         '--identity',join(temp,'identity')],{encoding:'utf8'})).toContain('Pacote íntegro')
     } else {
       expect(result.body).toBe('encrypted-example')
+      generate.mockImplementationOnce(() => localBackupPackage(config.platformBackup, '/unused', 'invalid-url'))
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const failed = await app.inject({ url, headers, method:'POST', payload:{confirmed:true} })
+        expect(failed.statusCode).toBe(502)
+        expect(failed.json()).toEqual({ code:'BACKUP_EXPORT_FAILED', message:'BACKUP_EXPORT_FAILED' })
+        expect((await app.inject({ url, headers })).json().exporting).toBe(false)
+      } finally { log.mockRestore() }
       expect(result.headers['x-iakilab-backup-sha256']).toBe('a'.repeat(64))
     }
     expect((await app.inject({ url:'/users/me', headers })).statusCode).toBe(200)
@@ -99,3 +107,72 @@ it('exige SUPER_ADMIN, drena requisições existentes e entrega um pacote autent
     if (temp) await rm(temp,{recursive:true,force:true})
   }
 }, 60_000)
+
+it('aguarda a gravação após desconexão e libera a pausa sem depender de onResponse', async () => {
+  const { default: Fastify } = await import('fastify')
+  const { backupRoutes } = await import('../src/http/controllers/backups/routes.js')
+  const app = Fastify()
+  const generate = vi.fn(async () => { throw new Error('fixture') })
+  const backup = new PlatformBackupUseCase(generate)
+  await backupRoutes(app, makeAuthServices(new MemoryAuth(), 'unused').auth, backup, true)
+  const started = Promise.withResolvers<void>()
+  const write = Promise.withResolvers<void>()
+  const send = Promise.withResolvers<void>()
+  app.post('/fixture', { onSend: async (_request, _reply, payload) => {
+    await send.promise
+    return payload
+  } }, async (_request, reply) => {
+    reply.raw.emit('close')
+    started.resolve()
+    await write.promise
+    return 'ok'
+  })
+  const request = expect(app.inject({ method:'POST', url:'/fixture' })).rejects.toThrow('response destroyed before completion')
+  try {
+    await started.promise
+    const actor = { role:'SUPER_ADMIN' } as import('../src/domain.js').Actor
+    const attempt = backup.execute(actor, 'export')
+    const result = expect(attempt).rejects.toThrow('fixture')
+    expect(generate).not.toHaveBeenCalled()
+    write.resolve()
+    await result
+    expect(generate).toHaveBeenCalledOnce()
+    send.resolve()
+    await request
+    const release = backup.enter()
+    const next = expect(backup.execute(actor, 'export')).rejects.toThrow('fixture')
+    expect(generate).toHaveBeenCalledOnce()
+    release()
+    await next
+  } finally {
+    write.resolve()
+    send.resolve()
+    await app.close()
+  }
+})
+
+it('distingue tarefas de fundo e requisições no timeout e retoma o serviço', async () => {
+  const generate = vi.fn()
+  const backup = new PlatformBackupUseCase(generate)
+  const release = backup.enter()
+  const worker = Promise.withResolvers<void>()
+  const running = backup.runBackground(() => worker.promise)
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers()
+  try {
+    const actor = { role:'SUPER_ADMIN' } as import('../src/domain.js').Actor
+    const failure = expect(backup.execute(actor,'export')).rejects.toMatchObject({ status:503, code:'BACKUP_DRAIN_TIMEOUT' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await failure
+    expect(generate).not.toHaveBeenCalled()
+    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({event:'BACKUP_DRAIN_TIMEOUT', requests:1, background:1})
+    const resumed = backup.enter()
+    resumed()
+  } finally {
+    vi.useRealTimers()
+    log.mockRestore()
+    release()
+    worker.resolve()
+    await running
+  }
+})

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { CircleCheck } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { downloadPlatformBackup, request } from '../services/api'
 import { Modal, Panel } from './common'
 import './platform-backup.css'
@@ -17,7 +18,8 @@ export function PlatformBackup() {
  const [file,setFile]=useState<File>()
  const [verification,setVerification]=useState('')
  const [verifying,setVerifying]=useState(false)
- const [downloaded,setDownloaded]=useState('')
+ const [downloaded,setDownloaded]=useState<{filename:string;size:number;sha256:string}>()
+ const fileInput=useRef<HTMLInputElement>(null)
  useEffect(()=>{
   let active=true
   request<{enabled:boolean;exporting:boolean}>(path).then(value=>{if(active)setAvailability(value)})
@@ -26,9 +28,10 @@ export function PlatformBackup() {
  },[refresh])
 
  async function generate(){
-  setBusy(true);setError('');setDownloaded('')
+  setBusy(true);setError('');setDownloaded(undefined)
   try{
    const result=await downloadPlatformBackup()
+   if(!result.blob.size)throw new Error('O pacote recebido está vazio. Gere o backup novamente.')
    const url=URL.createObjectURL(result.blob)
    const link=document.createElement('a')
    link.href=url
@@ -37,7 +40,9 @@ export function PlatformBackup() {
    window.setTimeout(()=>URL.revokeObjectURL(url),60_000)
    setExpected(result.sha256)
    setVerification('')
-   setDownloaded(result.filename)
+   setFile(undefined)
+   if(fileInput.current)fileInput.current.value=''
+   setDownloaded({filename:result.filename,size:result.blob.size,sha256:result.sha256})
   }catch(error){setError(errorText(error))}
   finally{setBusy(false);setConfirm(false);setMaintenance(false);setRefresh(value=>value+1)}
  }
@@ -66,7 +71,7 @@ export function PlatformBackup() {
    {error&&<p className="error" role="alert">{error}</p>}
    {!availability&&!error&&<p role="status">Consultando disponibilidade…</p>}
    {availability&&!availability.enabled&&<p className="notice warning" role="status">
-    A exportação pelo painel está desativada. Abra <strong>Configurar o ambiente local</strong> ou siga <strong>Gerar backup pelo terminal</strong>.
+    A exportação pelo painel está desativada. Peça ao administrador para habilitá-la na API e clique em <strong>Atualizar situação</strong>.
    </p>}
    {availability?.exporting&&!busy&&<p role="status">Há uma exportação em andamento.</p>}
    <ol>
@@ -79,40 +84,25 @@ export function PlatformBackup() {
      onClick={()=>setConfirm(true)}>{busy?'Preparando backup…':'Gerar e baixar backup'}</button>
     <button className="button" disabled={busy} onClick={()=>{setError('');setRefresh(value=>value+1)}}>Atualizar situação</button>
    </div>
-   {downloaded&&<p role="status">Download iniciado. Guarde {downloaded} e registre o SHA-256 abaixo em separado.</p>}
+   {downloaded&&<div className="backup-success" role="status">
+    <CircleCheck size={22} aria-hidden="true"/>
+    <div>
+     <strong>Backup gerado com sucesso!</strong>
+     <p>O download foi iniciado. Confira se o arquivo foi salvo nos downloads do navegador.</p>
+     <p><b>{downloaded.filename}</b> · {downloaded.size.toLocaleString('pt-BR')} bytes</p>
+     <p>Guarde este SHA-256 separado do arquivo.</p>
+     <code>{downloaded.sha256}</code>
+    </div>
+   </div>}
   </section>
-  <details>
-   <summary>Configurar o ambiente local</summary>
-   <p>Na pasta da API, confirme que <code>DATABASE_URL</code> aponta para o PostgreSQL local e <code>STORAGE_ROOT</code> para o volume de arquivos desse mesmo banco. Tenha <code>python3</code> (3.10+), <code>age</code>, <code>pg_dump</code>, <code>pg_restore</code> e <code>psql</code> no PATH da API. Use clientes PostgreSQL da mesma versão principal do servidor.</p>
-   <p>Gere uma identidade age uma vez em um diretório privado. Guarde a identidade no cofre. Use o arquivo público de destinatários para gerar o backup.</p>
-   <pre><code>{`umask 077
-age-keygen -o iakilab-recuperacao.agekey
-age-keygen -y iakilab-recuperacao.agekey > destinatarios.txt`}</code></pre>
-   <p>Preencha <code>iakilab-api/.env</code> com o caminho absoluto para o arquivo público e o SHA completo do código da origem, obtido com <code>git rev-parse HEAD</code> na versão em execução.</p>
-   <pre><code>{`PLATFORM_BACKUP_ENABLED=true
-PLATFORM_BACKUP_RECIPIENTS_FILE=/caminho/privado/destinatarios.txt
-PLATFORM_BACKUP_ENVIRONMENT=local
-PLATFORM_BACKUP_COMMIT=SUBSTITUA_PELO_SHA_COMPLETO`}</code></pre>
-   <p>Reinicie a API e clique em <strong>Atualizar situação</strong>. Ao terminar, volte para <code>PLATFORM_BACKUP_ENABLED=false</code> e reinicie a API.</p>
-  </details>
-  <details>
-   <summary>Gerar backup pelo terminal</summary>
-   <p>O script usa as variáveis do PostgreSQL no terminal. Configure <code>PGHOST</code>, <code>PGPORT</code>, <code>PGDATABASE</code>, <code>PGUSER</code> e <code>PGPASSFILE</code> com acesso ao banco local. Proteja o arquivo de senha com modo <code>0600</code>.</p>
-   <p>Pause as gravações, inclusive as da API, antes de executar na pasta da API. Ajuste o caminho do volume para o mesmo <code>STORAGE_ROOT</code> e use um nome de saída novo a cada execução.</p>
-   <pre><code>{`umask 077
-python3 scripts/backup-local.py create --volume ./private-storage \\
-  --environment local --commit "$(git rev-parse HEAD)" --writes-paused \\
-  --recipients /caminho/privado/destinatarios.txt --output /caminho/privado/backup-local.age
-sha256sum /caminho/privado/backup-local.age`}</code></pre>
-   <p>Guarde o SHA-256 para comparar em uma recuperação. Retome as gravações depois que a exportação concluir.</p>
-  </details>
   <section>
    <h3>Conferir o arquivo baixado</h3>
-   <p>Informe o SHA-256 registrado na exportação e selecione o pacote baixado. Para arquivos acima de 256 MiB, compare o hash com <code>sha256sum</code> no terminal. Use também <code>verify</code>, em <strong>Preparar restauração isolada</strong>, para conferir o conteúdo com a identidade do cofre.</p>
+   <p>Selecione o pacote baixado para conferir sua integridade. O painel preenche o SHA-256 após a exportação. Para conferir outro backup, informe o hash correspondente.</p>
+   <p>Para arquivos acima de 256 MiB, compare o hash com <code>sha256sum</code> no terminal. Use também <code>verify</code>, em <strong>Preparar restauração isolada</strong>, para conferir o conteúdo com a identidade do cofre.</p>
    <form onSubmit={event=>{event.preventDefault();void verify()}}>
     <label className="field">SHA-256 esperado<input required pattern="[0-9a-fA-F]{64}" maxLength={64} spellCheck={false}
-     value={expected} disabled={verifying} onChange={event=>{setExpected(event.target.value);setVerification('')}}/></label>
-    <label className="field">Pacote .age<input required type="file" accept=".age" disabled={verifying}
+     value={expected} disabled={busy||verifying} onChange={event=>{setExpected(event.target.value);setVerification('')}}/></label>
+    <label className="field">Pacote .age<input required ref={fileInput} type="file" accept=".age" disabled={busy||verifying}
      onChange={event=>{setFile(event.target.files?.[0]);setVerification('')}}/></label>
     <button className="button" disabled={busy||verifying||!file}>{verifying?'Conferindo…':'Conferir SHA-256'}</button>
    </form>

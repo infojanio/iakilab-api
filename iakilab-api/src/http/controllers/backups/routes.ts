@@ -8,15 +8,37 @@ const path = '/platform/backup'
 
 export async function backupRoutes(app: FastifyInstance, auth: AuthService, backup: PlatformBackupUseCase, maintenance: boolean) {
   if (maintenance) {
-    const leases = new WeakMap<FastifyRequest, () => void>()
-    app.addHook('onRequest', async request => {
+    const leases = new WeakMap<FastifyRequest, { running: boolean; closed: boolean; release: () => void }>()
+    app.addHook('onRequest', async (request, reply) => {
       if (request.routeOptions.url === path || request.routeOptions.url === '/health') return
-      leases.set(request, backup.enter())
+      const lease = { running: false, closed: false, release: backup.enter() }
+      leases.set(request, lease)
+      const close = () => {
+        if (lease.closed) return
+        lease.closed = true
+        if (!lease.running) lease.release()
+      }
+      reply.raw.once('finish', close)
+      reply.raw.once('close', close)
+      reply.raw.once('error', close)
+      if (reply.raw.destroyed) close()
     })
-    app.addHook('onResponse', async request => {
-      const release = leases.get(request)
-      leases.delete(request)
-      release?.()
+
+    // A desconexão do cliente não cancela uma transação já iniciada pelo controlador.
+    app.addHook('onRoute', route => {
+      if (route.url === path || route.url === '/health') return
+      const handler = route.handler
+      route.handler = async function (request, reply) {
+        const lease = leases.get(request)
+        if (!lease || lease.closed) return
+        lease.running = true
+        try {
+          return await handler.call(this, request, reply)
+        } finally {
+          lease.running = false
+          if (lease.closed) lease.release()
+        }
+      }
     })
   }
   const secure = { preHandler: verifyJWT(auth) }

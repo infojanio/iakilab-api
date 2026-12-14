@@ -10,6 +10,7 @@ export type BackupPackage = {
 
 export class PlatformBackupUseCase {
   private active = 0
+  private background = 0
   private exporting = false
   private delivering = false
   private drained?: () => void
@@ -27,8 +28,9 @@ export class PlatformBackupUseCase {
   async runBackground(task: () => Promise<void>) {
     if (this.exporting) return
     const release = this.enter()
+    this.background++
     try { await task() }
-    finally { release() }
+    finally { this.background--; release() }
   }
 
   async execute(actor: Actor, action: 'status'): Promise<{ enabled: boolean; exporting: boolean }>
@@ -41,7 +43,14 @@ export class PlatformBackupUseCase {
     this.exporting = true
     try {
       if (this.active) await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new AppError(503, 'BACKUP_DRAIN_TIMEOUT')), 30_000)
+        const started = performance.now()
+        const timeout = setTimeout(() => {
+          console.error(JSON.stringify({
+            event: 'BACKUP_DRAIN_TIMEOUT', durationMs: Math.round(performance.now() - started),
+            requests: this.active - this.background, background: this.background,
+          }))
+          reject(new AppError(503, 'BACKUP_DRAIN_TIMEOUT'))
+        }, 30_000)
         this.drained = () => { clearTimeout(timeout); resolve() }
       })
       const file = await this.generate()
