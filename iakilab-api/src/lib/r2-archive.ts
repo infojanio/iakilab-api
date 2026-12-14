@@ -1,5 +1,5 @@
 import { addAbortSignal, Readable } from 'node:stream'
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { GetObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3'
 import { ArchiveConflict, type ArchiveObjects } from './document-archive.js'
 
 export type R2Config = { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string }
@@ -39,7 +39,8 @@ export function r2Archive(config: R2Config): ArchiveObjects {
           Bucket: config.bucket, Key: key, Body: bytes, ContentType: 'application/pdf', IfNoneMatch: '*',
         }), { abortSignal: AbortSignal.timeout(25_000) })
       } catch (error) {
-        if (!(error instanceof Error && error.name === 'PreconditionFailed')) throw error
+        // A conditional PUT can lose the race even if the response has no XML error code.
+        if (!(error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412)) throw error
       }
     },
   }

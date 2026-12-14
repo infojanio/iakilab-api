@@ -1,11 +1,10 @@
 import { AppError } from '../../domain.js'
 import type { ReportsRepository } from '../../repositories/prisma/Iprisma/reports-repository.js'
-
-import type { PrismaDocumentArchive } from '../../repositories/prisma/prisma-document-archive.js'
+import type { ArchiveStatusReader } from '../../repositories/prisma/Iprisma/archive-status-reader.js'
 import { reportDTO, verifiedFile } from './report-dto.js'
 
 export class GetReportUseCase {
-  constructor(private repo: Pick<ReportsRepository, 'find'>, private archive?: Pick<PrismaDocumentArchive, 'status'>) {}
+  constructor(private repo: Pick<ReportsRepository, 'find'>, private archive?: ArchiveStatusReader) {}
 
   async execute(lab: string, id: string) {
     const r = await this.repo.find(lab, id)

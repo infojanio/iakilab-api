@@ -106,7 +106,15 @@ O perfil `SUPER_ADMIN` encontra **Backup e restauração** em **Configurações*
 
 Use uma instância da API com o volume montado e suspenda gravações de qualquer outro processo antes de confirmar a exportação. A API bloqueia novas requisições da aplicação enquanto aguarda as ativas e gera o pacote. O health check continua disponível. A mesma pausa aguarda eventual arquivamento em execução e suspende novos ciclos do R2 até o pacote estar pronto. Ela vale para a instância que recebeu a solicitação.
 
-A API envia o pacote com o SHA-256 e remove o temporário ao terminar ou interromper a transferência. O painel compara o hash de arquivos de até 256 MiB no navegador. Para volumes maiores ou quando o proxy interromper a espera pela exportação, use o fluxo do notebook. A imagem da API inclui o cliente PostgreSQL fornecido pela distribuição. Confira se ele é compatível com a versão do servidor antes de habilitar a exportação.
+A API envia o pacote com o SHA-256 e remove o temporário ao terminar ou interromper a transferência. O painel compara o hash de arquivos de até 256 MiB no navegador. Para volumes maiores ou quando o proxy interromper a espera pela exportação, use o fluxo do notebook. A imagem da API no Debian Bookworm inclui `postgresql-client-18` do PGDG. O diretório `/usr/lib/postgresql/18/bin` vem primeiro no `PATH`, inclusive para o script chamado pela API. Após construir a imagem, confirme que ambos os comandos mostram a versão principal 18. [Repositório APT oficial do PostgreSQL](https://www.postgresql.org/download/linux/debian/)
+
+```sh
+docker build -t iakilab-api:backup-pg18 iakilab-api/
+docker run --rm --entrypoint pg_dump iakilab-api:backup-pg18 --version
+docker run --rm --entrypoint pg_restore iakilab-api:backup-pg18 --version
+```
+
+Execute esses comandos na raiz do repositório. Use um PostgreSQL 18 descartável para ensaiar `pg_dump -Fc` e `pg_restore --list` antes de testar a exportação em homologação.
 
 Use a identidade do cofre no comando `verify` para conferir criptografia, inventário e catálogo do dump. O painel exibe os comandos de verificação e restauração isolada e mantém a chave de recuperação e a restauração fora da API em execução.
 

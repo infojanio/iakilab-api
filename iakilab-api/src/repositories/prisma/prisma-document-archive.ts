@@ -3,6 +3,7 @@ import type { DocumentArchiveKind, Prisma, PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import { ArchiveConflict, copyToArchive, verifiedArchiveBytes, type ArchiveFile, type ArchiveObjects } from '../../lib/document-archive.js'
 import type { PdfStorage } from '../../lib/pdf-storage.js'
+import type { ArchiveStatusReader } from './Iprisma/archive-status-reader.js'
 
 type File = Omit<ArchiveFile, 'objectKey'>
 const projection = { status: true, archivedAt: true } as const
@@ -21,7 +22,7 @@ export async function enqueueArchive(
   } })
 }
 
-export class PrismaDocumentArchive {
+export class PrismaDocumentArchive implements ArchiveStatusReader {
   constructor(private db: PrismaClient) {}
 
   status(laboratoryId: string, storageKey: string) {

@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,8 +10,9 @@ import { expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.js'
 import { AppError, type Actor } from '../src/domain.js'
 import { digest } from '../src/lib/crypto.js'
-import { copyToArchive, type ArchiveObjects } from '../src/lib/document-archive.js'
+import { ArchiveConflict, copyToArchive, type ArchiveObjects } from '../src/lib/document-archive.js'
 import { PdfA1 } from '../src/lib/pdf-a1.js'
+import { r2Archive } from '../src/lib/r2-archive.js'
 import { LocalPdfStorage } from '../src/lib/pdf-storage.js'
 import { PrismaAuthRepository } from '../src/repositories/prisma/prisma-auth-repository.js'
 import { PrismaDocumentArchive } from '../src/repositories/prisma/prisma-document-archive.js'
@@ -18,6 +21,7 @@ import { PrismaReportIssuanceRepository } from '../src/repositories/prisma/prism
 import { PrismaReportsRepository } from '../src/repositories/prisma/prisma-reports-repository.js'
 import { AuthService } from '../src/use-cases/auth/auth-service.js'
 import { DownloadPublicReportUseCase } from '../src/use-cases/reports/download-public-report.js'
+import { GetPublicReportUseCase } from '../src/use-cases/reports/get-public-report.js'
 import { IssueReportUseCase } from '../src/use-cases/reports/issue-report.js'
 import { StartRectificationUseCase } from '../src/use-cases/reports/start-rectification.js'
 import { OfficialOrderUseCase } from '../src/use-cases/service-orders/official-order.js'
@@ -32,6 +36,75 @@ function externalStorage() {
     }),
   } satisfies ArchiveObjects
   return { remote, objects }
+}
+
+async function localS3() {
+  const bucket = '/iakilab-backups/'
+  const objects = new Map<string, Buffer>()
+  const racedObjects = new Map<string, Buffer>()
+  const puts: string[] = []
+  let rejectWrites = false
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    if (!url.pathname.startsWith(bucket) || !request.headers.authorization?.includes('/auto/s3/aws4_request')) {
+      response.writeHead(400).end()
+      return
+    }
+    const key = decodeURIComponent(url.pathname.slice(bucket.length))
+    if (request.method === 'GET') {
+      const bytes = objects.get(key)
+      if (bytes) response.writeHead(200, { 'content-length': bytes.length }).end(bytes)
+      else response.writeHead(404, { 'content-type': 'application/xml' })
+        .end('<Error><Code>NoSuchKey</Code></Error>')
+      return
+    }
+    if (request.method !== 'PUT' || request.headers['if-none-match'] !== '*' ||
+        request.headers['content-type'] !== 'application/pdf') {
+      response.writeHead(400).end()
+      return
+    }
+    try {
+      const chunks: Buffer[] = []
+      for await (const data of request) chunks.push(data)
+      puts.push(key)
+      if (rejectWrites) {
+        response.writeHead(503, { 'content-type': 'application/xml' })
+          .end('<Error><Code>ServiceUnavailable</Code></Error>')
+        return
+      }
+      const racingObject = racedObjects.get(key)
+      if (racingObject) {
+        objects.set(key, racingObject)
+        racedObjects.delete(key)
+      }
+      if (objects.has(key)) {
+        response.writeHead(412).end()
+        return
+      }
+      objects.set(key, Buffer.concat(chunks))
+      response.writeHead(200).end()
+    } catch {
+      response.writeHead(500).end()
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Endereço do S3 fictício ausente')
+  const remote = r2Archive({
+    endpoint: 'http://127.0.0.1:' + address.port,
+    bucket: 'iakilab-backups', accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret',
+  })
+  return {
+    remote, objects, racedObjects, puts,
+    failWrites(value: boolean) { rejectWrites = value },
+    close() {
+      return new Promise<void>((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve())
+        server.closeAllConnections()
+      })
+    },
+  }
 }
 
 it('mantém a configuração do arquivamento incompleto sem expor credenciais ou impedir a API', () => {
@@ -66,6 +139,15 @@ it('confere os bytes remotos, concilia uma cópia existente e preserva uma chave
   expect(remote.create).toHaveBeenCalledTimes(1)
 })
 
+it('só confirma a cópia após ler e conferir o conteúdo enviado', async () => {
+  const { remote, objects } = externalStorage()
+  const bytes = Buffer.from('%PDF-1.7 fictício')
+  const file = { storageKey: 'local', objectKey: 'external', sha256: digest(bytes), byteLength: bytes.length }
+  remote.create.mockImplementationOnce(async key => { objects.set(key, Buffer.alloc(bytes.length, 1)) })
+  await expect(copyToArchive({ read: async () => bytes }, remote, file)).rejects.toBeInstanceOf(ArchiveConflict)
+  expect(remote.read).toHaveBeenCalledTimes(2)
+})
+
 async function syntheticSigner(directory: string, python: string) {
   const openssl = (...args: string[]) => execFileSync('openssl', args, { cwd: directory, stdio: 'ignore' })
   await writeFile(join(directory, 'password'), 'synthetic-only', { mode: 0o600 })
@@ -86,7 +168,7 @@ async function syntheticSigner(directory: string, python: string) {
 
 const python = process.env.A1_ARCHIVE_TEST_PYTHON
 it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
-  'recupera o laudo A1 assinado e a via oficial sem o volume, com SHA-256 idêntico e assinatura válida',
+  'arquiva e recupera laudo, retificação e via oficial pelo cliente S3 com o volume indisponível',
   async () => {
     const url = new URL(process.env.DATABASE_URL ?? '')
     if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.pathname !== '/iakilab_test')
@@ -101,7 +183,8 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
     const directory = await mkdtemp(join(tmpdir(), 'iakilab-document-test-'))
     const root = join(directory, 'pdfs')
     const local = new LocalPdfStorage(root)
-    const { remote, objects } = externalStorage()
+    const secondary = await localS3()
+    const { remote, objects, racedObjects, puts } = secondary
     const archive = new PrismaDocumentArchive(db)
     const recovery = archive.recoverableStorage(local, remote)
     const authRepo = new PrismaAuthRepository(db)
@@ -139,19 +222,20 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
       expect(issued.signatureStatus).toBe('VERIFIED')
       const signedTask = (await tasks())[0]
       const originalSigned = await local.read(signedTask.storageKey, signedTask.sha256, signedTask.byteLength)
-      remote.create.mockRejectedValueOnce(new Error('Falha temporária fictícia'))
+      expect(signedTask.objectKey).toBe(`acervo/${lab}/laudos/${issued.id}/${signedTask.version}.pdf`)
+      secondary.failWrites(true)
       await next()
-      expect(await archive.status(lab, signedTask.storageKey)).toMatchObject({ status: 'FAILED' })
-      expect(await local.read(signedTask.storageKey, signedTask.sha256, signedTask.byteLength)).toEqual(originalSigned)
+      const failed = await db.documentArchive.findUniqueOrThrow({ where: { id: signedTask.id } })
+      expect(failed).toMatchObject({ status: 'FAILED', failureCode: 'ARCHIVE_UNAVAILABLE', attempts: 1 })
+      expect(failed.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now())
+      expect(await recovery.read(signedTask.storageKey, signedTask.sha256, signedTask.byteLength)).toEqual(originalSigned)
+      const failedPuts = puts.length
+      await next()
+      expect(puts).toHaveLength(failedPuts)
+      secondary.failWrites(false)
       await db.documentArchive.update({ where: { id: signedTask.id }, data: { nextAttemptAt: new Date(0) } })
-      // Simula o objeto confirmado no serviço e o lease abandonado antes da confirmação no banco.
-      await remote.create(signedTask.objectKey, originalSigned)
-      await db.documentArchive.update({ where: { id: signedTask.id }, data: {
-        leaseToken: randomUUID(), leaseUntil: new Date(0),
-      } })
-      const puts = remote.create.mock.calls.length
-      await Promise.all([next(), next()])
-      expect(remote.create).toHaveBeenCalledTimes(puts)
+      await next()
+      expect(puts).toHaveLength(failedPuts + 1)
       expect(await archive.status(lab, signedTask.storageKey)).toMatchObject({ status: 'ARCHIVED' })
 
       const order = await db.serviceOrder.create({ data: { number: '000003', laboratoryId: lab } })
@@ -162,17 +246,29 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
       const originalOrder = await orders.execute(scope, order.id, { action: 'download', version: 1 })
       expect(await orders.execute(scope, order.id, { action: 'download', version: 1 })).toEqual(originalOrder)
       expect(await orders.execute(scope, order.id, { action: 'list' })).toHaveLength(1)
+      const orderTask = (await tasks()).find(row => row.kind === 'SERVICE_ORDER' && row.version === 1)!
+      expect(orderTask.objectKey).toBe(`acervo/${lab}/ordens-de-servico/${order.id}/1.pdf`)
+      // O upload foi concluído, mas o processo terminou antes de salvar a confirmação.
+      await remote.create(orderTask.objectKey, originalOrder)
+      await db.documentArchive.update({ where: { id: orderTask.id }, data: {
+        leaseToken: randomUUID(), leaseUntil: new Date(0),
+      } })
+      const putsBeforeRestart = puts.length
+      const restarted = new PrismaDocumentArchive(db)
+      await Promise.all([restarted.processNext(local, remote), next()])
+      expect(puts).toHaveLength(putsBeforeRestart)
+      expect(await archive.status(lab, orderTask.storageKey)).toMatchObject({ status: 'ARCHIVED' })
+
       const publication = await Promise.allSettled([
         orders.execute(scope, order.id, { action: 'publish', previous: 1 }),
         orders.execute(scope, order.id, { action: 'publish', previous: 1 }),
       ])
       expect(publication.filter(result => result.status === 'fulfilled')).toHaveLength(1)
       expect(publication.filter(result => result.status === 'rejected')).toHaveLength(1)
-      const orderTask = (await tasks()).find(row => row.kind === 'SERVICE_ORDER' && row.version === 1)!
       const conflict = (await tasks()).find(row => row.kind === 'SERVICE_ORDER' && row.version === 2)!
       const conflictingBytes = Buffer.alloc(conflict.byteLength, 1)
-      objects.set(conflict.objectKey, conflictingBytes)
-      await next()
+      // Simula uma escrita concorrente entre o GET inicial e o PUT condicional.
+      racedObjects.set(conflict.objectKey, conflictingBytes)
       await next()
       expect(await db.documentArchive.findUnique({ where: { id: conflict.id } })).toMatchObject({
         status: 'FAILED', failureCode: 'OBJECT_CONFLICT', nextAttemptAt: null,
@@ -186,7 +282,8 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
       expect(corrected.publicCode).not.toBe(issued.publicCode)
       await next()
       const rectifiedTask = (await tasks()).find(row => row.documentId === rectification.id)!
-      expect(rectifiedTask.objectKey).not.toBe(signedTask.objectKey)
+      expect(rectifiedTask.objectKey).toBe(`acervo/${lab}/laudos/${corrected.id}/${rectifiedTask.version}.pdf`)
+      const originalRectified = await local.read(rectifiedTask.storageKey, rectifiedTask.sha256, rectifiedTask.byteLength)
       expect(rectifiedTask.status).toBe('ARCHIVED')
       expect((await tasks()).filter(row => row.status === 'ARCHIVED')).toHaveLength(3)
 
@@ -206,10 +303,22 @@ it.runIf(process.env.RUN_POSTGRES_TESTS === 'true' && Boolean(python))(
       expect(restoredSigned).toEqual(originalSigned)
       expect(restoredOrder).toEqual(originalOrder)
       await signer.verify(restoredSigned)
-      await signer.verify(await publicDownload.execute(corrected.publicCode!))
+      const restoredRectified = await publicDownload.execute(corrected.publicCode!)
+      expect(restoredRectified).toEqual(originalRectified)
+      expect(digest(restoredRectified)).toBe(rectifiedTask.sha256)
+      await signer.verify(restoredRectified)
+      const publicReport = new GetPublicReportUseCase(issuance, recovery)
+      expect((await publicReport.execute(issued.publicCode!)).metadata).toMatchObject({
+        documentStatus: 'SUPERSEDED', currentCode: corrected.publicCode,
+      })
+      expect((await publicReport.execute(corrected.publicCode!)).metadata).toMatchObject({
+        documentStatus: 'CURRENT',
+      })
+      console.info('SHA-256 retificação fictícia', digest(restoredRectified), 'assinatura A1 válida')
       console.info('SHA-256 laudo fictício', digest(restoredSigned), 'assinatura A1 válida')
       console.info('SHA-256 via oficial fictícia', digest(restoredOrder))
     } finally {
+      await secondary.close()
       await db.documentArchive.deleteMany({ where: { laboratoryId: lab } })
       await db.officialOrderPdf.deleteMany({ where: { laboratoryId: lab } })
       await db.reportEvent.deleteMany({ where: { laboratoryId: lab } })

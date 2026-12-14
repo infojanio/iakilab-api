@@ -1,0 +1,62 @@
+.platform-backup > section,
+.platform-backup > details {
+  border-top: 1px solid var(--border);
+  padding: 18px 22px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.platform-backup h3 {
+  font-size: 15px;
+}
+
+.platform-backup summary {
+  color: var(--teal);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.platform-backup p,
+.platform-backup form {
+  margin-top: 8px;
+}
+
+.platform-backup .notice {
+  display: block;
+  margin: 10px 0;
+}
+
+.platform-backup ol {
+  margin: 10px 0;
+  padding-inline-start: 22px;
+}
+
+.platform-backup li + li {
+  margin-top: 5px;
+}
+
+.platform-backup pre {
+  padding: 12px;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f7f9fa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.platform-backup form {
+  display: grid;
+  gap: 10px;
+  max-width: 620px;
+}
+
+.platform-backup form > button {
+  justify-self: start;
+}
+
+.platform-backup .order-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { downloadPlatformBackup, request } from '../services/api'
 import { Modal, Panel } from './common'
+import './platform-backup.css'
 
 const path = '/platform/backup'
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
@@ -58,14 +59,21 @@ export function PlatformBackup() {
   finally{setVerifying(false)}
  }
 
- return <Panel title="Backup e restauração">
+ return <Panel title="Backup e restauração" className="platform-backup">
   <section>
    <h3>Backup completo da plataforma</h3>
    <p>O pacote .age reúne o banco e o volume de todos os laboratórios.</p>
    {error&&<p className="error" role="alert">{error}</p>}
    {!availability&&!error&&<p role="status">Consultando disponibilidade…</p>}
-   {availability&&!availability.enabled&&<p>A exportação pelo painel está desativada neste ambiente. Use o comando administrativo no notebook.</p>}
+   {availability&&!availability.enabled&&<p className="notice warning" role="status">
+    A exportação pelo painel está desativada. Abra <strong>Configurar o ambiente local</strong> ou siga <strong>Gerar backup pelo terminal</strong>.
+   </p>}
    {availability?.exporting&&!busy&&<p role="status">Há uma exportação em andamento.</p>}
+   <ol>
+    <li>Planeje uma janela de manutenção com uma única instância da API e pause outros processos que gravam no banco ou no volume.</li>
+    <li>Selecione <strong>Gerar e baixar backup</strong>, confirme a pausa e aguarde o download do pacote <code>.age</code>.</li>
+    <li>Confira o SHA-256 abaixo e guarde o pacote e o hash em local seguro. Mantenha a chave privada do age no cofre.</li>
+   </ol>
    <div className="order-row-actions">
     <button className="button primary" disabled={busy||verifying||!availability?.enabled||availability.exporting}
      onClick={()=>setConfirm(true)}>{busy?'Preparando backup…':'Gerar e baixar backup'}</button>
@@ -73,9 +81,34 @@ export function PlatformBackup() {
    </div>
    {downloaded&&<p role="status">Download iniciado. Guarde {downloaded} e registre o SHA-256 abaixo em separado.</p>}
   </section>
+  <details>
+   <summary>Configurar o ambiente local</summary>
+   <p>Na pasta da API, confirme que <code>DATABASE_URL</code> aponta para o PostgreSQL local e <code>STORAGE_ROOT</code> para o volume de arquivos desse mesmo banco. Tenha <code>python3</code> (3.10+), <code>age</code>, <code>pg_dump</code>, <code>pg_restore</code> e <code>psql</code> no PATH da API. Use clientes PostgreSQL da mesma versão principal do servidor.</p>
+   <p>Gere uma identidade age uma vez em um diretório privado. Guarde a identidade no cofre. Use o arquivo público de destinatários para gerar o backup.</p>
+   <pre><code>{`umask 077
+age-keygen -o iakilab-recuperacao.agekey
+age-keygen -y iakilab-recuperacao.agekey > destinatarios.txt`}</code></pre>
+   <p>Preencha <code>iakilab-api/.env</code> com o caminho absoluto para o arquivo público e o SHA completo do código da origem, obtido com <code>git rev-parse HEAD</code> na versão em execução.</p>
+   <pre><code>{`PLATFORM_BACKUP_ENABLED=true
+PLATFORM_BACKUP_RECIPIENTS_FILE=/caminho/privado/destinatarios.txt
+PLATFORM_BACKUP_ENVIRONMENT=local
+PLATFORM_BACKUP_COMMIT=SUBSTITUA_PELO_SHA_COMPLETO`}</code></pre>
+   <p>Reinicie a API e clique em <strong>Atualizar situação</strong>. Ao terminar, volte para <code>PLATFORM_BACKUP_ENABLED=false</code> e reinicie a API.</p>
+  </details>
+  <details>
+   <summary>Gerar backup pelo terminal</summary>
+   <p>O script usa as variáveis do PostgreSQL no terminal. Configure <code>PGHOST</code>, <code>PGPORT</code>, <code>PGDATABASE</code>, <code>PGUSER</code> e <code>PGPASSFILE</code> com acesso ao banco local. Proteja o arquivo de senha com modo <code>0600</code>.</p>
+   <p>Pause as gravações, inclusive as da API, antes de executar na pasta da API. Ajuste o caminho do volume para o mesmo <code>STORAGE_ROOT</code> e use um nome de saída novo a cada execução.</p>
+   <pre><code>{`umask 077
+python3 scripts/backup-local.py create --volume ./private-storage \\
+  --environment local --commit "$(git rev-parse HEAD)" --writes-paused \\
+  --recipients /caminho/privado/destinatarios.txt --output /caminho/privado/backup-local.age
+sha256sum /caminho/privado/backup-local.age`}</code></pre>
+   <p>Guarde o SHA-256 para comparar em uma recuperação. Retome as gravações depois que a exportação concluir.</p>
+  </details>
   <section>
    <h3>Conferir o arquivo baixado</h3>
-   <p>A comparação do SHA-256 é feita no navegador. Use o comando de verificação no notebook para abrir o pacote com a identidade do cofre.</p>
+   <p>Informe o SHA-256 registrado na exportação e selecione o pacote baixado. Para arquivos acima de 256 MiB, compare o hash com <code>sha256sum</code> no terminal. Use também <code>verify</code>, em <strong>Preparar restauração isolada</strong>, para conferir o conteúdo com a identidade do cofre.</p>
    <form onSubmit={event=>{event.preventDefault();void verify()}}>
     <label className="field">SHA-256 esperado<input required pattern="[0-9a-fA-F]{64}" maxLength={64} spellCheck={false}
      value={expected} disabled={verifying} onChange={event=>{setExpected(event.target.value);setVerification('')}}/></label>

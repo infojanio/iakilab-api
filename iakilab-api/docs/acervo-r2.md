@@ -7,7 +7,7 @@ O volume Railway em `/data/pdfs` é o armazenamento principal. O bucket privado 
 1. Aplique as migrations com `npx prisma migrate deploy` antes de iniciar a API nova. Mantenha `STORAGE_ROOT=/data/pdfs` e conecte o volume ao serviço que executa a API.
 2. Crie o bucket privado `iakilab-backups` e uma credencial S3 com leitura e escrita restritas a esse bucket. Mantenha o acesso público desativado.
 3. Configure somente na API `R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `R2_BUCKET=iakilab-backups`, `R2_PREFIX=acervo`, `R2_ACCESS_KEY_ID` e `R2_SECRET_ACCESS_KEY`. O SDK usa a região `auto`.
-4. Ative `DOCUMENT_ARCHIVE_ENABLED=true` em homologação. Com a opção desativada, os novos PDFs ficam no volume, a aplicação registra zero tarefas e os downloads usam somente o armazenamento local. Com a opção ativa e configuração incompleta, a API registra `DOCUMENT_ARCHIVE_CONFIGURATION_INVALID`, mantém as novas tarefas pendentes e cria a cópia quando o executor voltar a funcionar.
+4. Mantenha `PLATFORM_BACKUP_ENABLED=false` e ative `DOCUMENT_ARCHIVE_ENABLED=true` em homologação. Com a opção desativada, os novos PDFs ficam no volume, a aplicação registra zero tarefas e os downloads usam somente o armazenamento local. Com a opção ativa e configuração incompleta, a API registra `DOCUMENT_ARCHIVE_CONFIGURATION_INVALID`, mantém as novas tarefas pendentes e cria a cópia quando o executor voltar a funcionar.
 5. Emita um laudo fictício com A1 sintético e gere a via oficial de uma OS fictícia encerrada. Aguarde **Arquivado** para as duas versões. Baixe os originais pela API e guarde o SHA-256.
 6. Em ambiente isolado de homologação, inicie a API com o mesmo banco de homologação e um diretório de PDFs vazio no lugar do volume original. Preserve o volume original. Baixe os mesmos dois PDFs pela API. Compare os hashes com os originais e valide a assinatura recuperada com a cadeia fictícia.
 7. Libere para produção depois de registrar os hashes coincidentes e o resultado do verificador. A recuperação exige que banco, API e credenciais privadas do R2 estejam disponíveis.
@@ -52,7 +52,7 @@ A ativação só enfileira novas emissões e vias oficiais. Para dimensionar um 
 
 ## Teste local
 
-Use um PostgreSQL exclusivo `iakilab_test`, já migrado, e configure `A1_ARCHIVE_TEST_PYTHON` para um Python com `scripts/requirements-a1.txt` instalado. O teste cria um certificado A1 sintético com OpenSSL, usa um adaptador externo de teste e torna o volume original indisponível antes de recuperar os PDFs.
+Use um PostgreSQL exclusivo `iakilab_test`, já migrado, e configure `A1_ARCHIVE_TEST_PYTHON` para um Python com `scripts/requirements-a1.txt` instalado. O teste cria um certificado A1 sintético com OpenSSL e usa o cliente S3 da API contra um servidor HTTP de teste em loopback. Ele confere a retentativa após falha temporária, a retomada após upload e um conflito de escrita condicional. Com o volume original indisponível, compara a OS, o laudo e a retificação e verifica as duas assinaturas. A autenticação e o acesso ao bucket real ficam para a homologação.
 
 ```sh
 RUN_POSTGRES_TESTS=true A1_ARCHIVE_TEST_PYTHON=/caminho/python \
