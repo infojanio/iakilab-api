@@ -1,6 +1,6 @@
 import {PackageCatalog} from './BenchPackages'
 import { useState } from 'react'
-import { benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
+import { fieldText, benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
  type BenchSample, type BenchView, type Calculation, type Method, type MethodDefinition } from '../services/bench'
 import { BenchMemory } from './BenchMemory'
 import { Modal } from './common'
@@ -110,9 +110,12 @@ export function MethodCatalog({matrix,packages,methods,templates,samples,canMana
   {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&<>
    <p>A biblioteca do IAkiLab cria uma cópia local em rascunho. Configure o procedimento e teste um caso conhecido antes da aprovação. Para organizar conjuntos, abra Pacotes de ensaios.</p>
-   {templates.map(({definition:d,fields})=><article className="bench-method-card" key={d.name}>
-    <div><h3>{d.name}</h3><p>{d.kind==='DIRECT'?'Registro de resultados finais':'Cálculo a partir de leituras'} · {d.criteria}</p>
-    <small>{fields.map(f=>f.label).join(', ')}</small></div>
+   {templates.map(({definition:d,fields,serviceFields})=><article className="bench-method-card library-card" key={d.name}>
+    <div><h3>{d.name}</h3><p>{d.kind==='DIRECT'?d.reportPanel?'Registro de resultados finais':'Leitura direta para ensaios avulsos':'Cálculo a partir de leituras'} · {d.criteria}</p>
+    <details><summary>Ver parâmetros · {fields.length} entradas</summary>
+     {fields.map(f=><p key={f.key}>{fieldText(f)}</p>)}
+     {d.kind==='SOIL'&&<p>Indicadores · {serviceFields?.map(f=>f.label).join(', ')}</p>}
+    </details></div>
     {canManage&&<div className="order-row-actions"><button className="button primary" disabled={busy} onClick={()=>edit(d)}>Criar cópia local</button>
      {d.templateId&&methods.filter(m=>m.definition.templateId===d.templateId&&m.stage==='APPROVED'&&!methods.some(n=>n.familyId===m.familyId&&n.version>m.version)).map(m=>
       <button key={m.id} className="button" onClick={()=>edit(d,m)}>Usar modelo em nova versão de {m.definition.name} · v{m.version}</button>)}

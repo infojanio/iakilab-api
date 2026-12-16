@@ -1,10 +1,11 @@
-import { packageSchema, assignPackage } from './packages.js'
+import { library } from './library.js'
+import { packageSchema, assignPackage, serviceFields } from './packages.js'
 import { z } from 'zod'
 import { AppError } from '../../domain.js'
 import type { BenchRepository, MethodChange } from '../../repositories/prisma/Iprisma/bench-repository.js'
 import type { AuthService } from '../auth/auth-service.js'
 import { requireLaboratoryAdmin, type Scope } from '../laboratory/scope.js'
-import { benchFields, calculateBench, definitionSchema, maxBenchParameters, readingsSchema, requireComplete, templates } from './calculation.js'
+import { benchFields, calculateBench, definitionSchema, maxBenchParameters, readingsSchema, requireComplete } from './calculation.js'
 
 const id = z.uuid()
 const revision = z.number().int().min(1)
@@ -41,8 +42,11 @@ export class ManageBenchUseCase {
       case 'list': {
         const [methods,packages,order]=await Promise.all([this.repository.methods(lab),this.repository.packages(lab),
           command.orderId?this.repository.workspace(lab,command.orderId):undefined])
-        return {packages,templates:templates.map(definition=>({definition,fields:benchFields(definition)})),
-          methods:methods.map(method=>({...method,fields:benchFields(definitionSchema.parse(method.definition))})),
+        return {packages,templates:library.map(definition=>({definition,fields:benchFields(definition),serviceFields:serviceFields(definition)})),
+          methods:methods.map(method=>{
+            const definition=definitionSchema.parse(method.definition)
+            return {...method,fields:benchFields(definition),serviceFields:serviceFields(definition)}
+          }),
           order,canReview:scope.actor.role!=='ANALISTA',canManage:scope.actor.role!=='ANALISTA'}
       }
       case 'publish-package':

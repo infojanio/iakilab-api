@@ -278,7 +278,14 @@ model SubscriptionEvent {
   @@index([laboratoryId, createdAt])
 }
 
+enum ClientPersonType {
+  PF
+  PJ
+}
+
 model Client {
+  personType ClientPersonType?
+  tradeName String?
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   name String

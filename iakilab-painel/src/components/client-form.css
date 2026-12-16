@@ -1,0 +1,20 @@
+.client-form fieldset {min-width:0;margin:0;padding:0;border:0}
+.client-form>fieldset {display:grid;gap:14px}
+.client-form>fieldset+fieldset {margin-top:24px;border-top:1px solid #dce7e7;padding-top:12px}
+.client-form legend {font-size:15px;font-weight:700;color:#284c51;padding:0 8px 0 0;margin-bottom:12px}
+.client-form .client-type {display:flex;gap:10px;flex-wrap:wrap}
+.client-form .client-type legend {font-size:13px;margin-bottom:7px}
+.client-type label {display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 14px;font-size:14px;border-radius:8px;border:1px solid #cbdadb}
+.client-type label:has(:checked) {border-color:var(--teal);background:#eaf8f6;color:#066861;font-weight:600}
+.client-type input {accent-color:var(--teal);margin:0;width:16px;height:16px}
+.client-type label:focus-within {outline:2px solid var(--teal);outline-offset:2px}
+.client-grid {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;align-items:start}
+.client-form .field {min-width:0;margin:0}
+.client-form .field input {width:100%;min-width:0}
+.client-form input[aria-invalid=true] {border-color:#ae3333}
+.client-form .error {margin:0;font-size:13px}
+.client-form .modal-actions {margin-top:20px;border-top:1px solid #dce7e7;flex-wrap:wrap}
+@media(max-width:650px){
+ .client-grid,.client-form .client-type {display:grid;grid-template-columns:minmax(0,1fr)}
+ .client-form .modal-actions .button {flex:1 0 100%}
+}

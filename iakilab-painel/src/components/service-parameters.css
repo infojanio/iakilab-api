@@ -1,0 +1,12 @@
+.library-card>div:first-child {flex:1 1 18rem;min-width:0}
+.library-card>.order-row-actions {align-self:flex-start}
+.service-parameters {margin:1rem 0;display:grid;gap:.8rem}
+.service-parameters details {border:1px solid #d5e5e3;border-radius:8px;padding:.75rem}
+.service-parameters summary {color:#086b66;cursor:pointer;font-weight:600;padding:.25rem}
+.service-parameters label:not(.field) {display:flex;gap:.5rem;align-items:center;margin:.5rem 0}
+.service-parameters input[type=checkbox] {width:1rem;height:1rem;flex:none;accent-color:var(--teal)}
+.service-param {display:grid;grid-template-columns: minmax(0,1fr) minmax(0,1fr);align-items:center;gap:.5rem;border-top:1px solid #e0ebea;padding:.5rem 0}
+.service-param>.field,.service-param>small {grid-column:1/-1}
+.service-param .field input {min-width:0}
+.service-package fieldset {min-width:0;margin:1rem 0;border:1px solid #cfe0df;border-radius:10px;padding:1rem}
+@media(max-width:600px){.service-param{grid-template-columns:minmax(0,1fr)}.service-package fieldset{padding:.5rem}}

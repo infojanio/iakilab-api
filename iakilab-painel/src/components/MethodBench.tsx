@@ -9,7 +9,7 @@ import {
   type SetStateAction,
 } from 'react'
 import {
-  benchService,
+  benchService, planned, outputs, inputsFor,
   emptyReadings,
   type Assay,
   type BatchResult,
@@ -93,9 +93,9 @@ function AssayState({ assay }: { assay: Assay }) {
     </span>
   )
 }
-const methodContext = (method: Method) =>
-  method.fields.map((field) => field.label).join(', ') ||
-  method.definition.reference
+const methodContext = (method: Method,assay:Assay) =>
+  outputs(method).filter(f=>!assay.parameterKeys?.length||assay.parameterKeys.includes(f.key))
+    .map(f=>[f.label,f.unit].filter(Boolean).join(' ')).join(', ') || method.definition.reference
 const fillable = (assay: Assay) =>
   !assay.records[0] || ['DRAFT', 'RETURNED'].includes(assay.records[0].stage)
 const countLabel = (count: number, singular: string, plural: string) =>
@@ -656,10 +656,10 @@ export function MethodBench({
                                           <details>
                                             <summary>
                                               {item.assay.parameterKeys.length}{' '}
-                                              parâmetros atribuídos
+                                              parâmetros planejados
                                             </summary>
                                             <p>
-                                              {item.method.fields
+                                              {outputs(item.method)
                                                 .filter((field) =>
                                                   item.assay.parameterKeys?.includes(
                                                     field.key,
@@ -856,7 +856,7 @@ export function MethodBench({
                             <h3>
                               {method.definition.name} · v{method.version}
                             </h3>
-                            <small>{methodContext(method)}</small>
+                            <small>{method.definition.reference}</small>
                           </div>
                           {group.length > 1 && (
                             <button
@@ -874,6 +874,7 @@ export function MethodBench({
                             <div>
                               <strong>{sample.identification}</strong>{' '}
                               <AssayState assay={assay} />
+                              <small className="cell-sub">Planejado · {methodContext(method,assay)}</small>
                               {assay.records[0]?.stage === 'RETURNED' && (
                                 <p>{assay.records[0].note}</p>
                               )}
@@ -1329,7 +1330,11 @@ function BenchSheet({
     : visibleColumns
   const panel = Boolean(method.definition.reportPanel)
   const applicable = (assay: Assay, key: string) =>
-    !assay.parameterKeys?.length || assay.parameterKeys.includes(key)
+    planned(method,assay,key)
+  const auxiliary=(assay:Assay,key:string)=>assay.package?.definition.items
+    .find(item=>item.familyId===method.familyId)?.parameters.some(p=>p.key===key&&p.auxiliary)
+  const needsSource=(assay:Assay)=>method.definition.kind==='SOIL'&&!!assay.parameterKeys?.length&&
+    assay.package?.definition.items.some(item=>item.parameters.some(p=>p.key.startsWith('soil-')))
   const fields = method.fields.filter((field) =>
     displayedColumns.some(({ assay }) => applicable(assay, field.key)),
   )
@@ -1494,9 +1499,16 @@ function BenchSheet({
           {method.definition.kind === 'SOIL' &&
             displayedColumns.map(({ assay, sample }) => {
               const readings = current(assay).readings
+              const inputs=inputsFor(method,assay.parameterKeys??[])
               const primary = sources.filter(
                 (item) =>
-                  item.sample.id === sample.id && item.assay.records.length,
+                  item.sample.id === sample.id && item.assay.records.length &&
+                  (!inputs.length || item.assay.records[0].stage==='APPROVED'&&inputs.every(v=>{
+                    const original=item.assay.records[0].snapshot.original
+                    const unit=original.details?.[v.primary]?.unit||item.method.fields.find(f=>f.key===v.primary)?.unit
+                    const input=method.fields.find(f=>f.key===v.key)
+                    return !!original.cells[v.primary]&&!!unit&&(unit===input?.unit||unit===input?.alternativeUnit)
+                  })),
               )
               const pin = readings.soilSource
               const origin = primary.find(
@@ -1539,7 +1551,7 @@ function BenchSheet({
                               item.method.fields.find(
                                 (field) => field.key === key,
                               )?.unit
-                            return value &&
+                            return applicable(assay,'soil'+index) && value &&
                               unit &&
                               /^([<>≤≥])?\s*\d+(?:[.,]\d+)?$/.test(value)
                               ? [['soil' + index, value + ' ' + unit]]
@@ -1556,7 +1568,7 @@ function BenchSheet({
                         })
                       }}
                     >
-                      <option value="">Preenchimento manual</option>
+                      <option value="">{needsSource(assay)?'Selecione a ficha primária aprovada':'Preenchimento manual'}</option>
                       {pin && origin?.assay.revision !== pin.revision && (
                         <option
                           value={pin.assayId + ':' + pin.revision}
@@ -1570,7 +1582,7 @@ function BenchSheet({
                           key={item.assay.id}
                           value={item.assay.id + ':' + item.assay.revision}
                         >
-                          {item.method.definition.name} · revisão{' '}
+                          {item.method.definition.name} v{item.method.version} · {item.method.definition.reference} · revisão{' '}
                           {item.assay.revision}
                           {' · '}
                           {stages[item.assay.records[0].stage]}
@@ -1578,6 +1590,7 @@ function BenchSheet({
                       ))}
                     </select>
                   </label>
+                  {needsSource(assay)&&!primary.length&&<p role="alert">Aprove a ficha primária de {sample.identification} com as entradas compatíveis · {fields.filter(f=>applicable(assay,f.key)).map(f=>f.label+' ('+f.unit+')').join(', ')}</p>}
                   {pin && origin?.assay.revision !== pin.revision && (
                     <p role="status">
                       A revisão de origem mudou. Selecione a ficha novamente e
@@ -1691,6 +1704,8 @@ function BenchSheet({
                         ) ?? []
                       return (
                         <td key={assay.id}>
+                          {auxiliary(assay,field.key)&&<small className="cell-sub">Entrada auxiliar · fora do laudo</small>}
+                          {method.definition.kind==='SOIL'&&<small className="cell-sub">Entrada do cálculo</small>}
                           <input
                             aria-label={
                               field.label + ' · ' + sample.identification
@@ -1703,7 +1718,7 @@ function BenchSheet({
                                 : undefined
                             }
                             disabled={
-                              !editable || busy || Boolean(readings.soilSource)
+                              !editable || busy || Boolean(readings.soilSource) || !!needsSource(assay)
                             }
                             aria-invalid={Boolean(error)}
                             value={readings.cells[field.key] ?? ''}
@@ -1979,7 +1994,7 @@ function BenchSheet({
           </div>
         </form>
       )}
-      {editable && !rows.some((row) => row.readings.soilSource) && (
+      {editable && !rows.some((row) => row.readings.soilSource)&&!displayedColumns.some(({assay})=>needsSource(assay)) && (
         <details>
           <summary>Colar tabela de leituras</summary>
           {panel && (
@@ -2081,7 +2096,7 @@ function BenchSheet({
             </h4>
             {record?.snapshot.original.soilSource && (
               <p>
-                Origem dos indicadores: ficha primária da amostra{' '}
+                Origem dos indicadores · {sources.find(s=>s.assay.id===record.snapshot.original.soilSource?.assayId)?.method.definition.name} · amostra{' '}
                 {sample.identification} · revisão{' '}
                 {record.snapshot.original.soilSource.revision}.
               </p>
@@ -2105,9 +2120,9 @@ function BenchSheet({
                   <section>
                     <h4>Leituras enviadas · revisão {record?.revision}</h4>
                     <ul>
-                      {method.fields.map((field) => (
+                      {method.fields.filter(f=>applicable(assay,f.key)).map((field) => (
                         <li key={field.key}>
-                          {field.label} {field.unit} ·{' '}
+                          {field.label} {field.unit}{auxiliary(assay,field.key)?' · Apenas entrada auxiliar':''} ·{' '}
                           {calculation.original.cells[field.key] || '—'}
                         </li>
                       ))}

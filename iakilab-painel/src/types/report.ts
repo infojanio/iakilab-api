@@ -21,7 +21,7 @@ export type ReportsFilter = { page?: number; perPage?: number; startDate?: strin
 export type CreateReportDTO = Omit<Report, 'id' | 'createdAt' | 'signedPdfUrl'>
 export type Role = 'SUPER_ADMIN' | 'ADMIN' | 'ANALISTA'
 export type User = {id:string; name:string; email:string; role:Role; laboratoryId?:string; laboratoryName?:string}
-export type ClientDTO = {id:string; laboratoryId:string; name:string; document:string; email:string; phone:string; address:string}
+export type ClientDTO = {personType?:'PF'|'PJ'|null;tradeName?:string|null;id:string; laboratoryId:string; name:string; document:string; email:string; phone:string; address:string}
 export type InspectionDecision = 'ACCEPTED' | 'ACCEPTED_WITH_RESERVATION' | 'REJECTED'
 export type SampleDTO = {
  id:string; laboratoryId:string; identification:string; type:string; origin:string; collectedAt:string; status:string; analyses:string[]

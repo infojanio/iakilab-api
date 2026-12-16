@@ -1,6 +1,6 @@
 # Análise de solo — LabMoura
 
-Na matriz **Solo**, acesse **Gerenciar métodos → Modelos de partida → Análise de solo — LabMoura → Criar cópia local**. Configure o procedimento, os parâmetros obrigatórios e as unidades de reporte. Teste um caso conhecido e aprove a versão. Em **Planejar ensaios**, escolha uma versão e os parâmetros contratados para as amostras aceitas. Atribua **Indicadores de fertilidade** separadamente quando contratado.
+Na matriz **Solo**, acesse **Gerenciar métodos → Modelos de partida → Análise de solo — registro completo de resultados → Criar cópia local**. Configure o procedimento, os parâmetros obrigatórios e as unidades de reporte. Teste um caso conhecido e aprove a versão. Em **Planejar ensaios**, escolha uma versão e os parâmetros contratados para as amostras aceitas. Atribua **Fertilidade do solo — cálculo de indicadores** separadamente quando contratado.
 
 Na ficha primária, registre o resultado original, a unidade, a data e a técnica executada. Onde houver duas apresentações, habilite a conversão somente na versão aprovada. **Não realizado** exige motivo. Um qualificador permanece na ficha e no laudo e uma entrada qualificada de fertilidade exige decisão técnica antes da aprovação do cálculo.
 

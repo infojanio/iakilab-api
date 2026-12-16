@@ -1,6 +1,6 @@
 import type { Client } from '@prisma/client'
 
-export type ClientData = Pick<Client, 'name' | 'document' | 'email' | 'phone' | 'address'>
+export type ClientData = Pick<Client, 'name' | 'document' | 'email' | 'phone' | 'address'> & Partial<Pick<Client, 'personType' | 'tradeName'>>
 
 export interface ClientsRepository {
   listClients(lab: string): Promise<Client[]>

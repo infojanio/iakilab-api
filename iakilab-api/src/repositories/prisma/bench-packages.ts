@@ -1,8 +1,10 @@
+import { benchFields } from '../../use-cases/bench/calculation.js'
+import { requiredInputs, primaryKeys } from '../../use-cases/bench/soil-planning.js'
 import { randomUUID } from 'node:crypto'
 import type { PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
 import { definitionSchema, matrix } from '../../use-cases/bench/calculation.js'
-import { packageSchema, type PackageAssignment, type PackageDefinition } from '../../use-cases/bench/packages.js'
+import { isPrimary, compatible, packageSchema, type PackageAssignment, type PackageDefinition } from '../../use-cases/bench/packages.js'
 import { reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { lockBenchSamples } from './lock-bench-samples.js'
 
@@ -18,16 +20,16 @@ export function publishPackage(db: PrismaClient, laboratoryId: string, approvedB
     const candidates = await tx.benchMethod.findMany({where:{laboratoryId, familyId:{in:families}}})
     for (const item of definition.items) {
       if (!item.familyId) {
-        if (item.parameters.length) throw invalid()
+        if (item.parameters.length||item.methodId) throw invalid()
         continue
       }
-      if (!candidates.some(method=>{
-        if (method.familyId!==item.familyId) return false
+      const eligible=candidates.filter(method=>{
+        if (method.stage!=='APPROVED'||method.familyId!==item.familyId||(item.methodId&&method.id!==item.methodId))return false
         const d=definitionSchema.parse(method.definition)
-        return matrix(d)===definition.matrix && (d.kind==='DIRECT' && d.reportPanel
-          ? item.parameters.length>0 && item.parameters.every(p=>d.parameters.some(field=>field.key===p.key&&field.unit===p.unit&&(field.expression??'')===p.expression))
-          : !item.parameters.length)
-      })) throw invalid()
+        return matrix(d)===definition.matrix&&compatible(item,d)
+      })
+      if(eligible.length!==1)throw invalid()
+      if(item.parameters.length)item.methodId=eligible[0].id
     }
     const familyId = previous ? previous.familyId : randomUUID()
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${familyId},0))`
@@ -65,9 +67,27 @@ export function assignPackage(db: PrismaClient, laboratoryId:string, assignedBy:
       const d=definitionSchema.parse(method.definition)
       const selected=choices.find(choice=>choice.methodId===method.id)!.parameterKeys
       const keys=item.parameters.filter(p=>selected.includes(p.key)).map(p=>p.key)
-      if (matrix(d)!==definition.matrix || keys.length!==selected.length ||
-          item.parameters.some(p=>p.required&&!keys.includes(p.key)) ||
-          (d.kind==='DIRECT'&&d.reportPanel&&(!keys.length||item.parameters.some(p=>!d.parameters.some(f=>f.key===p.key&&f.unit===p.unit&&(f.expression??'')===p.expression))))) throw invalid()
+      if(matrix(d)!==definition.matrix || (item.methodId&&item.methodId!==method.id) ||
+         keys.length!==selected.length || (item.parameters.length&&!keys.length) ||
+         item.parameters.some(p=>p.required&&!keys.includes(p.key)) || !compatible(item,d))throw invalid()
+      if(d.kind==='SOIL'&&keys.length&&definition.items.some(isPrimary)){
+        const inputs=requiredInputs(keys,d.sodium)
+        const complete=definition.items.some(source=>{
+          if(!isPrimary(source))return false
+          const candidate=methods.find(m=>m.familyId===source.familyId)
+          const plan=choices.find(c=>c.methodId===candidate?.id)
+          if(!candidate||!plan)return false
+          const primary=definitionSchema.parse(candidate.definition)
+          if(primary.kind!=='DIRECT'||primary.reportPanel!=='SOIL_PRIMARY')return false
+          const fields=benchFields(d)
+          return primaryKeys.every((key,i)=>{
+            if(!inputs.has('soil'+i))return true
+            const f=primary.parameters.find(p=>p.key===key)
+            return plan.parameterKeys.includes(key)&&!!f&&[fields[i].unit,fields[i].alternativeUnit].includes(f.unit)
+          })
+        })
+        if(!complete)throw new AppError(422,'BENCH_INPUT_MISSING')
+      }
       const key={laboratoryId,sampleId,familyId:method.familyId}
       const existing=await tx.benchAssay.findUnique({where:{laboratoryId_sampleId_familyId:key}})
       if (existing) {

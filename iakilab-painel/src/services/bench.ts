@@ -1,6 +1,6 @@
 import { request } from './api'
 
-export type BenchField = {expression?:'NUMERIC'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
+export type BenchField = {inputs?:{key:string;primary:string}[];expression?:'NUMERIC'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
 export type MethodDefinition = {
  kind:'DIRECT'|'SOIL'|'PIGMENTS';name:string;reference:string;criteria:string;decimals:number
  templateId?:string;reportPanel?:'WATER'|'TREATED_WATER'|'SOIL_PRIMARY';parameters?:BenchField[];sodium?:boolean;massUnits?:boolean;ratios?:boolean
@@ -8,7 +8,7 @@ export type MethodDefinition = {
 }
 export type Method = {
  id:string;familyId:string;version:number;revision:number;stage:'DRAFT'|'REVIEW'|'APPROVED'|'ARCHIVED'
- _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
+ _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
  evidence?:{calculation:Calculation;expected:Record<string,string>}
 }
 export type BenchResultDetail={method:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
@@ -30,7 +30,7 @@ methodName?:string;packageName?:string;resultKeys?:Record<string,string>;assayId
  rows:{id:string;parameter:string;unit:string;result:string;method:string;assayDate:string;group:'SOIL'|'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';parameterKey?:string;reference?:string;origin?:BenchResultDetail['origin'];sourceId?:string;disposition?:string}[]
 }
 export type BenchView={
- packages:BenchPackage[];canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[]}[]
+ packages:BenchPackage[];canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[]}[]
  order?:{id:string;number:string;samples:BenchSample[]}
 }
 export const benchMatrix=(definition:MethodDefinition)=>definition.kind==='SOIL'||definition.reportPanel==='SOIL_PRIMARY'?'SOIL':'WATER'
@@ -47,31 +47,62 @@ export function benchService(lab?:string) {
  }
 }
 
-export type PackageItem={name:string;familyId?:string;required:boolean;parameters:{
- key:string;unit:string;expression:string;required:boolean;reference:string
+export type PackageItem={name:string;methodId?:string;familyId?:string;required:boolean;parameters:{
+ key:string;unit:string;expression:string;required:boolean;reference:string;auxiliary?:boolean
 }[]}
 export type PackageDefinition={name:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
  validFrom?:string;validUntil?:string;items:PackageItem[]}
 export type BenchPackage={id:string;version:number;definition:PackageDefinition}
+export const outputs=(method:Method)=>method.serviceFields??(method.definition.reportPanel?method.fields:[])
+export type Parameter=PackageItem['parameters'][number]
+export const compatibleField=(p:Parameter,f:BenchField)=>f.key===p.key&&f.unit===p.unit&&(f.expression??'')===p.expression
 export function eligibleVersions(item:PackageItem,methods:Method[]){
- return methods.filter(m=>m.stage==='APPROVED'&&m.familyId===item.familyId&&
-  (m.definition.reportPanel?item.parameters.length>0&&item.parameters.every(p=>
-   m.fields.some(f=>f.key===p.key&&f.unit===p.unit&&(f.expression??'')===p.expression)):!item.parameters.length))
+ return methods.filter(m=>m.stage==='APPROVED'&&m.familyId===item.familyId&&(!item.methodId||item.methodId===m.id)&&
+  (item.parameters.length?item.parameters.every(p=>outputs(m).some(f=>compatibleField(p,f))):
+    !m.definition.reportPanel&&(!item.methodId||!outputs(m).length)))
+}
+export const basicKeys=['ph','turbidity','apparentColor','conductivity','nitrate','totalIron','manganese','freeChlorine']
+export function compose(fields:BenchField[],previous:Parameter[]=[],basic=false):Parameter[]{
+ return fields.map(f=>previous.find(p=>compatibleField(p,f))??{
+  key:f.key,unit:f.unit,expression:f.expression??'',required:basic?f.key!=='freeChlorine':f.required,reference:'',
+ })
 }
 export function packageItem(name:string,method?:Method,required=true):PackageItem {
- return {name,required,familyId:method?.familyId,parameters:method?.definition.reportPanel?
-  method.fields.map(f=>({key:f.key,unit:f.unit,expression:f.expression??'',required:f.required,reference:''})):[]}
+ return {name,required,familyId:method?.familyId,methodId:method?.id,parameters:method?compose(outputs(method)):[]}
+}
+export function inputsFor(method:Method,keys:string[]){
+ return outputs(method).flatMap(f=>keys.includes(f.key)?f.inputs??[]:[])
+}
+export function planned(method:Method,assay:Assay,key:string){
+ const keys=assay.parameterKeys
+ if(!keys?.length)return true
+ return method.definition.kind==='SOIL'?inputsFor(method,keys).some(v=>v.key===key):keys.includes(key)
+}
+export const fieldText=(field:BenchField)=>[field.label,field.unit||'Adimensional',field.method].filter(Boolean).join(' · ')
+export function overlapLabels(items:{method?:Method;parameterKeys:string[]}[]){
+ const seen=new Map<string,string>()
+ const repeats=new Set<string>()
+ for(const {method,parameterKeys} of items){
+  if(!method)continue
+  for(const field of outputs(method).filter(f=>parameterKeys.includes(f.key))){
+   if(seen.has(field.key))repeats.add(field.label)
+   seen.set(field.key,field.label)
+  }
+ }
+ return [...repeats]
 }
 export function starters(matrix:PackageDefinition['matrix'],methods:Method[]){
  function link(id:string,name:string,required=true){
-  const options=methods.filter(m=>m.definition.templateId===id&&m.stage!=='ARCHIVED')
+  const options=methods.filter(m=>m.definition.templateId===id&&m.stage==='APPROVED')
   const unique=new Set(options.map(m=>m.familyId)).size===1
-  return packageItem(name,unique?(options.find(m=>m.stage==='APPROVED')??options[0]):undefined,required)
+  return packageItem(name,unique&&options.length===1?options[0]:undefined,required)
  }
  const base={matrix,source:'',origin:''}
+ const water=link('well','Físico-químicos')
+ water.parameters=water.parameters.filter(p=>basicKeys.includes(p.key)).map(p=>({...p,required:p.key!=='freeChlorine'}))
  const micro=link('microbiology','Microbiologia de água')
  return matrix==='WATER'?[
-  {...base,name:'Água de poço',origin:'Poço',purpose:'Consumo humano',items:[link('well','Físico-químicos'),{...micro,required:false}]},
+  {...base,name:'Água de poço',origin:'Poço',purpose:'Consumo humano',items:[water,{...micro,required:false}]},
   {...base,name:micro.name,purpose:'Avaliação microbiológica',items:[micro]},
   {...base,name:'Efluentes de rotina',origin:'Efluente',purpose:'Monitoramento',items:[link('effluent','Efluentes de rotina')]},
  ]:[{...base,name:'Fertilidade do solo',purpose:'Fertilidade',items:[link('soilPrimary','Resultados primários'),link('fertility','Indicadores')]}]

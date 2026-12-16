@@ -1,12 +1,14 @@
 import { z } from 'zod'
-import { maxBenchParameters } from './calculation.js'
+import { indicatorInputs, primaryKeys } from './soil-planning.js'
+import { calculateSoil } from '../soil-analysis/calculate.js'
+import { maxBenchParameters, benchFields, type Definition } from './calculation.js'
 
 const label = z.string().trim().min(1).max(120)
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
 const item = z.strictObject({
-  name: label, familyId: z.uuid().optional(), required: z.boolean(),
+  name: label, methodId:z.uuid().optional(), familyId: z.uuid().optional(), required: z.boolean(),
   parameters: z.array(z.strictObject({
-    key, unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
+    key, auxiliary:z.boolean().optional(), unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
   })).max(maxBenchParameters).refine(rows => new Set(rows.map(row => row.key)).size === rows.length),
 })
 export const packageSchema = z.strictObject({
@@ -23,3 +25,27 @@ export const assignPackage = z.strictObject({
 })
 export type PackageDefinition = z.infer<typeof packageSchema>
 export type PackageAssignment = z.infer<typeof assignPackage>
+
+
+export function serviceFields(definition:Definition){
+  if(definition.kind==='DIRECT')return benchFields(definition)
+  if(definition.kind==='PIGMENTS')return []
+  return calculateSoil({},definition.massUnits,definition.sodium,definition.decimals).results.flatMap((row,i)=>{
+    if(!definition.ratios&&i>=5&&i<=8)return []
+    const key='index'+i
+    return [{key,label:row.label,unit:row.unit,required:true,
+      inputs:indicatorInputs(key,definition.sodium).map(n=>({key:'soil'+n,primary:primaryKeys[n]}))}]
+  })
+}
+
+export function compatible(item:PackageDefinition['items'][number],definition:Definition){
+  // Legacy whole-method assignments have no per-output list.
+  if(!item.parameters.length)return definition.kind==='PIGMENTS'||(!item.methodId&&!(definition.kind==='DIRECT'&&definition.reportPanel))
+  const fields=serviceFields(definition)
+  return item.parameters.every(p=>fields.some(f=>p.key===f.key&&p.unit===f.unit&&
+    p.expression===('expression' in f?f.expression??'':'')&&
+    (!p.auxiliary||(definition.kind==='DIRECT'&&definition.reportPanel==='SOIL_PRIMARY'&&primaryKeys.some(k=>k===p.key)))))
+}
+
+export const isPrimary=(item:PackageDefinition['items'][number])=>
+  item.parameters.some(p=>p.key.startsWith('soil-'))

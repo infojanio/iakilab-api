@@ -1,3 +1,4 @@
+import { requiredInputs } from './soil-planning.js'
 import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { AppError } from '../../domain.js'
@@ -404,6 +405,7 @@ export const readingsSchema = z
   )
 export type Readings = z.infer<typeof readingsSchema>
 export type BenchResult = {
+  inputKey?:string
   key: string
   label: string
   unit: string
@@ -467,8 +469,9 @@ export function calculateBench(
   parameterKeys: string[] = [],
   configuring = false,
 ) {
+  const inputs=method.kind==='SOIL'?requiredInputs(parameterKeys,method.sodium):new Set(parameterKeys)
   const fields = benchFields(method).filter(
-    (field) => !parameterKeys.length || parameterKeys.includes(field.key),
+    (field) => !parameterKeys.length || method.kind==='PIGMENTS' || inputs.has(field.key),
   )
   const panel = method.kind === 'DIRECT' && method.reportPanel
   type Cell = {
@@ -605,6 +608,7 @@ export function calculateBench(
         errors[field.key] = 'Informe esta unidade em apenas um dos campos'
       results.push({
         key: reportKey,
+        inputKey: field.key,
         label: field.label,
         unit,
         raw: numeric?.[2].replace(',', '.') ?? null,
@@ -684,7 +688,7 @@ export function calculateBench(
       ? readings.cells[field.key]
       : undefined
     if (!entered) {
-      if (field.required) missing.push(field.key)
+      if (field.required || parameterKeys.includes(field.key)) missing.push(field.key)
       continue
     }
     const match = /^([<>≤≥])?\s*(-?\d{1,9}(?:[.,]\d{1,12})?)(?:\s+(.+))?$/.exec(
@@ -771,6 +775,7 @@ export function calculateBench(
         'Há resultados qualificados sem regra para uso em cálculo derivado.',
       )
     calculation.results.forEach((item, index) => {
+      if(parameterKeys.length&&!parameterKeys.includes('index'+index))return
       if (!method.ratios && index >= 5 && index <= 8) return
       results.push({
         key: 'index' + index,
@@ -813,6 +818,7 @@ export function calculateBench(
       ['chlorophyll', 'Clorofila a', calculated.chlorophyll],
       ['pheophytin', 'Feofitina a', calculated.pheophytin],
     ] as const) {
+      if(parameterKeys.length&&!parameterKeys.includes(key))continue
       const raw =
         complete && item.raw !== null
           ? new Decimal(item.raw).times(factor!).toString()
@@ -838,6 +844,11 @@ export function calculateBench(
       effectiveFactor: factor ?? null,
       readingsAlreadyDiluted: factor !== '1' && factor != null,
     }
+  }
+  if(method.kind==='SOIL'&&parameterKeys.length){
+    const details=memory as ReturnType<typeof calculateSoil>
+    details.missing=details.missing.filter(name=>inputs.has('soil'+soilFields.indexOf(name)))
+    details.results=details.results.filter((_,i)=>parameterKeys.includes('index'+i))
   }
   const blocked =
     (method.kind === 'SOIL' &&

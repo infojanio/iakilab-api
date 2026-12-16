@@ -396,9 +396,9 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
       ]))
       expect((await inject({ url: '/laboratories/' + ids[1], headers: platform })).json().subscriptions).toEqual([])
       remoteAddress = '192.0.2.21'
-      const client = await inject({ method: 'POST', url: '/clients', headers: admin, payload: { name: 'Cliente A', email: 'a@example.test', phone: '123', document: '', address: '' } })
+      const client = await inject({ method: 'POST', url: '/clients', headers: admin, payload: { name: 'Cliente A', email: 'a@example.test', phone: '11987654321', document: '52998224725', personType: 'PF', address: '' } })
       expect(client.statusCode).toBe(201)
-      expect((await inject({ method: 'PATCH', url: '/clients/' + client.json().id, headers: admin, payload: { name: 'Novo nome' } })).json().phone).toBe('123')
+      expect((await inject({ method: 'PATCH', url: '/clients/' + client.json().id, headers: admin, payload: { name: 'Novo nome' } })).json().phone).toBe('11987654321')
       expect((await inject({ url: '/clients/' + client.json().id, headers: other })).statusCode).toBe(404)
       expect((await inject({ url: '/clients?laboratoryId=' + ids[0], headers: other })).statusCode).toBe(403)
       const sample = await inject({ method: 'POST', url: '/samples', headers: analyst, payload: { identification: 'A-01', type: 'Water', origin: 'Coleta', status: 'Recebida', collectedAt: '2026-11-19', analyses: [] } })

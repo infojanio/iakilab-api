@@ -1,3 +1,4 @@
+import {library} from '../src/use-cases/bench/library.js'
 import {PrismaReportDraftsRepository} from '../src/repositories/prisma/prisma-report-drafts-repository.js'
 import {draftData} from '../src/http/controllers/report-drafts/schemas.js'
 import {randomUUID} from 'node:crypto'
@@ -66,19 +67,24 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
     orderSource:{orderId,sampleIds:[sampleId],bench:{[sampleId]:''},requestId:randomUUID()}}
    const previous=await reports.createDraft(lab,actor.user.id,draftData(base))
    async function approve(id:string){
-    const definition=panel(id)
+    const definition=id==='well'?structuredClone(library.find(d=>d.templateId===id)!):panel(id)
+    if(definition.kind!=='DIRECT')throw Error('Painel esperado')
     definition.name=id==='well'?'Método compartilhado':definition.name
     definition.reference='Procedimento '+i
     if(i&&id==='well')definition.parameters.find(p=>p.key==='conductivity')!.unit='mS/cm'
-    const cells=Object.fromEntries(definition.parameters.map((p,j)=>[p.key,id==='microbiology'?'Ausente':j===1?'< 0,01':'0']))
+    const cells=Object.fromEntries(definition.parameters.map((p,j)=>[p.key,p.expression==='PRESENCE'?'Ausente':j===1?'< 0,01':'0']))
     const readings={cells,date,notes:'',details:Object.fromEntries(definition.parameters.map(p=>[p.key,{method:definition.reference,unit:p.unit,date,origin:'BENCH'}]))}
     const draft=await send({action:'create',definition,reason:'Teste'}) as BenchMethod
     await send({action:'submit',id:draft.id,revision:1,readings,expected:cells})
     const method=await send({action:'approve',id:draft.id,revision:2}) as BenchMethod
-    const item={name:definition.name,familyId:method.familyId,required:true,parameters:definition.parameters.map(p=>({
+    const fields=definition.parameters.filter(p=>id!=='well'||(i?['ph','conductivity']:['ph','totalChlorine','turbidity']).includes(p.key))
+    const item={name:definition.name,familyId:method.familyId,required:true,parameters:fields.map(p=>({
      key:p.key,required:true,unit:p.unit,expression:p.expression??'',reference:'Critério '+i,
     }))}
-    return {method,definition,readings,item,choice:{methodId:method.id,parameterKeys:Object.keys(cells)}}
+    const parameterKeys=fields.map(p=>p.key)
+    const selected={...readings,cells:Object.fromEntries(parameterKeys.map(k=>[k,cells[k]])),
+     details:Object.fromEntries(parameterKeys.map(k=>[k,readings.details[k]]))}
+    return {method,definition,readings:selected,item,choice:{methodId:method.id,parameterKeys}}
    }
    const well=await approve('well')
    const primary=await approve('soilPrimary')
@@ -117,6 +123,12 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
     await send({action:'review',orderId,assayId:assay.id,revision:2,decision:'approve'})
     await send({action:'create',previousId:method.id,definition,reason:'Nova versão'})
     await send({action:'archive',id:method.id,revision:3})
+   }
+   const own=await useCase.execute({actor},{action:'list',orderId}) as {packages:BenchPackage[]}
+   expect(own.packages.every(p=>p.laboratoryId===lab)).toBe(true)
+   if(process.env.IAKI_SERVICE_PREVIEWS){
+    const {writeFile}=await import('node:fs/promises')
+    await writeFile(process.env.IAKI_SERVICE_PREVIEWS+'/lab'+i+'.json',JSON.stringify(own))
    }
    const groups=await benchProjection(db,lab,orderId,[sampleId])
    expect(groups.every(g=>g.approved&&g.methodVersion===1)).toBe(true)

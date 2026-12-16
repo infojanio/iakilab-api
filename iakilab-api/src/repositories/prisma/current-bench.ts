@@ -1,4 +1,5 @@
-import { packageSchema } from '../../use-cases/bench/packages.js'
+import { createHash } from 'node:crypto'
+import { packageSchema, serviceFields } from '../../use-cases/bench/packages.js'
 import { soilPrimarySource } from '../../use-cases/bench/soil-source.js'
 import type { Prisma } from '@prisma/client'
 import { AppError } from '../../domain.js'
@@ -17,7 +18,10 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
     const pin=(record?.snapshot as BenchCalculation|undefined)?.original?.soilSource
     const definition=definitionSchema.parse(assay.method.definition)
     const pack=assay.package && packageSchema.parse(assay.package.definition)
+    const item=pack?.items.find(p=>p.familyId===assay.familyId)
     const resultKeys:Record<string,string>={}
+    const available=definition.kind==='SOIL'&&assay.parameterKeys.length?serviceFields(definition):benchFields(definition)
+    const missing=(record?.snapshot as BenchCalculation|undefined)?.missing??[]
     const approved=matrix(definition)===reportSampleKind(assay.sample.type)&&record?.stage==='APPROVED'&&(!pin||Boolean(soilPrimarySource(assays,assay.sampleId,pin,true)))&&assay.sample.active&&
       ['ACCEPTED','ACCEPTED_WITH_RESERVATION'].includes(assay.sample.inspectionDecision??'')
     const calculation=approved?record.snapshot as unknown as BenchCalculation:undefined
@@ -25,15 +29,25 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
       assayId:assay.id,sampleId:assay.sampleId,sampleIdentification:assay.sample.identification,methodId:assay.methodId,methodVersion:assay.method.version,
       revision:assay.revision,approved,resultKeys,methodName:definition.name,
       packageName:pack?.name,position:pack?.items.findIndex(row=>row.familyId===assay.familyId)??0,
-      pendingParameters:approved?[]:benchFields(definition).filter(field=>
+      pendingParameters:approved?[]:missing.length?missing.map(key=>benchFields(definition).find(f=>f.key===key)?.label??key):available.filter(field=>
         !assay.parameterKeys.length||assay.parameterKeys.includes(field.key)).map(field=>field.label),
       rows:calculation?.results.flatMap(row=>{
-        if(row.display===null)return []
-        const id=row.group==='SOIL'&&!pack?'os-ensaio-solo-'+row.key:'os-ensaio-'+assay.methodId+'-'+row.key
+        const input=row.inputKey??row.key
+        if(row.display===null||item?.parameters.some(p=>p.key===input&&p.auxiliary))return []
+        // A dual-unit conversion remains in the calculation memory. A selected
+        // service field must not implicitly add another report line.
+        if(item?.methodId&&input!==row.key&&calculation.results.some(r=>r.key===input&&r.inputKey===input))return []
+        const scope=definition.kind==='SOIL'||row.group==='SOIL'
+        const prefix=scope&&item?.methodId?assay.packageId+'-':''
+        const id=row.group==='SOIL'&&!pack?'os-ensaio-solo-'+row.key:'os-ensaio-'+prefix+assay.methodId+'-'+row.key
         // Match derived fertility indicators to the corresponding primary result, not to display text.
         const soilIds=[13,7,36,17,16,19,20,22,21,4,18]
         const key=definition.kind==='SOIL'?'soil-'+soilIds[Number(row.key.slice(5))]:row.key
-        resultKeys[id]=assay.sampleId+':'+key+':'+row.unit
+        const field=definition.kind==='DIRECT'?definition.parameters.find(f=>f.key===input):undefined
+        const qualifier=!item?.methodId||field?.expression==='NUMERIC'||field?.expression==='LIMIT'?'':field?.expression??''
+        const technique=item?.methodId?field?.method?.trim().toLowerCase():undefined
+        const signature=technique||qualifier?':'+createHash('sha256').update(JSON.stringify([technique,qualifier])).digest('hex').slice(0,24):''
+        resultKeys[id]=assay.sampleId+':'+key+':'+row.unit+signature
         const criteria=!pack&&row.group==='SOIL'?'':row.reference
         const method=!pack&&row.group==='SOIL'&&definition.kind==='DIRECT'
           ? (definition.parameters.find(field=>field.key===row.key||field.label===row.label)?.method||definition.reference)

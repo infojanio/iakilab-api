@@ -1,4 +1,5 @@
-import { packageSchema } from '../../use-cases/bench/packages.js'
+import { requiredInputs } from '../../use-cases/bench/soil-planning.js'
+import { isPrimary, packageSchema } from '../../use-cases/bench/packages.js'
 import { publishPackage, assignPackage } from './bench-packages.js'
 import { soilPrimarySource } from '../../use-cases/bench/soil-source.js'
 import { benchFieldReadings, benchFieldSource } from './bench-field-readings.js'
@@ -122,18 +123,23 @@ export class PrismaBenchRepository implements BenchRepository {
       if (assay.revision!==row.revision || assay.records[0]?.stage==='IN_REVIEW') throw conflict()
       if (!accepted(assay.sample.inspectionDecision)) throw new AppError(422,'BENCH_INSPECTION')
       const pin=row.readings.soilSource
+      const pack=assay.package&&packageSchema.parse(assay.package.definition)
+      const definition=definitionSchema.parse(assay.method.definition)
+      const linked=definition.kind==='SOIL'&&assay.parameterKeys.length&&pack?.items.some(isPrimary)
+      if(linked&&!pin)throw new AppError(422,'BENCH_INPUT_MISSING')
       let readings=row.readings
       if(pin) {
-        const method=definitionSchema.parse(assay.method.definition)
-        const origin=soilPrimarySource(origins,assay.sampleId,pin,false)
+        const method=definition
+        const origin=soilPrimarySource(origins,assay.sampleId,pin,Boolean(linked))
         if(method.kind!=='SOIL'||!origin) throw new AppError(409,'BENCH_SOIL_SOURCE_CHANGED')
-        readings={...readings,cells:Object.fromEntries(Object.entries(origin.cells).filter(([key])=>method.sodium||key!=='soil3'))}
+        const inputs=requiredInputs(assay.parameterKeys,method.sodium)
+        if([...inputs].some(key=>!origin.cells[key]))throw new AppError(422,'BENCH_INPUT_MISSING')
+        readings={...readings,cells:Object.fromEntries(Object.entries(origin.cells).filter(([key])=>
+          inputs.size?inputs.has(key):method.sodium||key!=='soil3'))}
       }
-      const definition=definitionSchema.parse(assay.method.definition)
       if(matrix(definition)!==reportSampleKind(assay.sample.type))throw new AppError(422,'BENCH_ASSIGNMENT')
       const calculation=calculate(assay.method,readings,assay.parameterKeys)
-      if(assay.package){
-        const pack=packageSchema.parse(assay.package.definition)
+      if(pack){
         const item=pack.items.find(item=>item.familyId===assay.familyId)
         if(!item||pack.matrix!==matrix(definition))throw new AppError(422,'BENCH_PACKAGE_INVALID')
         for(const row of calculation.results){

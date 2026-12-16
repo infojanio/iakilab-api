@@ -1,3 +1,5 @@
+import { ClientForm } from '../components/ClientForm'
+import { documentMask, inferPersonType } from '../services/validation'
 import { SubscriptionRowActions } from '../components/SubscriptionRowActions'
 import { SubscriptionIndicators } from '../components/SubscriptionIndicators'
 import { LaboratoryImages } from '../components/LaboratoryImages'
@@ -42,13 +44,7 @@ const configs: Record<
   clients: {
     title: 'Clientes',
     columns: ['Cliente', 'Documento', 'Contato'],
-    fields: [
-      { key: 'name', label: 'Nome' },
-      { key: 'document', label: 'Documento', optional: true },
-      { key: 'phone', label: 'Telefone', optional: true },
-      { key: 'email', label: 'E-mail', type: 'email', optional: true },
-      { key: 'address', label: 'Endereço', optional: true },
-    ],
+    fields: [],
   },
   samples: {
     title: 'Amostras',
@@ -246,7 +242,8 @@ function ResourceTable({ resource }: { resource: Resource }) {
         date(row.collectedAt),
         row.inspectionDecision ? row.status : 'Sem inspeção registrada',
       ]
-    return [row.name, row.document || '—', row.email || row.phone || '—']
+    const type=row.personType??inferPersonType(row.document)
+    return [[row.name,row.tradeName].filter(Boolean).join(' · '), (type?documentMask(row.document,type):row.document)||'—', row.email || row.phone || '—']
   }
   function setNewPeriodPlan(id: string) {
     setPlanForNewPeriod(id)
@@ -373,7 +370,7 @@ function ResourceTable({ resource }: { resource: Resource }) {
         action={
           canCreate && (
             <button className="button primary" onClick={() => open('new')}>
-              {resource === 'laboratories' ? 'Novo laboratório' : resource === 'plans' ? 'Novo plano' : resource === 'subscriptions' ? 'Nova assinatura' : 'Novo cadastro'}
+              {resource === 'laboratories' ? 'Novo laboratório' : resource === 'plans' ? 'Novo plano' : resource === 'subscriptions' ? 'Nova assinatura' : resource==='clients'?'Novo cliente':'Novo cadastro'}
             </button>
           )
         }
@@ -578,7 +575,16 @@ function ResourceTable({ resource }: { resource: Resource }) {
           </dl>
         </Modal>
       )}
-      {!isSamples && editor && (
+      {resource==='clients' && canCreate && editor && (
+        <ClientForm key={editor==='new'?'new':editor.id} scope={scope}
+          client={editor==='new'?undefined:editor as ClientDTO} clients={rows as ClientDTO[]}
+          onOpen={open} onClose={()=>setEditor(null)} onSaved={()=>{
+            setSuccess(editor==='new'?'Cliente cadastrado com sucesso.':'Cliente atualizado com sucesso.')
+            setEditor(null)
+            setRefresh(value=>value+1)
+          }}/>
+      )}
+      {!isSamples && resource!=='clients' && editor && (
         <Modal
           title={editor === 'new' ? 'Novo cadastro' : 'Editar cadastro'}
           onClose={() => {

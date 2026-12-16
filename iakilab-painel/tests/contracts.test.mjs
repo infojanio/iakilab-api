@@ -363,3 +363,56 @@ test('Rascunho anterior exige resolver SB por amostra e conserva os vínculos da
  assert.equal(draft.soilParameters[0].reference,'Fonte')
  assert.equal(Object.keys(draft.orderSource.assays).length,2)
 })
+
+test('Cliente preserva letras e identifica documentos legados sem adivinhar tipos ambíguos',()=>{
+ const {validDocument,documentMask,inferPersonType,normalizeDocument}=validation
+ assert.equal(documentMask('52998','PF'),'529.98')
+ assert.equal(documentMask('52998224725','PF'),'529.982.247-25')
+ assert.equal(documentMask('04252011000110','PJ'),'04.252.011/0001-10')
+ assert.equal(documentMask('12abc34501de35','PJ'),'12.ABC.345/01DE-35')
+ assert.equal(normalizeDocument('12.abc.345/01de-35'),'12ABC34501DE35')
+ assert.equal(validDocument('12.abc.345/01de-35','PJ'),true)
+ assert.equal(validDocument('12abc34501de36','PJ'),false)
+ assert.equal(validDocument('52998224725','PJ'),false)
+ assert.equal(inferPersonType('529.982.247-25'),'PF')
+ assert.equal(inferPersonType('12.ABC.345/01DE-35'),'PJ')
+ for(const value of ['','antigo','12345'])assert.equal(inferPersonType(value),undefined)
+})
+
+test('Cliente valida contato opcional e formata telefones com DDD ou código de país',()=>{
+ const {clientErrors,phoneMask}=validation
+ const payload={name:'Cliente',document:'',personType:'PF',email:'',phone:''}
+ assert.deepEqual(clientErrors(payload),{})
+ assert.equal(phoneMask('11 3456-7890'),'(11) 3456-7890')
+ assert.equal(phoneMask('11987654321'),'(11) 98765-4321')
+ assert.equal(phoneMask('+55 11 98765-4321'),'+55 (11) 98765-4321')
+ assert.equal(phoneMask('+1 (202) 555-0111'),'+12025550111')
+ assert.deepEqual(clientErrors({...payload,email:' contato+1@sub.empresa.com.br ',phone:'+12025550111'}),{})
+ assert.deepEqual(clientErrors({...payload,email:'nome@',phone:'123'}),{phone:'Informe o telefone com DDD',email:'Informe um e-mail válido'})
+})
+
+test('A mesma versão fornece grupos, seleções e obrigatoriedade independentes por serviço',async()=>{
+ const {compose,packageItem,eligibleVersions,outputs,overlapLabels,starters}=await moduleOf('src/services/bench.ts')
+ const fields=['ph','turbidity','apparentColor','conductivity','nitrate','totalIron','manganese','freeChlorine','ecoli']
+  .map(key=>({key,label:key,unit:'u',required:true}))
+ const m={id:'v1',familyId:'a',stage:'APPROVED',definition:{templateId:'well',reportPanel:'WATER'},fields}
+ const basic=starters('WATER',[m])[0].items[0]
+ const expanded=packageItem('Ampliado',m)
+ assert.equal(basic.parameters.length,8)
+ assert.equal(basic.parameters.filter(p=>p.required).length,7)
+ assert.equal(expanded.parameters.length,9)
+ basic.parameters[0].reference='A'
+ assert.equal(expanded.parameters[0].reference,'')
+ assert.equal(compose(outputs(m).slice(0,2),basic.parameters)[0].reference,'A')
+ assert.deepEqual(eligibleVersions(basic,[m,{...m,id:'v2'}]),[m])
+ assert.deepEqual(overlapLabels([{method:m,parameterKeys:['ph','ecoli']},{method:m,parameterKeys:['ecoli']}]),['ecoli'])
+})
+
+test('Grade de solo usa somente as entradas dos indicadores planejados por coluna',async()=>{
+ const {planned}=await moduleOf('src/services/bench.ts')
+ const method={definition:{kind:'SOIL'},serviceFields:[{key:'index9',inputs:[{key:'soil0'},{key:'soil1'}]},{key:'index0',inputs:[{key:'soil2'}]}]}
+ assert.equal(planned(method,{parameterKeys:['index9']},'soil0'),true)
+ assert.equal(planned(method,{parameterKeys:['index9']},'soil2'),false)
+ assert.equal(planned(method,{parameterKeys:['index0']},'soil2'),true)
+ assert.equal(planned(method,{parameterKeys:[]},'soil2'),true)
+})

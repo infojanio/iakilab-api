@@ -1,6 +1,6 @@
 import { definitionSchema, type BenchCalculation, type Readings } from './calculation.js'
 
-const primaryKeys = ['soil-2','soil-3','soil-9','soil-35','soil-6','soil-5'] as const
+import { primaryKeys } from './soil-planning.js'
 type Origin = {id:string;sampleId:string;revision:number;method:{definition:unknown};records:{stage:string;snapshot:unknown}[]}
 
 export function soilPrimarySource(assays:Origin[], sampleId:string, pin:NonNullable<Readings['soilSource']>, approved:boolean) {

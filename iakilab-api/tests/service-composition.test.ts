@@ -1,0 +1,165 @@
+import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { PrismaClient, type BenchMethod, type BenchPackage } from '@prisma/client'
+import { it, expect } from 'vitest'
+import { library } from '../src/use-cases/bench/library.js'
+import { calculateBench, definitionSchema, type Definition } from '../src/use-cases/bench/calculation.js'
+import { serviceFields } from '../src/use-cases/bench/packages.js'
+import { benchCommand, ManageBenchUseCase } from '../src/use-cases/bench/manage-bench.js'
+import { PrismaBenchRepository } from '../src/repositories/prisma/prisma-bench-repository.js'
+import { benchProjection, requireCurrentBench } from '../src/repositories/prisma/current-bench.js'
+import { renderReportPreview } from '../src/lib/render-report-pdf.js'
+import { AuthService } from '../src/use-cases/auth/auth-service.js'
+import type { AuthRepository } from '../src/repositories/prisma/Iprisma/auth-repository.js'
+import type { Actor } from '../src/domain.js'
+
+const date='2026-12-16'
+function template(id:string){
+ return definitionSchema.parse(library.find(t=>t.templateId===id))
+}
+it('expõe uma ficha ampla por finalidade e calcula apenas os indicadores selecionados',()=>{
+ expect(library).toHaveLength(8)
+ library.forEach(d=>definitionSchema.parse(d))
+ expect(serviceFields(template('well'))).toHaveLength(26)
+ expect(serviceFields(template('soilComplete'))).toHaveLength(37)
+ const d=template('fertility')
+ const batch=calculateBench(d,{cells:{soil0:'2',soil1:'1'},date,notes:''},['index9'])
+ expect(batch.missing).toEqual([])
+ expect(batch.results.map(r=>r.display)).toEqual(['3,00'])
+ expect(calculateBench(d,batch.original,['index0']).missing).toEqual(['soil2','soil3'])
+})
+
+it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de água e duas profundidades com auxiliares sem alterar históricos',async()=>{
+ const url=new URL(process.env.DATABASE_URL!)
+ if(url.pathname!=='/iakilab_test'||!['localhost','127.0.0.1'].includes(url.hostname))throw Error('Use iakilab_test local')
+ const db=new PrismaClient()
+ const repo=new PrismaBenchRepository(db)
+ const auth=new AuthService({laboratory:async()=>({active:true})} as unknown as AuthRepository)
+ const service=new ManageBenchUseCase(auth,repo)
+ const laboratoryId=randomUUID()
+ const actor:Actor={role:'ADMIN',laboratoryId,sessionId:randomUUID(),
+  user:{id:randomUUID(),name:'Teste',email:'teste@example.org',passwordHash:'',globalRole:'USER',active:true}}
+ const send=(data:object)=>service.execute({actor},benchCommand.parse(data))
+ const where={laboratoryId}
+ const directory=process.env.IAKI_SERVICE_PREVIEWS
+ async function approved(id:string,previousId?:string){
+  const definition=template(id)
+  const method=await send({action:'create',definition,previousId,reason:'Homologação local'}) as BenchMethod
+  const cells=Object.fromEntries(definition.kind==='DIRECT'?definition.parameters.map(f=>[f.key,f.expression==='PRESENCE'?'Ausente':'1']):
+   ['2','1','0,1','0','3','0,2'].map((v,i)=>['soil'+i,v]))
+  const readings={cells,date,notes:''}
+  const expected=Object.fromEntries(calculateBench(definition,readings,[],true).results.map(r=>[r.key,r.display]))
+  await send({action:'submit',id:method.id,revision:1,readings,expected})
+  await send({action:'approve',id:method.id,revision:2})
+  return {method,definition}
+ }
+ function item({method,definition}:{method:BenchMethod;definition:Definition},keys:string[],aux:string[]=[]){
+  return {name:definition.name,familyId:method.familyId,methodId:method.id,required:true,
+   parameters:serviceFields(definition).filter(f=>keys.includes(f.key)).map(f=>({
+    key:f.key,unit:f.unit,expression:'expression' in f?f.expression??'':'',required:true,auxiliary:aux.includes(f.key),reference:'',
+   }))}
+ }
+ async function publish(name:string,items:ReturnType<typeof item>[],matrix='WATER',previousId?:string){
+  const definition={matrix,name,items,purpose:'Teste',source:'Fonte '+name,origin:'Teste'}
+  const pack=await send({action:'publish-package',definition,previousId}) as BenchPackage
+  return {packageId:pack.id,choices:items.map(i=>({methodId:i.methodId,parameterKeys:i.parameters.map(p=>p.key)}))}
+ }
+ async function order(number:string,type:string,codes:string[]){
+  const {id:orderId}=await db.serviceOrder.create({data:{...where,number,operationalClosedAt:new Date()}})
+  const samples=await Promise.all(codes.map(identification=>db.sample.create({data:{...where,
+   serviceOrderId:orderId,type,identification,status:'Recebida',origin:'Teste',inspectionDecision:'ACCEPTED',
+   receivedById:actor.user.id,receivedByName:'Teste',arrivalCondition:'Íntegra',collectedAt:new Date(),receivedAt:new Date(),
+  }})))
+  return {orderId,samples}
+ }
+ async function fill(orderId:string,sampleId:string,methodId:string,cells:Record<string,string>,soilSource?:object){
+  const assay=await db.benchAssay.findFirstOrThrow({where:{...where,methodId,sampleId},include:{method:true}})
+  const definition=definitionSchema.parse(assay.method.definition)
+  const details=definition.kind==='DIRECT'?Object.fromEntries(definition.parameters.filter(f=>f.key in cells)
+   .map(f=>[f.key,{method:'Teste',unit:f.unit,origin:'BENCH',date}])):undefined
+  const readings={cells,date,notes:'',details,soilSource}
+  const result=await send({action:'save',orderId,rows:[{assayId:assay.id,sampleId,revision:0,readings}]})
+  expect(result).toMatchObject({saved:true})
+  for(const [i,decision] of ['submit','approve'].entries())await send({action:'review',assayId:assay.id,orderId,revision:i+1,decision})
+  return {assayId:assay.id,revision:3}
+ }
+ try{
+  await db.laboratory.create({data:{id:laboratoryId,name:'Teste',slug:laboratoryId}})
+  const water=await approved('well')
+  const micro=await approved('microbiology')
+  const basic=[item(water,['ph','turbidity'])]
+  const extended=[item(water,['ph','totalIron','ecoli']),item(micro,['ecoli'])]
+  const packages=[await publish('Básico',basic),await publish('Ampliado',extended)]
+  const primary=await approved('soilComplete')
+  const fertility=await approved('fertility')
+  const soilItems=[item(primary,['soil-2','soil-3','soil-9','soil-35'],['soil-9','soil-35']),item(fertility,['index0'])]
+  const soil=await publish('Fertilidade',soilItems,'SOIL')
+  for(const [i,name] of ['basico','ampliado','solo'].entries()){
+   const kind=i===2?'SOIL':'WATER'
+   const {orderId,samples}=await order(name,i===2?'Solo':'Água',i===2?['S-01','S-02']:['A-0'+i])
+   const plan=i===2?soil:packages[i]
+   for(const [j,sample] of samples.entries()){
+    const sampleId=sample.id
+    const command={action:'assign-package',orderId,sampleId,...plan}
+    if(i===0)await expect(send({...command,choices:[{methodId:water.method.id,parameterKeys:['ph','turbidity','ecoli']}]})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
+    if(i===2){
+     const missing=structuredClone(soilItems)
+     missing[0].parameters=missing[0].parameters.filter(p=>p.key!=='soil-35')
+     const invalid=await publish('Incompleto',missing,'SOIL')
+     await expect(send({...command,...invalid})).rejects.toMatchObject({code:'BENCH_INPUT_MISSING'})
+    }
+    await Promise.all([send(command),send(command)])
+    if(i===0){
+     await fill(orderId,sampleId,water.method.id,{ph:'0',turbidity:'< 0,01'})
+     await publish('Básico revisado',[item(water,['ph'])],'WATER',plan.packageId)
+     await approved('well',water.method.id)
+     await send(command)
+    }else if(i===1){
+     await fill(orderId,sampleId,water.method.id,{ph:'7',totalIron:'0',ecoli:'Ausente'})
+     await fill(orderId,sampleId,micro.method.id,{ecoli:'Presente'})
+    }else{
+     const pin=await fill(orderId,sampleId,primary.method.id,{'soil-2':String(j+2),'soil-3':'1','soil-9':'0,1','soil-35':'23'})
+     await fill(orderId,sampleId,fertility.method.id,{},pin)
+    }
+   }
+   const sampleIds=samples.map(s=>s.id)
+   const groups=await benchProjection(db,laboratoryId,orderId,sampleIds)
+   expect(groups.every(g=>g.approved&&g.methodVersion===1)).toBe(true)
+   const assays=Object.fromEntries(groups.map(g=>[g.assayId,{sampleId:g.sampleId,methodId:g.methodId,methodVersion:g.methodVersion,revision:g.revision}]))
+   const resultChoices:Record<string,string>={}
+   if(i===1){
+    const e=groups.find(g=>g.methodId===micro.method.id)!
+    const key=e.resultKeys[e.rows[0].id]
+    expect(groups.filter(g=>Object.values(g.resultKeys).includes(key))).toHaveLength(2)
+    resultChoices[key]=e.assayId
+   }
+   const selected=groups.flatMap(g=>g.rows.filter(row=>!resultChoices[g.resultKeys[row.id]]||resultChoices[g.resultKeys[row.id]]===g.assayId))
+   const orderSource={sampleIds,orderId,assays,resultChoices,requestId:randomUUID(),bench:Object.fromEntries(sampleIds.map(id=>[id,'']))}
+   const draft=kind==='WATER'?{orderSource,sampleCode:samples[0].identification,waterResults:selected}:
+    {orderSource,soilParameters:[...new Map(selected.map(row=>[row.id,row])).values()],soilSamples:samples.map(s=>({
+     id:s.id,analyticalCode:s.identification,results:Object.fromEntries(groups.filter(g=>g.sampleId===s.id).flatMap(g=>g.rows.map(row=>[row.id,row.result]))),
+    }))}
+   if(i===2){
+    expect(selected.map(r=>r.parameter)).toEqual(['Ca','Mg','Ca','Mg','SB','SB'])
+    expect(selected.slice(-2).map(r=>r.result).sort()).toEqual(['3,20','4,20'])
+   }else expect(selected.map(r=>r.result).sort()).toEqual(i?['0','7','Presente']:['0','< 0,01'])
+   await db.$transaction(tx=>requireCurrentBench(tx,laboratoryId,kind,draft,true))
+   const pdf=await renderReportPreview({kind,identification:name,draftData:draft},'Teste fictício')
+   expect(pdf.length).toBeGreaterThan(1000)
+   if(directory){
+    await writeFile(directory+'/'+name+'.pdf',pdf)
+    const view=await service.execute({actor},{action:'list',orderId})
+    await writeFile(directory+'/'+name+'.json',JSON.stringify({view,draft,groups}))
+   }
+  }
+ }finally{
+  await db.benchRecord.deleteMany({where})
+  await db.benchAssay.deleteMany({where})
+  await db.benchPackage.deleteMany({where})
+  await db.benchMethod.deleteMany({where})
+  await db.sample.deleteMany({where})
+  await db.serviceOrder.deleteMany({where})
+  await db.laboratory.deleteMany({where:{id:laboratoryId}})
+  await db.$disconnect()
+ }
+},90000)

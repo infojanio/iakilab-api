@@ -1,6 +1,7 @@
+import {ServiceParameters} from './ServiceParameters'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {eligibleVersions,packageItem,starters,type BenchPackage,type PackageDefinition,type PackageItem,type Method,type BenchSample} from '../services/bench'
+import {compatibleField,compose,inputsFor,outputs,overlapLabels,eligibleVersions,packageItem,starters,type BenchPackage,type PackageDefinition,type PackageItem,type Method,type BenchSample} from '../services/bench'
 import {Modal} from './common'
 
 type Props={methods:Method[];packages:BenchPackage[];busy:boolean}
@@ -16,7 +17,13 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
  function change(index:number,patch:Partial<PackageItem>){
   update({items:draft!.items.map((item,i)=>index===i?{...item,...patch}:item)})
  }
- const available=methods.filter(m=>m.stage!=='ARCHIVED')
+ const available=methods.filter(m=>m.stage==='APPROVED')
+ const source=(item:PackageItem)=>{
+  if(item.methodId)return available.find(m=>m.id===item.methodId)
+  const options=eligibleVersions(item,methods)
+  return options.length===1?options[0]:undefined
+ }
+ const overlaps=overlapLabels(draft?.items.map(item=>({method:source(item),parameterKeys:item.parameters.map(p=>p.key)}))??[])
  return <>
   <p>O pacote define o serviço e a Referência / VMP. Cada edição cria uma versão e mantém as fichas anteriores.</p>
   {packages.map(({id,definition:d,version})=><article className="bench-method-card" key={id}>
@@ -30,33 +37,33 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
    {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d})}>Configurar pacote</button>}
   </article>)}
   {draft&&<Modal title="Configurar pacote" onClose={()=>!busy&&edit(undefined)}>
-   <form onSubmit={async e=>{
+   <form className="service-package" onSubmit={async e=>{
     e.preventDefault()
-    if(await send({action:'publish-package',definition:draft,previousId:editor.previousId}))edit(undefined)
+    const definition={...draft,items:draft.items.map(item=>{
+     const method=source(item)
+     if(!method)return item
+     return {...item,methodId:method.id,parameters:item.parameters.length?item.parameters:compose(outputs(method))}
+    })}
+    if(await send({action:'publish-package',definition,previousId:editor.previousId}))edit(undefined)
    }}>
     <div className="form-grid">{Object.entries({name:'Nome',origin:'Origem',purpose:'Finalidade',source:'Fonte da referência',validFrom:'Vigente desde',validUntil:'Vigente até'} as const).map(([k,label])=>
      <label className="field" key={k}>{label}<input type={k.startsWith('valid')?'date':'text'} maxLength={120} required={['name','purpose'].includes(k)}
       value={String(draft[k as keyof PackageDefinition]??'')} onChange={e=>update({[k]:e.target.value|| (k.startsWith('valid')?undefined:'')})}/></label>)}</div>
     {draft.items.map((item,i)=>{
-     const method=eligibleVersions(item,methods)[0]??available.find(m=>m.familyId===item.familyId)
+     const method=source(item)
      return <fieldset key={i}><legend>Ensaio {i+1}</legend>
       <label className="field">Escopo<input required maxLength={120} value={item.name} onChange={e=>change(i,{name:e.target.value})}/></label>
-      <label className="field">Método do laboratório<select value={item.familyId??''} onChange={e=>{
-       const m=available.find(m=>m.familyId===e.target.value)
-       change(i,packageItem(item.name||m?.definition.name||'',m,item.required))
+      <label className="field">Versão aprovada do laboratório<select value={method?.id??''} onChange={e=>{
+       const m=available.find(m=>m.id===e.target.value)
+       const next=packageItem(item.name||m?.definition.name||'',m,item.required)
+       if(method&&m&&m.familyId===item.familyId)next.parameters=compose(outputs(m).filter(f=>item.parameters.some(p=>compatibleField(p,f))),item.parameters)
+       change(i,next)
       }}><option value="">Pendente de configuração</option>
-       {available.filter((m,j)=>available.findIndex(v=>v.familyId===m.familyId)===j).map(m=>
-        <option key={m.familyId} value={m.familyId}>{m.definition.name} · {m.definition.reference}</option>)}
+       {available.map(m=><option key={m.id} value={m.id}>{describe(m)}</option>)}
       </select></label>
-      <p>{eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
+      {!method&&<p>{item.name} · {pending}. Escolha uma versão ou abra Métodos do laboratório.</p>}
       <label><input type="checkbox" checked={item.required} onChange={e=>change(i,{required:e.target.checked})}/> Ensaio obrigatório</label>
-      {item.parameters.map((p,j)=>{
-       const patch=(v:Partial<typeof p>)=>change(i,{parameters:item.parameters.map((old,k)=>j===k?{...old,...v}:old)})
-       return <div className="form-grid" key={p.key}>
-        <label><input type="checkbox" checked={p.required} onChange={e=>patch({required:e.target.checked})}/> {method?.fields.find(f=>f.key===p.key)?.label??p.key} ({p.unit}) obrigatório</label>
-        <label className="field">Referência / VMP<input maxLength={160} value={p.reference} onChange={e=>patch({reference:e.target.value})}/></label>
-       </div>
-      })}
+      {method&&<ServiceParameters method={method} parameters={item.parameters} onChange={parameters=>change(i,{parameters,methodId:method.id})}/>}
       <button type="button" className="button small" disabled={!i} onClick={()=>{
        const items=[...draft.items]
        items.splice(i-1,0,...items.splice(i,1))
@@ -66,8 +73,9 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
      </fieldset>
     })}
     <button type="button" className="button" disabled={draft.items.length>=24} onClick={()=>update({items:[...draft.items,packageItem('')]})}>Adicionar ensaio</button>
+    {!!overlaps.length&&<p role="status">Parâmetros em mais de uma ficha · {overlaps.join(', ')}. Confira as origens ao preparar o laudo.</p>}
     {error&&<p role="alert">{error}</p>}
-    <button className="button primary" disabled={busy||!draft.items.length}>Aprovar composição e referências</button>
+    <button className="button primary" disabled={busy||!draft.items.length||draft.items.some(item=>item.familyId&&(!source(item)||!eligibleVersions(item,methods).length))}>Aprovar composição e referências</button>
    </form>
   </Modal>}
  </>
@@ -110,6 +118,32 @@ function ConfirmPackage({pack,methods,busy,target,catalog,assign}:{
   return {item,versions,selected,method,parameterKeys,existing}
  })
  const chosen=items.filter(row=>row.selected)
+ const overlaps=overlapLabels(chosen)
+ const problems:string[]=[]
+ for(const row of chosen){
+  if(!row.method){
+   const previous=methods.find(m=>m.id===row.item.methodId)
+   const missing=previous&&row.item.parameters.find(p=>!outputs(previous).some(f=>compatibleField(p,f)))
+   problems.push(row.item.name+' · '+(missing?'Parâmetro incompatível '+missing.key:row.versions.length?'Escolha a versão aprovada':'Versão aprovada indisponível'))
+   continue
+  }
+  if(row.item.parameters.length&&!row.parameterKeys.length)problems.push(row.item.name+' · Selecione ao menos um parâmetro')
+  if(target?.benchAssays.some(a=>a.packageId!==pack.id&&methods.find(m=>m.id===a.methodId)?.familyId===row.item.familyId))
+   problems.push(row.item.name+' · Esta amostra já tem uma atribuição desta família. Confira a ficha existente.')
+  if(row.method.definition.kind==='SOIL'&&items.some(v=>v.item.parameters.some(p=>p.key.startsWith('soil-')))){
+   const inputs=inputsFor(row.method,row.parameterKeys)
+   const candidates=chosen.filter(v=>v.method?.definition.reportPanel==='SOIL_PRIMARY')
+   const compatible=(v:typeof row,input:typeof inputs[number])=>{
+    const field=row.method?.fields.find(f=>f.key===input.key)
+    const unit=v.method?.fields.find(f=>f.key===input.primary)?.unit
+    return v.parameterKeys.includes(input.primary)&&!!unit&&(unit===field?.unit||unit===field?.alternativeUnit)
+   }
+   if(inputs.length&&!candidates.some(v=>inputs.every(input=>compatible(v,input)))){
+    const best=candidates.map(v=>inputs.filter(input=>!compatible(v,input))).sort((a,b)=>a.length-b.length)[0]??inputs
+    problems.push(row.item.name+' · Inclua na mesma ficha primária, com unidade compatível, '+[...new Set(best.map(v=>row.method?.fields.find(f=>f.key===v.key)?.label))].join(', '))
+   }
+  }
+ }
  function toggle(key:string){setOptions(options.includes(key)?options.filter(k=>k!==key):[...options,key])}
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date())
  const expired=Boolean(d.validFrom&&today<d.validFrom||d.validUntil&&today>d.validUntil)
@@ -125,10 +159,12 @@ function ConfirmPackage({pack,methods,busy,target,catalog,assign}:{
     </select></label>}
    {selected&&method&&item.parameters.map(p=><label className="order-row-actions" key={p.key}>
     <input type="checkbox" checked={parameterKeys.includes(p.key)} disabled={p.required} onChange={()=>toggle(i+p.key)}/>
-    {[method.fields.find(f=>f.key===p.key)?.label,p.unit,p.reference].filter(Boolean).join(' · ')}
+    {[outputs(method).find(f=>f.key===p.key)?.label,p.unit,outputs(method).find(f=>f.key===p.key)?.method,p.required?'Obrigatório':'Opcional',p.auxiliary?'Entrada auxiliar':p.reference].filter(Boolean).join(' · ')}
    </label>)}
   </fieldset>)}
-  <button className="button primary" disabled={busy||expired||!target||!chosen.length||chosen.some(v=>!v.method||v.item.parameters.length&&!v.parameterKeys.length)}
+  {!!overlaps.length&&<p role="status">Parâmetros em mais de uma ficha · {overlaps.join(', ')}. Confira as origens no laudo.</p>}
+  {!!problems.length&&<div role="alert">{problems.map((problem,i)=><p key={i}>{problem}</p>)}<Link to={catalog}>Ver métodos e pacotes</Link></div>}
+  <button className="button primary" disabled={busy||!!problems.length||expired||!target||!chosen.length||chosen.some(v=>!v.method||v.item.parameters.length&&!v.parameterKeys.length)}
    onClick={()=>void assign({sampleId:target?.id,packageId:pack.id,choices:chosen.map(v=>({methodId:v.method?.id,parameterKeys:v.parameterKeys}))})}>
    Confirmar versões e atribuir {chosen.length} ensaio(s){target?' a '+target.identification:''}
   </button>
