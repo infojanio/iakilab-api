@@ -1,3 +1,4 @@
+import { PrismaDashboardRepository } from '../src/repositories/prisma/prisma-dashboard-repository.js'
 import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { expect, it, vi } from 'vitest'
@@ -24,7 +25,7 @@ it('restringe a gestão de métodos e a consulta ao laboratório autorizado',asy
   const changeMethod=vi.fn(async()=>({}))
   const assign=vi.fn(async()=>({}))
   const auth=new AuthService({laboratory} as unknown as AuthRepository)
-  const useCase=new ManageBenchUseCase(auth,{methods,changeMethod,assign} as unknown as BenchRepository)
+  const useCase=new ManageBenchUseCase(auth,{methods,changeMethod,assign,packages:async()=>[]} as unknown as BenchRepository)
   const definition=templates[0]
   const id=randomUUID()
   const revision=1
@@ -118,12 +119,17 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('fixa versões e aplica a rev
     expect((await repo.methods(other))[0].id).toBe(isolated.id)
     const review=await repo.changeMethod(lab,actor,{action:'submit',id:draft.id,revision:1,readings:values,expected:{}},evidence)
     const approved=await repo.changeMethod(lab,actor,{action:'approve',id:draft.id,revision:review.revision},evidence)
+    const metrics=new PrismaDashboardRepository(db)
+    const queue=async (id=lab)=>(await metrics.metrics(id)).overview.bench
+    expect(await queue()).toEqual({unassigned:2,fill:0,review:0})
+    expect(await queue(other)).toEqual({unassigned:0,fill:0,review:0})
     const assays=await Promise.all(samples.slice(0,2).map(async sample=>{
       await repo.assign(lab,actor,order.id,sample.id,approved.id)
       return db.benchAssay.findFirstOrThrow({where:{laboratoryId:lab,sampleId:sample.id}})
     }))
     await expect(repo.assign(lab,actor,order.id,samples[2].id,approved.id)).rejects.toMatchObject({code:'BENCH_ASSIGNMENT'})
     await expect(repo.assign(lab,actor,order.id,samples[0].id,isolated.id)).rejects.toMatchObject({code:'RECORD_NOT_FOUND'})
+    expect(await queue()).toEqual({unassigned:0,fill:2,review:0})
     const staged=assays.map((assay,index)=>({assayId:assay.id,sampleId:assay.sampleId,revision:0,
       readings:readings({ph:index?'8,2':'7,1',conductivity:'101,5'})})).reverse()
     const calculator=(_:unknown,input:Readings)=>calculateBench(definition,input)
@@ -135,9 +141,12 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('fixa versões e aplica a rev
     await expect(repo.batch(lab,actor,order.id,staged,true,calculator)).rejects.toMatchObject({code:'BENCH_REVISION_CONFLICT'})
     const first=assays[0]
     await repo.review(lab,actor,order.id,first.id,1,'submit')
+    expect(await queue()).toEqual({unassigned:0,fill:1,review:1})
     await repo.review(lab,actor,order.id,first.id,2,'return','Conferir leitura')
+    expect(await queue()).toEqual({unassigned:0,fill:2,review:0})
     await repo.review(lab,actor,order.id,first.id,3,'submit')
     await repo.review(lab,actor,order.id,first.id,4,'approve')
+    expect(await queue()).toEqual({unassigned:0,fill:1,review:0})
     const version=await repo.changeMethod(lab,actor,{action:'create',definition:{...definition,decimals:3},previousId:approved.id,reason:'Outra precisão'},evidence)
     expect(version.version).toBe(2)
     const [projection]=await benchProjection(db,lab,order.id,[first.sampleId])

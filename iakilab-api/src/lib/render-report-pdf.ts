@@ -212,7 +212,7 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
         ['Parâmetro', 'Unidade', ...group.map((_, i) => 'Amostra ' + (first + i + 1))],
         [0.31, 0.15, ...group.map(() => 0.54 / group.length)],
         [...definitions].map(([id, parameter]) => [
-          shown(parameter.parameter, id),
+          [shown(parameter.parameter, id), value(parameter.method), value(parameter.reference)].filter(Boolean).join(' · '),
           shown(parameter.unit, '—'),
           ...results.map((result) => shown(result[id], draft.orderSource && Object.hasOwn(result,id) ? 'Pendente' : '—')),
         ]),

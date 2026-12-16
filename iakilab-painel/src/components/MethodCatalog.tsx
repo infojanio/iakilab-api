@@ -1,3 +1,4 @@
+import {PackageCatalog} from './BenchPackages'
 import { useState } from 'react'
 import { benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
  type BenchSample, type BenchView, type Calculation, type Method, type MethodDefinition } from '../services/bench'
@@ -5,7 +6,6 @@ import { BenchMemory } from './BenchMemory'
 import { Modal } from './common'
 
 const methodStages={DRAFT:'Rascunho',REVIEW:'Aguardando aprovação',APPROVED:'Aprovada',ARCHIVED:'Arquivada'}
-const methodContext=(method:Method)=>method.fields.map(field=>field.label).join(', ')||method.definition.reference
 
 type Send=(body:object,refresh?:boolean)=>Promise<unknown>
 
@@ -19,10 +19,11 @@ function referenceKey(value:string) {
  return (qualifier??'')+(integer==='0'&&!decimals?'':sign)+integer+(decimals?'.'+decimals:'')
 }
 
-export function MethodCatalog({methods,templates,samples,canManage,busy,error,clearError,send}:{
- methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
+export function MethodCatalog({matrix,packages,methods,templates,samples,canManage,busy,error,clearError,send}:{
+ matrix:keyof typeof benchMatrixLabels;packages:BenchView['packages'];methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
  busy:boolean;error:string;clearError:()=>void;send:Send
 }) {
+ const [tab,setTab]=useState(0)
  const [definition,setDefinition]=useState<MethodDefinition>()
  const [target,setTarget]=useState<Method>()
  const [reason,setReason]=useState('')
@@ -73,11 +74,13 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
     <h3>{method.definition.name} <small>v{method.version}</small></h3>
     {method.definition.reportPanel==='SOIL_PRIMARY'&&<p>Registro de resultados primários</p>}
     <p><strong>{method.definition.reference}</strong></p>
-    <small>{methodContext(method)}</small>
+    <p>{method.definition.kind==='DIRECT'?'Registro final':'Cálculo por leituras'} · {method.fields.length} entradas</p>
+    <details><summary>Ver parâmetros</summary>{method.fields.map(f=><p key={f.key}>{[f.label,f.key,f.method,f.expression,f.unit,f.reference].filter(Boolean).join(' · ')}</p>)}</details>
     <div className="bench-method-status">
      <span className={'bench-state bench-state-'+method.stage.toLowerCase()}>
       {method.stage==='APPROVED'?'Aprovada para atribuição':methodStages[method.stage]}
      </span>
+     {!!method._count?.assays&&<span className="bench-state bench-state-in-use">Em uso · {method._count.assays} atribuição(ões)</span>}
      {codes&&<span className="bench-state bench-state-in-use">Em uso nesta OS</span>}
     </div>
     {codes&&<p className="bench-method-samples">Amostras: {[...codes].sort((a,b)=>a.localeCompare(b,'pt-BR')).join(', ')}</p>}
@@ -88,7 +91,7 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
      <button className="button" disabled={busy} onClick={()=>edit(method.definition,method)}>Editar configuração</button>
     </>}
     {method.evidence&&<button className={method.stage==='REVIEW'?'button primary':'button'} disabled={busy}
-     onClick={()=>{clearError();setReview(method)}}>{method.stage==='REVIEW'?'Conferir teste':'Ver teste aprovado'}</button>}
+     onClick={()=>{clearError();setReview(method)}}>{method.stage==='REVIEW'?'Revisar para aprovação':'Ver teste aprovado'}</button>}
     {canManage&&latest&&['APPROVED','ARCHIVED'].includes(method.stage)&&<button className="button" disabled={busy}
      onClick={()=>edit(method.definition,method)}>Nova versão</button>}
     {method.stage==='APPROVED'&&canManage&&<button className="button" disabled={busy}
@@ -100,24 +103,40 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
  const differs=(key:string,display:string|null)=>referenceKey(expected[key]??'')!==referenceKey(display??'')
  const matches=output.length>0&&output.every(row=>!differs(row.key,row.display))
  return <>
-  {canManage&&<div className="bench-catalog-models">
-   <h3>Criar método a partir de um modelo</h3>
-   <div className="order-row-actions">{templates.map(template=><button type="button" className="button" key={template.definition.name}
-    disabled={busy} onClick={()=>edit(template.definition)}>Criar {template.definition.reportPanel==='SOIL_PRIMARY'?template.definition.name:template.definition.name.toLocaleLowerCase('pt-BR')}</button>)}</div>
-  </div>}
+  <nav className="bench-matrix-nav" aria-label="Configuração de bancada">
+   {['Métodos do laboratório','Modelos de partida','Pacotes de ensaios'].map((label,i)=>
+    <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label}</button>)}
+  </nav>
+  {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
+  {tab===1&&<>
+   <p>A biblioteca do IAkiLab cria uma cópia local em rascunho. Configure o procedimento e teste um caso conhecido antes da aprovação. Para organizar conjuntos, abra Pacotes de ensaios.</p>
+   {templates.map(({definition:d,fields})=><article className="bench-method-card" key={d.name}>
+    <div><h3>{d.name}</h3><p>{d.kind==='DIRECT'?'Registro de resultados finais':'Cálculo a partir de leituras'} · {d.criteria}</p>
+    <small>{fields.map(f=>f.label).join(', ')}</small></div>
+    {canManage&&<div className="order-row-actions"><button className="button primary" disabled={busy} onClick={()=>edit(d)}>Criar cópia local</button>
+     {d.templateId&&methods.filter(m=>m.definition.templateId===d.templateId&&m.stage==='APPROVED'&&!methods.some(n=>n.familyId===m.familyId&&n.version>m.version)).map(m=>
+      <button key={m.id} className="button" onClick={()=>edit(d,m)}>Usar modelo em nova versão de {m.definition.name} · v{m.version}</button>)}
+    </div>}
+   </article>)}
+  </>}
+  {tab===0&&<>
+  {!methods.length?<p>Nenhum método cadastrado. Abra Modelos de partida para criar uma cópia.</p>:
+   !listed.some(m=>m.stage==='APPROVED')&&<p>Nenhuma versão aprovada para atribuição na OS. Confira os rascunhos e os testes ou crie uma versão.</p>}
   <div className="bench-method-list">
    {listed.map(renderMethod)}
-   {!listed.length&&<p>Nenhum método ativo nesta matriz.</p>}
+
   </div>
   {archived.length>0&&<details className="bench-archived">
    <summary>Métodos arquivados</summary><div className="bench-method-list">{archived.map(renderMethod)}</div>
   </details>}
+  </>}
   {definition&&<Modal title={(target?.stage==='DRAFT'?'Editar configuração':target?'Configurar nova versão':'Configurar método')+' · '+benchMatrixLabels[benchMatrix(definition)]} onClose={closeEditor}>
    <form className="form-grid" onSubmit={async event=>{
     event.preventDefault()
     const command=target?.stage==='DRAFT'?{action:'configure',id:target.id,revision:target.revision}:{action:'create',previousId:target?.id}
     const saved=await send({...command,definition,reason}) as Method|undefined
     if(saved) {
+     setTab(0)
      setDefinition(undefined)
      if((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='test') startTest(saved)
     }
@@ -128,9 +147,30 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
    <label className="field">Casas decimais<input type="number" min={0} max={8} required value={definition.decimals}
     onChange={event=>setDefinition({...definition,decimals:Number(event.target.value)})}/></label>
    <label className="field">Motivo<input required value={reason} onChange={event=>setReason(event.target.value)}/></label>
-   {definition.parameters?.map((parameter,index)=><fieldset key={parameter.key}><legend>Parâmetro {index+1}</legend>
+   {definition.parameters?.map((parameter,index)=><fieldset key={parameter.key}><legend>Parâmetro {index+1} · {parameter.key}</legend>
+    {definition.reportPanel&&<>
+     <button type="button" className="button small" disabled={!index} onClick={()=>{
+      const parameters=[...definition.parameters!]
+      parameters.splice(index-1,0,...parameters.splice(index,1))
+      setDefinition({...definition,parameters})
+     }}>Mover acima</button>
+     <label className="field">Casas no laudo (vazio mantém o valor)<input type="number" min={0} max={8} value={parameter.precision??''}
+      onChange={e=>editField(index,{precision:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+    </>}
+    {definition.reportPanel==='WATER'&&<>
+     <label className="field">Expressão<select required value={parameter.expression??''} onChange={e=>{
+      const expression=e.target.value as BenchField['expression']
+      const micro=['PRESENCE','NMP','UFC'].includes(expression!)
+      const volume=micro?parameter.volume||'100 mL':undefined
+      editField(index,{expression,volume,group:micro?'BACTERIOLOGICAL':'PHYSICOCHEMICAL',
+       unit:volume?(expression==='PRESENCE'?'':expression+'/')+volume:parameter.volume?'':parameter.unit})
+     }}><option value="">Selecione</option><option value="NUMERIC">Numérico</option><option value="LIMIT">Numérico ou limite</option>
+      <option value="PRESENCE">Presença ou ausência</option><option>NMP</option><option>UFC</option></select></label>
+     {parameter.volume!==undefined&&<label className="field">Volume de referência<input required maxLength={24} value={parameter.volume}
+      onChange={e=>editField(index,{volume:e.target.value,unit:(parameter.expression==='PRESENCE'?'':parameter.expression+'/')+e.target.value})}/></label>}
+    </>}
     <label className="field">Nome<input required value={parameter.label} onChange={e=>editField(index,{label:e.target.value})}/></label>
-    <label className="field">Unidade<input value={parameter.unit} onChange={e=>editField(index,{unit:e.target.value})}/></label>
+    <label className="field">Unidade<input readOnly={parameter.volume!==undefined} value={parameter.unit} onChange={e=>editField(index,{unit:e.target.value})}/></label>
     <label><input type="checkbox" checked={parameter.required} onChange={e=>editField(index,{required:e.target.checked})}/> Obrigatório</label>
     {definition.reportPanel==='SOIL_PRIMARY'&&parameter.alternativeUnit&&<>
      <label><input type="checkbox" checked={parameter.dualUnit??false} onChange={e=>editField(index,{dualUnit:e.target.checked})}/>
@@ -149,6 +189,9 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
       <label className="field">Critério B<input maxLength={120} value={parameter.referenceB??''} onChange={e=>editField(index,{referenceB:e.target.value})}/></label>
      </>}
     </>}
+    {definition.reportPanel&&<button type="button" className="button small" onClick={()=>setDefinition({...definition,
+     parameters:[...definition.parameters??[],{...parameter,key:'p'+crypto.randomUUID().replaceAll('-',''),label:parameter.label+' · outra técnica',method:'',reference:'',dualUnit:false,alternativeUnit:undefined}]})}>
+     Adicionar como técnica distinta</button>}
     <button className="button small" type="button" onClick={()=>setDefinition({...definition,parameters:definition.parameters?.filter((_,i)=>i!==index)})}>Remover parâmetro</button>
    </fieldset>)}
    {missingSoilParameters.length>0&&<button className="button small" type="button" onClick={()=>setDefinition({...definition,
@@ -184,8 +227,8 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
      {field.label}{field.unit?' · '+field.unit:''}{!field.required?' (opcional)':''}
      <input value={readings.cells[field.key]??''} aria-invalid={Boolean(simulation?.errors[field.key])}
       onChange={e=>{setSimulation(undefined);setReadings({...readings,cells:{...readings.cells,[field.key]:e.target.value}})}}/>
-     {field.group==='BACTERIOLOGICAL'&&<small>Use Ausente, Presente ou um resultado quantitativo.</small>}
-     {field.alternativeUnit&&<small>Para usar {field.alternativeUnit}, escreva a unidade após o valor.</small>}
+     {field.group==='BACTERIOLOGICAL'&&<small>{field.expression==='PRESENCE'?'Use Ausente ou Presente.':field.expression?'Informe a contagem ou o limite na unidade aprovada.':'Use Ausente, Presente ou um resultado quantitativo.'}</small>}
+     {field.alternativeUnit&&!testMethod.definition.reportPanel&&<small>Para usar {field.alternativeUnit}, escreva a unidade após o valor.</small>}
      {simulation?.errors[field.key]&&<small className="error">{simulation.errors[field.key]}</small>}
     </label>)}
     {testMethod.definition.kind==='DIRECT'&&!testMethod.definition.reportPanel&&<label className="field">Data da leitura<input type="date" value={readings.date}
@@ -242,7 +285,7 @@ export function MethodCatalog({methods,templates,samples,canManage,busy,error,cl
    <div className="modal-actions">
     <button className="button" disabled={busy} onClick={closeEditor}>Voltar ao catálogo</button>
     {canManage&&review.stage==='REVIEW'&&<button className="button primary" disabled={busy}
-     onClick={async()=>{if(await send({action:'approve',id:review.id,revision:review.revision}))setReview(undefined)}}>Aprovar versão</button>}
+     onClick={async()=>{if(await send({action:'approve',id:review.id,revision:review.revision}))setReview(undefined)}}>Aprovar versão do método</button>}
    </div>
   </Modal>}
   {archive&&<Modal title={'Arquivar '+archive.definition.name+' · v'+archive.version+'?'} onClose={closeEditor}>

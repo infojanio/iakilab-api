@@ -196,6 +196,7 @@ export function refreshOrderDraft(data:StructuredReportDraftDTO,fresh:Structured
  const orderSource=fresh.orderSource&&{
   ...fresh.orderSource,
   ...(data.orderSource?.soilAnalysisRequired&&{soilAnalysisRequired:true as const}),
+  ...(data.orderSource?.resultChoices&&{resultChoices:data.orderSource.resultChoices}),
   ...(data.orderSource?.assays&&{assays:data.orderSource.assays}),
  }
  const next={...data,orderSource,receiptRemarks:fresh.receiptRemarks,fieldResults:fresh.fieldResults}
@@ -271,19 +272,37 @@ export function missingOrderReportFields(data:StructuredReportDraftDTO) {
  return missing
 }
 
-export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Projection[]) {
+export function methodConflicts(groups:Projection[]){
+ const sources=new Map<string,{id:string;label:string;sample:string;parameter:string}[]>()
+ for(const g of groups)for(const row of g.rows){
+  const key=g.resultKeys?.[row.id]
+  if(!key)continue
+  const label=[g.packageName,g.methodName,'v'+g.methodVersion,row.method,row.result,row.unit,row.reference].filter(Boolean).join(' · ')
+  sources.set(key,[...sources.get(key)??[],{id:g.assayId,label,sample:g.sampleIdentification??g.sampleId,parameter:row.parameter}])
+ }
+ return [...sources].filter(([,options])=>options.length>1)
+}
+
+export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Projection[],resultChoices:Record<string,string>={}) {
  const source=current.orderSource
  if(!source||!groups.length)throw new Error('Atribua pelo menos um ensaio e aprove a ficha na bancada.')
  const pending=groups.filter(group=>!group.approved)
  if(pending.length)throw new Error('Fichas aguardando aprovação: '+pending.map(group=>
-  (group.sampleIdentification??group.sampleId)+' · '+(group.pendingParameters??[]).join(', ')).join('; '))
+  (group.sampleIdentification??group.sampleId)+' · '+(group.methodName??'Ensaio')+' · '+(group.pendingParameters??[]).join(', ')).join('; '))
+ for(const [key,options] of methodConflicts(groups)){
+  if(!options.some(o=>o.id===resultChoices[key]))throw new Error('Resultados concorrentes para '+options[0].parameter+' · '+options[0].sample)
+ }
+ groups=groups.map(g=>({...g,rows:g.rows.filter(row=>{
+  const key=g.resultKeys?.[row.id]
+  return !key||!resultChoices[key]||resultChoices[key]===g.assayId
+ })}))
  const soil=current.reportKind==='SOIL'
  const definitions=soil?current.soilParameters:current.waterResults
  const official=new Map<string,Projection['rows'][number]>()
  const sampleResults=new Map<string,string>()
  for(const group of groups)for(const row of group.rows) {
   const existing=official.get(row.id)
-  if(existing&&(existing.parameter!==row.parameter||existing.unit!==row.unit||existing.method!==row.method))
+  if(existing&&(existing.parameter!==row.parameter||existing.unit!==row.unit||existing.method!==row.method||existing.reference!==row.reference))
    throw new Error('Apresentações incompatíveis para '+row.parameter+'. Confira as versões das fichas.')
   const sampleKey=group.sampleId+':'+row.id
   if(sampleResults.has(sampleKey)&&sampleResults.get(sampleKey)!==row.result)
@@ -301,25 +320,26 @@ export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Proje
   }
   const aliases:Record<string,string>={'cloro livre':'cloro residual livre','cloro total':'cloro residual total',
    'temperatura':'temperatura da agua','condutividade eletrica':'condutividade'}
-  return aliases[label]??label
+  return (aliases[label]??label)+'|'+normalize(row.unit)
  }
- const methodKeys=new Set([...official.values()].map(key))
- const replaced=new Map(definitions.filter(row=>!row.id.startsWith('os-ensaio-')&&!isCalculationResult(row.id)&&methodKeys.has(key(row)))
+ const matchesMethod=(manual:ParameterDefinition)=>[...official.values()].some(row=>
+  key(row)===key(manual)&&(!manual.method?.trim()||normalize(manual.method)===normalize(row.method)))
+ const replaced=new Map(definitions.filter(row=>!row.id.startsWith('os-ensaio-')&&!isCalculationResult(row.id)&&matchesMethod(row))
   .map(row=>[row.id,key(row)]))
  const applicable=new Map(source.sampleIds.map(id=>[id,new Set(groups.filter(group=>group.sampleId===id).flatMap(group=>group.rows.map(key)))]))
  const differences:DraftDifference[]=groups.flatMap(group=>group.rows.map(row=>{
   const sample=current.soilSamples.find(sample=>sample.id===group.sampleId)
-  const previous=definitions.filter(item=>item.id===row.id||replaced.has(item.id)&&key(item)===key(row))
+  const previous=definitions.filter(item=>item.id===row.id||(replaced.has(item.id)||item.id.startsWith('os-ensaio-'))&&key(item)===key(row))
    .map(item=>soil?sample?.results[item.id]:(item as DraftResult).result).filter(Boolean).join(' · ')
-  return {sample:sample?.analyticalCode||current.sampleCode||group.sampleId,parameter:row.parameter,unit:row.unit,previous,value:row.result,method:row.method,reference:row.reference,assayDate:row.assayDate,origin:row.origin}
+  return {sample:sample?.analyticalCode||current.sampleCode||group.sampleId,parameter:row.parameter,unit:row.unit,previous,value:row.result,method:[group.packageName,group.methodName,'v'+group.methodVersion,row.method].filter(Boolean).join(' · '),reference:row.reference,assayDate:row.assayDate,origin:row.origin}
  }).filter(row=>!soil||row.previous!==row.value))
  const keep=(id:string)=>!id.startsWith('os-ensaio-')&&!replaced.has(id)
- const orderSource={...source,assays:Object.fromEntries(groups.map(({assayId,sampleId,methodId,methodVersion,revision})=>
+ const orderSource={...source,resultChoices,assays:Object.fromEntries(groups.map(({assayId,sampleId,methodId,methodVersion,revision})=>
   [assayId,{sampleId,methodId,methodVersion,revision}]))}
  const draft:StructuredReportDraftDTO={...current,orderSource}
  if (soil) {
   const ordered=[...official.values()]
-  if(ordered.some(row=>row.id.startsWith('os-ensaio-solo-'))){
+  if(!groups.some(g=>g.packageName)&&ordered.some(row=>row.id.startsWith('os-ensaio-solo-'))){
    const indicatorOrder=[13,7,7.1,17,16,19,20,22,21,4,18]
    const ranks=(id:string)=>{
     const primary=/^os-ensaio-solo-soil-(\d+)$/.exec(id)
@@ -336,7 +356,7 @@ export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Proje
   draft.soilParameters=[...current.soilParameters.filter(row=>!isLegacyBenchSummary(row)&&(keep(row.id)||
    replaced.has(row.id)&&draft.soilSamples.some(sample=>Object.hasOwn(sample.results,row.id)))),
    ...ordered.map(row=>({
-    id:row.id,parameter:row.parameter,unit:row.unit,method:row.method,reference:'',group:'SOIL' as const,
+    id:row.id,parameter:row.parameter,unit:row.unit,method:row.method,reference:row.reference??'',group:'SOIL' as const,
    }))]
  } else {
   draft.waterResults=[...current.waterResults.filter(row=>keep(row.id)&&!isLegacyBenchSummary(row)),...[...official.values()].sort((a,b)=>Number(Boolean(b.parameterKey))-Number(Boolean(a.parameterKey))).map(row=>({

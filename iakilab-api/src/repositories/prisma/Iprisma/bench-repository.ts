@@ -1,3 +1,4 @@
+import type { PackageDefinition, PackageAssignment } from '../../../use-cases/bench/packages.js'
 import type { BenchMethod, BenchRecord } from '@prisma/client'
 import type { BenchCalculation, Definition, Readings } from '../../../use-cases/bench/calculation.js'
 
@@ -9,6 +10,9 @@ export type MethodChange =
   | { action:'approve'|'archive'; id:string; revision:number }
 
 export interface BenchRepository {
+  packages(lab:string): Promise<unknown[]>
+  publishPackage(lab:string,actor:string,definition:PackageDefinition,previousId?:string):Promise<unknown>
+  assignPackage(lab:string,actor:string,command:PackageAssignment):Promise<unknown>
   methods(lab: string): Promise<BenchMethod[]>
   changeMethod(lab: string, actor: string, change: MethodChange,
     evidence: (method: BenchMethod, readings: Readings, expected: Record<string,string>) => BenchCalculation): Promise<BenchMethod>

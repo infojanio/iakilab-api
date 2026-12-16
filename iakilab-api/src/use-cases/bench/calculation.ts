@@ -8,18 +8,26 @@ const Decimal = Prisma.Decimal.clone({ precision: 40, rounding: Prisma.Decimal.R
 const label = z.string().trim().min(1).max(120)
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
 const decimal = z.string().regex(/^-?\d{1,9}(\.\d{1,12})?$/)
-const common = { name: label, reference: label, criteria: label, decimals: z.number().int().min(0).max(8) }
+const common = { templateId: key.optional(), name: label, reference: label, criteria: label, decimals: z.number().int().min(0).max(8) }
 const field = z.object({ key, label, unit: z.string().max(40), required: z.boolean(),
+  expression: z.enum(['NUMERIC','LIMIT','PRESENCE','NMP','UFC']).optional(),
+  volume: z.string().trim().min(1).max(24).optional(),
+  precision: z.number().int().min(0).max(8).optional(),
   group: z.enum(['PHYSICOCHEMICAL','BACTERIOLOGICAL']).optional(),
   reference: z.string().trim().max(120).optional(),
   referenceA: z.string().trim().max(120).optional(), referenceB: z.string().trim().max(120).optional(),
   method: z.string().trim().max(120).optional(),
   alternativeUnit:z.string().max(40).optional(),
   dualUnit:z.boolean().optional(), decimals:z.number().int().min(0).max(8).optional(),
-}).strict()
+}).strict().refine(row => {
+  if (row.expression === 'PRESENCE') return row.group === 'BACTERIOLOGICAL' && !!row.volume && row.unit === row.volume
+  if (row.expression === 'NMP' || row.expression === 'UFC')
+    return row.group === 'BACTERIOLOGICAL' && !!row.volume && row.unit === row.expression + '/' + row.volume
+  return true
+})
 export const maxBenchParameters = 80
 export const definitionSchema = z.discriminatedUnion('kind', [
-  z.object({ ...common, kind: z.literal('DIRECT'), reportPanel: z.enum(['TREATED_WATER','SOIL_PRIMARY']).optional(), parameters: z.array(field).min(1).max(maxBenchParameters)
+  z.object({ ...common, kind: z.literal('DIRECT'), reportPanel: z.enum(['TREATED_WATER','SOIL_PRIMARY','WATER']).optional(), parameters: z.array(field).min(1).max(maxBenchParameters)
     .refine(rows => new Set(rows.map(row => row.key)).size === rows.length && new Set(rows.map(row => JSON.stringify([row.label, row.unit]))).size === rows.length) }).strict(),
   z.object({ ...common, kind: z.literal('SOIL'), sodium: z.boolean(), massUnits: z.boolean(), ratios: z.boolean() }).strict(),
   z.object({ ...common, kind: z.literal('PIGMENTS'), minimum: decimal, maximum: decimal, acceptOutOfRange: z.boolean() })
@@ -102,6 +110,29 @@ const soilPrimary: Definition = {
  ],
 }
 const secondSoilKey:Record<string,string>={'soil-9':'soil-10','soil-11':'soil-12','soil-14':'soil-15','soil-23':'soil-24','soil-25':'soil-26','soil-27':'soil-28'}
+function waterTemplate(name: string, rows: readonly (readonly [string,string,string])[]): Definition {
+  return { kind:'DIRECT', reportPanel:'WATER', name, reference:'Procedimento local a confirmar',
+    criteria:'Conferir o resultado final conforme o procedimento aprovado.', decimals:2,
+    parameters:rows.map(([key,label,unit])=>({
+      key,label,unit,required:key!=='freeChlorine',expression:'LIMIT',group:'PHYSICOCHEMICAL',
+    })) }
+}
+const well = waterTemplate('Água para consumo e poços', [
+  ...['ph','turbidity','apparentColor','conductivity','nitrate','totalIron','manganese','freeChlorine'].map(
+    key=>treatedWaterParameters.find(row=>row[0]===key)!),
+])
+const effluent = waterTemplate('Efluentes de rotina', [
+  ['ph','pH',''],['waterTemperature','Temperatura','°C'],['bod','DBO₅,₂₀','mg/L O₂'],
+  ['cod','DQO','mg/L O₂'],['tss','Sólidos suspensos totais','mg/L'],
+  ['settleable','Sólidos sedimentáveis','mL/L'],['oilGrease','Óleos e graxas','mg/L'],
+])
+const microbiology: Definition = {
+  kind:'DIRECT',reportPanel:'WATER',name:'Microbiologia de água',reference:'Procedimento local a confirmar',
+  criteria:'Conferir expressão, unidade e volume de referência.',decimals:0,
+  parameters:treatedWaterParameters.filter(([key])=>key==='totalColiforms'||key==='ecoli').map(([key,label])=>({
+    key,label,unit:'100 mL',volume:'100 mL',required:true,expression:'PRESENCE',group:'BACTERIOLOGICAL',
+  })),
+}
 export const templates: Definition[] = [
   { kind: 'DIRECT', name: 'Leitura direta', reference: 'Procedimento local', criteria: 'Revisar identificação, unidade e leitura.', decimals: 2,
     parameters: [{ key: 'ph', label: 'pH', unit: '', required: true }, { key: 'conductivity', label: 'Condutividade', unit: 'µS/cm', required: true }] },
@@ -109,6 +140,10 @@ export const templates: Definition[] = [
   { kind: 'PIGMENTS', name: 'Clorofila a e feofitina a', reference: 'ABEL F · LabMoura', criteria: 'Confirmar coeficientes, faixa e apresentação de negativos.', decimals: 2, minimum: '0.1', maximum: '1', acceptOutOfRange: false },
   treatedWaterPanel,
   soilPrimary,
+  { ...well, templateId:'well' }, { ...microbiology, templateId:'microbiology' }, { ...effluent, templateId:'effluent' },
+  { ...soilPrimary, templateId:'soilPrimary', name:'Fertilidade do solo · primários', parameters:soilPrimary.parameters.filter(p=>p.required) },
+  { kind:'SOIL',templateId:'fertility',name:'Fertilidade do solo · indicadores',reference:'Procedimento local a confirmar',
+    criteria:'Conferir origem, unidades e arredondamento.',decimals:2,sodium:true,massUnits:true,ratios:true },
 ]
 export const readingsSchema = z.object({
   cells: z.record(z.string().max(40), z.string().trim().max(55)), date: z.union([z.iso.date(), z.literal('')]),
@@ -161,8 +196,8 @@ export function calculateBench(method: Definition, readings: Readings, parameter
     const conversions: {key:string;originalUnit:string;originalValue:string;reportUnit:string;factor:string;decimals:number}[]=[]
     const reportedSoilKeys = new Set(fields.filter(field=>readings.cells[field.key]).map(field=>field.key))
     for(const field of fields) {
-      const entered=readings.cells[field.key]
-      const detail=readings.details?.[field.key]
+      const entered=Object.hasOwn(readings.cells,field.key)?readings.cells[field.key]:undefined
+      const detail=readings.details&&Object.hasOwn(readings.details,field.key)?readings.details[field.key]:undefined
       if(!entered) {
         if(field.required||parameterKeys.includes(field.key))missing.push(field.key)
         continue
@@ -170,6 +205,13 @@ export function calculateBench(method: Definition, readings: Readings, parameter
       const notPerformed=/^não realizado$/iu.test(entered)
       const qualitative=/^(ausente|presente)$/iu.test(entered)
       const numeric=/^([<>≤≥])?\s*(-?\d{1,9}(?:[.,]\d{1,12})?)$/.exec(entered)
+      if(field.expression&&!notPerformed) {
+        const valid=field.expression==='PRESENCE'?qualitative:
+          numeric && (field.expression!=='NUMERIC'||!numeric[1]) &&
+          (!['NMP','UFC'].includes(field.expression)||!numeric[2].startsWith('-'))
+        if(!valid)errors[field.key]='Expressão incompatível com a versão do método'
+      }
+      if(panel==='WATER'&&detail&&detail.unit!==field.unit)errors[field.key]='Use a unidade aprovada'
       if(panel==='SOIL_PRIMARY'&&detail?.unit&&![field.unit,field.alternativeUnit].includes(detail.unit))
         errors[field.key]='Unidade incompatível com a versão deste parâmetro'
       if(!numeric&&!notPerformed&&!(qualitative&&field.group==='BACTERIOLOGICAL'))errors[field.key]='Informe um valor, qualificador ou condição válida'
@@ -183,7 +225,8 @@ export function calculateBench(method: Definition, readings: Readings, parameter
       }
       const display=errors[field.key]?null:notPerformed?'Não realizado':qualitative?
         (entered.toLowerCase()==='ausente'?'Ausente':'Presente'):
-        [numeric?.[1],numeric?.[2].replace('.',',')].filter(Boolean).join(' ')
+        [numeric?.[1],numeric&&field.precision!==undefined&&!numeric[1]
+          ?new Decimal(numeric[2].replace(',','.')).toFixed(field.precision).replace('.',','):numeric?.[2].replace('.',',')].filter(Boolean).join(' ')
       const unit=detail?.unit||field.unit
       const alternateKey=panel==='SOIL_PRIMARY'?secondSoilKey[field.key]:undefined
       const massPair=field.key==='soil-9'?field.unit===chargeUnit&&field.alternativeUnit==='mg/dm³':field.unit==='%'&&field.alternativeUnit==='g/kg'

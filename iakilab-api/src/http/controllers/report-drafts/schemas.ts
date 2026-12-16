@@ -28,6 +28,7 @@ export const draft = z
       sampleIds: z.array(z.uuid()).min(1).max(100).refine(ids => new Set(ids).size === ids.length),
       bench: z.record(z.uuid(),text),
       calculations: z.record(z.uuid(), z.number().int().positive()).optional(),
+      resultChoices: z.record(z.string().max(160),z.uuid()).optional(),
       assays: z.record(z.uuid(),z.object({
         sampleId:z.uuid(),methodId:z.uuid(),methodVersion:z.number().int().positive(),revision:z.number().int().positive(),
       }).strict()).optional(),

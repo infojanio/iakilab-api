@@ -1,14 +1,14 @@
 import { request } from './api'
 
-export type BenchField = {key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
+export type BenchField = {expression?:'NUMERIC'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
 export type MethodDefinition = {
  kind:'DIRECT'|'SOIL'|'PIGMENTS';name:string;reference:string;criteria:string;decimals:number
- reportPanel?:'TREATED_WATER'|'SOIL_PRIMARY';parameters?:BenchField[];sodium?:boolean;massUnits?:boolean;ratios?:boolean
+ templateId?:string;reportPanel?:'WATER'|'TREATED_WATER'|'SOIL_PRIMARY';parameters?:BenchField[];sodium?:boolean;massUnits?:boolean;ratios?:boolean
  minimum?:string;maximum?:string;acceptOutOfRange?:boolean
 }
 export type Method = {
  id:string;familyId:string;version:number;revision:number;stage:'DRAFT'|'REVIEW'|'APPROVED'|'ARCHIVED'
- definition:MethodDefinition;fields:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
+ _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
  evidence?:{calculation:Calculation;expected:Record<string,string>}
 }
 export type BenchResultDetail={method:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
@@ -19,18 +19,18 @@ export type Calculation={
 }
 export type BatchResult={saved:boolean;rows:{assayId:string;sampleId:string;calculation:Calculation}[]}
 export type Assay={
- id:string;sampleId:string;methodId:string;revision:number;parameterKeys?:string[]
+ packageId?:string;package?:BenchPackage;id:string;sampleId:string;methodId:string;revision:number;parameterKeys?:string[]
  records:{revision:number;stage:'DRAFT'|'IN_REVIEW'|'RETURNED'|'APPROVED';snapshot:Calculation;actorId:string;recordedAt:string;note?:string}[]
 }
 export type BenchSample={
  id:string;identification:string;type:string;depth?:string;inspectionDecision?:string;inspectionReason?:string;fieldReadings?:{id:string;key:string;parameter:string;value:string;date:string;unit:string}[];benchAssays:Assay[]
 }
 export type Projection={
- assayId:string;sampleId:string;methodId:string;methodVersion:number;revision:number;approved:boolean;sampleIdentification?:string;pendingParameters?:string[]
+methodName?:string;packageName?:string;resultKeys?:Record<string,string>;assayId:string;sampleId:string;methodId:string;methodVersion:number;revision:number;approved:boolean;sampleIdentification?:string;pendingParameters?:string[]
  rows:{id:string;parameter:string;unit:string;result:string;method:string;assayDate:string;group:'SOIL'|'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';parameterKey?:string;reference?:string;origin?:BenchResultDetail['origin'];sourceId?:string;disposition?:string}[]
 }
 export type BenchView={
- canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[]}[]
+ packages:BenchPackage[];canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[]}[]
  order?:{id:string;number:string;samples:BenchSample[]}
 }
 export const benchMatrix=(definition:MethodDefinition)=>definition.kind==='SOIL'||definition.reportPanel==='SOIL_PRIMARY'?'SOIL':'WATER'
@@ -45,4 +45,34 @@ export function benchService(lab?:string) {
   send<T=unknown>(body:object) {return request<T>(path,{method:'POST',body:JSON.stringify(body)})},
   projection(orderId:string,sampleIds:string[]) {return this.send<Projection[]>({action:'projection',orderId,sampleIds})},
  }
+}
+
+export type PackageItem={name:string;familyId?:string;required:boolean;parameters:{
+ key:string;unit:string;expression:string;required:boolean;reference:string
+}[]}
+export type PackageDefinition={name:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
+ validFrom?:string;validUntil?:string;items:PackageItem[]}
+export type BenchPackage={id:string;version:number;definition:PackageDefinition}
+export function eligibleVersions(item:PackageItem,methods:Method[]){
+ return methods.filter(m=>m.stage==='APPROVED'&&m.familyId===item.familyId&&
+  (m.definition.reportPanel?item.parameters.length>0&&item.parameters.every(p=>
+   m.fields.some(f=>f.key===p.key&&f.unit===p.unit&&(f.expression??'')===p.expression)):!item.parameters.length))
+}
+export function packageItem(name:string,method?:Method,required=true):PackageItem {
+ return {name,required,familyId:method?.familyId,parameters:method?.definition.reportPanel?
+  method.fields.map(f=>({key:f.key,unit:f.unit,expression:f.expression??'',required:f.required,reference:''})):[]}
+}
+export function starters(matrix:PackageDefinition['matrix'],methods:Method[]){
+ function link(id:string,name:string,required=true){
+  const options=methods.filter(m=>m.definition.templateId===id&&m.stage!=='ARCHIVED')
+  const unique=new Set(options.map(m=>m.familyId)).size===1
+  return packageItem(name,unique?(options.find(m=>m.stage==='APPROVED')??options[0]):undefined,required)
+ }
+ const base={matrix,source:'',origin:''}
+ const micro=link('microbiology','Microbiologia de água')
+ return matrix==='WATER'?[
+  {...base,name:'Água de poço',origin:'Poço',purpose:'Consumo humano',items:[link('well','Físico-químicos'),{...micro,required:false}]},
+  {...base,name:micro.name,purpose:'Avaliação microbiológica',items:[micro]},
+  {...base,name:'Efluentes de rotina',origin:'Efluente',purpose:'Monitoramento',items:[link('effluent','Efluentes de rotina')]},
+ ]:[{...base,name:'Fertilidade do solo',purpose:'Fertilidade',items:[link('soilPrimary','Resultados primários'),link('fertility','Indicadores')]}]
 }

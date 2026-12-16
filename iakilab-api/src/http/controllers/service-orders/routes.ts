@@ -23,7 +23,7 @@ export async function serviceOrderRoutes(
   const secure = { preHandler: verifyJWT(auth) }
   if (operations.bench) {
     app.get("/bench", secure, bench(operations.bench))
-    app.post("/bench", secure, bench(operations.bench, true))
+    app.post("/bench", { ...secure, bodyLimit: 1024 * 1024 }, bench(operations.bench, true))
   }
   if (operations.officialOrder) {
     const handlers = officialOrder(operations.officialOrder)

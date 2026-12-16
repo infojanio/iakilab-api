@@ -321,3 +321,45 @@ test('ZIP de laudos usa a sessão, aceita período completo e distingue falhas d
     }
   } finally { globalThis.fetch = previous }
 })
+
+test('ações de laudos respeitam a etapa de emissão e o perfil de acesso', async () => {
+  const {nextReportAction: action} = await moduleOf('src/services/dashboard.ts')
+  assert.equal(action({status:'AGUARDANDO_VALIDACAO'},true),'Validar laudo')
+  assert.equal(action({status:'AGUARDANDO_VALIDACAO'},false),'Aguardar validação')
+  assert.equal(action({status:'VALIDADO'},true),'Emitir e assinar')
+  assert.equal(action({status:'VALIDADO'},false),'Aguardar emissão e assinatura')
+  assert.equal(action({status:'VALIDADO',signatureStatus:'FAILED'},true),'Tentar emissão novamente')
+  assert.equal(action({status:'VALIDADO',signatureStatus:'PENDING'},true),'Emissão em andamento')
+  assert.equal(action({status:'VALIDADO',emissionStatus:'ISSUED'},true),'Conferir assinatura')
+  assert.equal(action({status:'ASSINADO'},true),'')
+})
+
+test('Pacotes exibem vínculos pendentes e respeitam família, aprovação, unidade e expressão',async()=>{
+ const {starters,eligibleVersions}=await moduleOf('src/services/bench.ts')
+ const m={familyId:'a',stage:'APPROVED',definition:{templateId:'well',reportPanel:'WATER'},fields:[{key:'ph',unit:'',expression:'LIMIT',required:true}]}
+ const [well,micro,effluent]=starters('WATER',[m])
+ assert.equal(well.items[1].familyId,undefined)
+ assert.equal(micro.items[0].familyId,undefined)
+ assert.equal(effluent.items[0].familyId,undefined)
+ assert.equal(starters('SOIL',[])[0].items.length,2)
+ const options=[m,{...m,stage:'DRAFT'},{...m,fields:[{...m.fields[0],unit:'Un'}]},{...m,fields:[{...m.fields[0],expression:'NUMERIC'}]}]
+ assert.deepEqual(eligibleVersions(well.items[0],options),[m])
+ assert.equal(starters('WATER',[m,{...m,familyId:'b'}])[0].items[0].familyId,undefined)
+})
+
+test('Rascunho anterior exige resolver SB por amostra e conserva os vínculos das duas fichas',async()=>{
+ const {prepareMethodDraft,methodConflicts}=await moduleOf('src/services/order-report-draft.ts')
+ const current={...templates.createStructuredDraft('SOIL'),soilParameters:[],soilSamples:[{id:'a',analyticalCode:'A',results:{}}],
+  orderSource:{orderId:'o',requestId:'r',sampleIds:['a'],bench:{}}}
+ const groups=['primary','derived'].map((assayId,i)=>{
+  const id='os-ensaio-'+assayId
+  return {assayId,methodId:assayId,methodVersion:1,sampleId:'a',revision:3,approved:true,resultKeys:{[id]:'a:soil-13:u'},
+   rows:[{id,parameter:'SB',method:assayId,unit:'u',result:String(i),reference:'Fonte',group:'SOIL'}]}
+ })
+ assert.equal(methodConflicts(groups).length,1)
+ assert.throws(()=>prepareMethodDraft(current,groups),/Resultados concorrentes/)
+ const {draft}=prepareMethodDraft(current,groups,{'a:soil-13:u':'derived'})
+ assert.deepEqual(draft.soilSamples[0].results,{'os-ensaio-derived':'1'})
+ assert.equal(draft.soilParameters[0].reference,'Fonte')
+ assert.equal(Object.keys(draft.orderSource.assays).length,2)
+})

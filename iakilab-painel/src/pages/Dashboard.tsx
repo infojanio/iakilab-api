@@ -1,3 +1,4 @@
+import {nextReportAction} from '../services/dashboard'
 import { EquipmentAlerts } from './EquipmentManagement'
 import './dashboard.css'
 import {useEffect,useState} from 'react'
@@ -13,7 +14,9 @@ type Metrics = {
  byStage: {stage:string;count:number}[]
  overview: {
   timeZone:string;today:string;month:string;reception:number;analysis:number;collectionsToday:number;recollections:number
-  issuance:{month:string;count:number}[]; matrices:{name:string;count:number}[]
+  bench:{unassigned:number;fill:number;review:number}
+  publication:{ready:number;processing:number;failed:number}
+  issuance:{month:string;count:number}[]; matrices:{id:string;name:string;count:number}[]
   activity:{id:string;kind:'RECEIVED'|'COLLECTION_COMPLETED'|'RECOLLECTION_OPENED'|'ISSUED';recordId:string;label:string;at:string}[]
  }
 }
@@ -43,19 +46,27 @@ function PeriodSelect({period,onChange}:{period:string;onChange:(value:string)=>
 }
 
 function RecentReports({reports,base}:{reports:Report[];base:string}){
- return <Panel title="Últimos laudos" subtitle="Documentos por data de cadastro" action={<MoreLink to={base+'/reports'}>Ver todos</MoreLink>}>
-  {reports.length===0?<p className="empty">Nenhum laudo neste laboratório.</p>:<div className="table-wrap dashboard-report-table" tabIndex={0} role="region" aria-label="Últimos laudos">
-   <table><thead><tr><th>LAUDO / CLIENTE</th><th>AMOSTRA</th><th>SITUAÇÃO</th><th/></tr></thead>
+ const {user}=useAuth()
+ return <Panel title="Laudos cadastrados recentemente" subtitle="Do cadastro mais recente ao mais antigo" action={<MoreLink to={base+'/reports'}>Ver todos</MoreLink>}>
+  {reports.length===0?<p className="empty">Nenhum laudo neste laboratório.</p>:<div className="table-wrap dashboard-report-table" tabIndex={0} role="region" aria-label="Laudos cadastrados recentemente">
+   <table><thead><tr><th>LAUDO / CLIENTE</th><th>AMOSTRA</th><th>SITUAÇÃO</th><th>PRÓXIMA AÇÃO</th></tr></thead>
     <tbody>{reports.map(report=><tr key={report.id}>
      <td><Link className="report-id" to={base+'/reports/'+report.id}>{report.identification||report.id}</Link>
       <small className="cell-sub">{report.customerName||'Cliente não informado'}</small></td>
      <td>{report.sampleType||'Não informado'}<small className="cell-sub">{date(report.createdAt)}</small></td>
      <td><Status value={report.status}/></td>
-     <td><Link className="table-action" aria-label={'Ver '+report.identification} to={base+'/reports/'+report.id}><ArrowUpRight size={17}/></Link></td>
+     <td><Link className="dashboard-action" to={base+'/reports/'+report.id}>{nextReportAction(report,user?.role==='ADMIN')||'Ver laudo'} <ArrowUpRight size={14}/></Link></td>
     </tr>)}</tbody>
    </table>
   </div>}
  </Panel>
+}
+
+function QueueRow({label,count,unit,to}:{label:string;count:number;unit:'amostra'|'ficha'|'laudo';to?:string}){
+ return <div className="dashboard-queue-row">
+  {to?<Link to={to}>{label}</Link>:<span>{label}</span>}
+  <strong>{number.format(count)} {unit}{count===1?'':'s'}</strong>
+ </div>
 }
 
 function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
@@ -72,7 +83,7 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
   const scope=laboratoryId?'?laboratoryId='+encodeURIComponent(laboratoryId):''
   Promise.all([request<Metrics>('/dashboard/metrics'+scope,{signal:controller.signal}),reportsService.list({page:1,perPage:4},laboratoryId)])
    .then(([metrics,page])=>{
-    if(!metrics.overview)throw new Error('Os indicadores detalhados estão indisponíveis nesta API.')
+    if(!metrics.overview?.bench||!metrics.overview.publication)throw new Error('Os indicadores detalhados estão indisponíveis nesta API.')
     if(active)setSummary({metrics,reports:page.reports})
    })
    .catch(error=>{if(active)setError(error instanceof Error?error.message:'Não foi possível carregar a visão geral.')})
@@ -82,9 +93,7 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
  const month=overview?monthName(overview.month):''
  const stats=overview&&summary&&[
   {label:'Laudos emitidos no mês',value:overview.issuance.at(-1)?.count??0,detail:month,icon:FileCheck2,color:'teal',path:'/reports?status=ASSINADO'},
-  {label:'Aguardando validação',value:summary.metrics.byStage.find(item=>item.stage==='AWAITING_VALIDATION')?.count??0,detail:'Fila atual de laudos',icon:Clock3,color:'amber',path:'/reports?status=AGUARDANDO_VALIDACAO'},
   {label:'Aguardando recebimento',value:overview.reception,detail:'Fila atual de amostras',icon:FlaskConical,color:'blue',path:'/samples?fila=recebimento'},
-  {label:'Amostras em análise',value:overview.analysis,detail:'Análises iniciadas e sem resultado',icon:FlaskConical,color:'purple',path:'/samples?fila=analise'},
   {label:'Coletas programadas hoje',value:overview.collectionsToday,detail:date(overview.today),icon:CalendarDays,color:'teal',path:'/collection-routes?dia='+overview.today},
   {label:'Recoletas pendentes',value:overview.recollections,detail:'Amostras rejeitadas com recoleta em aberto',icon:ArrowRight,color:'amber',path:'/samples?fila=recoleta'},
  ]
@@ -100,9 +109,9 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
  }).join(',')
  return <>
   <EquipmentAlerts lab={laboratoryId}/>
-  <Heading title="Visão geral" description="Acompanhe a operação do seu laboratório."
+  <Heading title="Visão geral" description="Para usar a bancada, abra uma OS em Novo atendimento. Vincule as amostras e crie o laudo pela matriz na própria OS."
    action={<div className="stock-actions"><Link className="button primary" to={base+'/service-orders/new'}><Plus size={18}/>Novo atendimento</Link>
-    <Link className="button" to={base+'/reports/new'}>Novo laudo</Link></div>}/>
+    <Link className="button" to={base+'/reports/new'}>Laudo avulso ou importar PDF</Link></div>}/>
   {error?<Panel title="Indicadores indisponíveis"><p role="alert">{error}</p>
     <button className="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button>
    </Panel>:!overview||!stats||!summary?<p role="status">Carregando indicadores…</p>:<>
@@ -112,6 +121,21 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
      <div className="metric-top"><span className={'metric-icon '+color}><Icon size={19}/></span><ArrowUpRight size={15}/></div>
      <span className="metric-label">{label}</span><strong>{number.format(value)}</strong><small>{detail}</small>
     </Link>)}
+   </div>
+   <div className="dashboard-queues">
+    <Panel title="Bancada" subtitle="Amostras aceitas de água, efluentes e solo · todas as OS" action={<MoreLink to={base+'/service-orders'}>Ver OS</MoreLink>}>
+     <QueueRow label="Sem ensaio atribuído" count={overview.bench.unassigned} unit="amostra"/>
+     <QueueRow label="Fichas a preencher ou corrigir" count={overview.bench.fill} unit="ficha"/>
+     <QueueRow label="Resultados a revisar" count={overview.bench.review} unit="ficha"/>
+     <Link className="dashboard-note" to={base+'/samples?fila=analise'}>Análise simples iniciada sem resultado · {number.format(overview.analysis)} {overview.analysis===1?'amostra':'amostras'}</Link>
+    </Panel>
+    <Panel title="Fila de laudos" subtitle="A emissão e a assinatura são feitas juntas" action={<MoreLink to={base+'/reports'}>Ver laudos</MoreLink>}>
+     <QueueRow label="Aguardando validação" count={summary.metrics.byStage.find(item=>item.stage==='AWAITING_VALIDATION')?.count??0} unit="laudo" to={base+'/reports?status=AGUARDANDO_VALIDACAO'}/>
+     <QueueRow label="Aguardando emissão e assinatura" count={overview.publication.ready} unit="laudo"/>
+     <QueueRow label="Emissão em andamento" count={overview.publication.processing} unit="laudo"/>
+     <QueueRow label="Falha na emissão" count={overview.publication.failed} unit="laudo"/>
+     <Link className="dashboard-note" to={base+'/reports?status=VALIDADO'}>Ver todos os validados</Link>
+    </Panel>
    </div>
    <div className="dashboard-charts">
     <Panel title="Emissão de laudos" subtitle="Versões efetivamente emitidas" action={<PeriodSelect period={period} onChange={setPeriod}/>}>
@@ -135,9 +159,9 @@ function LaboratoryDashboard({laboratoryId}:{laboratoryId:string}){
        aria-label={number.format(matrixTotal)+' amostras recebidas. Valores detalhados na legenda.'}>
        <div><strong>{number.format(matrixTotal)}</strong><span>amostras recebidas</span></div>
       </div></div>
-      <div className="donut-legend">{overview.matrices.map((item,index)=><div key={item.name}>
+      <div className="donut-legend">{overview.matrices.map((item,index)=><div key={item.id}>
        <span><i className="legend-dot" style={{backgroundColor:colors[index%colors.length]}}/>{item.name}</span>
-       <strong>{number.format(item.count)} · {percent.format(item.count/matrixTotal)}</strong>
+       <strong>{number.format(item.count)} de {number.format(matrixTotal)} · {percent.format(item.count/matrixTotal)}</strong>
       </div>)}</div>
      </>}
     </Panel>

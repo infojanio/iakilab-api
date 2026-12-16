@@ -1,3 +1,4 @@
+import {PackagePlanning} from './BenchPackages'
 import { useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { benchService, emptyReadings, type Assay, type BatchResult, type BenchResultDetail, type BenchReadings, type BenchSample,
  type BenchView, type Method, benchMatrix } from '../services/bench'
@@ -177,8 +178,12 @@ export function MethodBench({orderId,lab,matrix,onAssayChanged,report,legacy,ini
       onClick={()=>openNext(1,filling)}>Preencher próxima ficha</button>}
     </div>}
     {step===0&&<>
-     {!!approvedMethods.some(method=>method.definition.reportPanel)&&<PanelPlanning title={matrix==='SOIL'?'Análise de solo — LabMoura':'Água tratada — LabMoura'}
-      methods={approvedMethods.filter(method=>method.definition.reportPanel===(matrix==='SOIL'?'SOIL_PRIMARY':'TREATED_WATER'))}
+     <PackagePlanning packages={view.packages.filter(p=>p.definition.matrix===matrix)} methods={methods} samples={samples.filter(accepted)}
+      busy={busy} catalog={catalogUrl(originSampleId)} initial={originSampleId} assign={async body=>{
+       if(await run(()=>api.send({action:'assign-package',orderId,...body}),true,true))setFeedback('Pacote confirmado. Confira as fichas atribuídas abaixo.')
+      }}/>
+     {!!approvedMethods.some(method=>method.definition.reportPanel)&&<PanelPlanning title="Planejamento individual por painel"
+      methods={approvedMethods.filter(method=>method.definition.reportPanel)}
       samples={samples.filter(accepted)} allMethods={methods} busy={busy} assign={async(methodId,sampleIds,parameterKeys)=>{
        if(await run(()=>api.send({action:'assign-panel',orderId,methodId,sampleIds,parameterKeys}),true,true))
         setFeedback('Painel atribuído. Confira os ensaios na tabela e abra as fichas para registrar os resultados.')
@@ -212,6 +217,7 @@ export function MethodBench({orderId,lab,matrix,onAssayChanged,report,legacy,ini
          {sample.inspectionReason&&<small className="cell-sub">{sample.inspectionReason}</small>}</td>
         <td>{sampleItems.length?sampleItems.map(item=><div className="bench-plan-assay" key={item.assay.id}>
          <strong>{item.method.definition.name} · v{item.method.version}</strong>
+         {item.assay.package&&<small className="cell-sub">{item.assay.package.definition.name} · v{item.assay.package.version}</small>}
          <small className="cell-sub">{item.method.definition.reference}</small>
          {!!item.assay.parameterKeys?.length&&<details><summary>{item.assay.parameterKeys.length} parâmetros atribuídos</summary>
           <p>{item.method.fields.filter(field=>item.assay.parameterKeys?.includes(field.key)).map(field=>field.label).join(' · ')}</p></details>}
@@ -449,12 +455,17 @@ function BenchSheet({method,orderNumber,columns,busy,canReview,reviewing,local,s
    return
   }
   const values=paste.replace(/\r?\n$/,'').split(/\r?\n/).map(line=>line.split('\t'))
-  if(values.length!==method.fields.length||values.some(row=>row.length!==displayedColumns.length)) {
+  if(values.length!==fields.length||values.some(row=>row.length!==displayedColumns.length)) {
    setNotice('Cole uma coluna por amostra e uma linha por campo, na ordem exibida.');return
   }
   setNotice('')
+  if(fields.some((field,i)=>displayedColumns.some(({assay},j)=>!applicable(assay,field.key)&&values[i][j].trim()))){
+   setNotice('Deixe vazias as células fora da seleção de cada amostra.');return
+  }
   const mapped=rows.map((row,index)=>({...row,readings:{...row.readings,
-   cells:Object.fromEntries(method.fields.map((field,i)=>[field.key,values[i][index]])),
+   cells:Object.fromEntries(fields.flatMap((field,i)=>applicable(displayedColumns[index].assay,field.key)?[[field.key,values[i][index]]]:[])),
+   ...(panel&&{details:Object.fromEntries(fields.filter(field=>applicable(displayedColumns[index].assay,field.key)).map(field=>
+    [field.key,{method:field.method??'',unit:field.unit,date:'',origin:'WORKSHEET' as const}]))}),
   }}))
   setMapping(mapped)
   void send({action:'preview',rows:mapped},false).then(reply=>setResult(reply as BatchResult|undefined))
@@ -518,11 +529,11 @@ function BenchSheet({method,orderNumber,columns,busy,canReview,reviewing,local,s
        details:{...readings.details,[field.key]:{...detail,...patch}}})
       const fieldReadings=sample.fieldReadings?.filter(row=>row.key===field.key)??[]
       return <td key={assay.id}><input aria-label={field.label+' · '+sample.identification}
-       placeholder={field.group==='BACTERIOLOGICAL'?'Ex.: Ausente':undefined}
+       placeholder={field.expression==='PRESENCE'||!field.expression&&field.group==='BACTERIOLOGICAL'?'Ex.: Ausente':undefined}
        disabled={!editable||busy||Boolean(readings.soilSource)} aria-invalid={Boolean(error)} value={readings.cells[field.key]??''}
        onChange={e=>update(assay.id,{...readings,cells:{...readings.cells,[field.key]:e.target.value}})}/>
        {panel&&<details open={error?true:undefined}><summary>Dados do resultado</summary>
-        {field.group==='BACTERIOLOGICAL'&&<small>Para Ausente ou Presente, informe a data e o método. Preencha a unidade se o método a exigir.</small>}
+        {field.group==='BACTERIOLOGICAL'&&(!field.expression||field.expression==='PRESENCE')&&<small>Para Ausente ou Presente, informe a data e o método. Preencha a unidade se o método a exigir.</small>}
         {fieldReadings.map(row=><div key={row.id} className="order-row-actions">
          <span>Campo · {row.value} {row.unit} · {row.date}</span>
          <button type="button" className="button small" disabled={!editable||busy} onClick={()=>update(assay.id,{
@@ -537,14 +548,14 @@ function BenchSheet({method,orderNumber,columns,busy,canReview,reviewing,local,s
         {method.definition.reportPanel==='SOIL_PRIMARY'?<label className="field">Unidade de origem
          <select disabled={!editable||busy} value={detail.unit} onChange={e=>changeDetail({unit:e.target.value})}>
           {[field.unit,field.alternativeUnit].filter((unit):unit is string=>unit!==undefined).map(unit=><option key={unit} value={unit}>{unit||'Adimensional'}</option>)}
-         </select></label>:<label className="field">Unidade<input maxLength={40} disabled={!editable||busy} value={detail.unit}
+         </select></label>:<label className="field">Unidade<input maxLength={40} disabled={!editable||busy||method.definition.reportPanel==='WATER'} value={detail.unit}
          onChange={e=>changeDetail({unit:e.target.value})}/></label>}
         <label className="field">Origem<select disabled={!editable||busy} value={detail.origin}
          onChange={e=>changeDetail({origin:e.target.value as BenchResultDetail['origin'],sourceId:undefined})}>
          <option value="BENCH">Bancada</option><option value="INSTRUMENT">Instrumento</option>
          {detail.origin==='FIELD'&&<option value="FIELD">Campo</option>}<option value="WORKSHEET">Planilha</option>
         </select></label>
-        <p>Referência: {[field.reference,field.referenceA&&'Critério A: '+field.referenceA,field.referenceB&&'Critério B: '+field.referenceB].filter(Boolean).join(' · ')||'Referência não configurada'}</p>
+        <p>Referência: {(assay.package?[assay.package.definition.items.find(item=>item.familyId===method.familyId)?.parameters.find(p=>p.key===field.key)?.reference,assay.package.definition.source]:[field.reference,field.referenceA&&'Critério A: '+field.referenceA,field.referenceB&&'Critério B: '+field.referenceB]).filter(Boolean).join(' · ')||'Referência não configurada'}</p>
         {/^não realizado$/iu.test(readings.cells[field.key]?.trim()??'')&&<label className="field">Motivo de não realização
          <input maxLength={500} disabled={!editable||busy} value={detail.reason??''} onChange={e=>changeDetail({reason:e.target.value})}/>
         </label>}
@@ -575,13 +586,14 @@ function BenchSheet({method,orderNumber,columns,busy,canReview,reviewing,local,s
      onClick={()=>{clearLocal();setResult(undefined);setMapping(undefined)}}>Usar revisões salvas</button>
    </div>
   </form>}
-  {editable&&!panel&&!rows.some(row=>row.readings.soilSource)&&<details><summary>Colar tabela de leituras</summary>
+  {editable&&!rows.some(row=>row.readings.soilSource)&&<details><summary>Colar tabela de leituras</summary>
+   {panel&&<p>A colagem substitui os valores e define a origem como planilha. Confira método, unidade e data em Dados do resultado.</p>}
    <label className="field">Valores separados por tabulação<textarea rows={3} value={paste}
     onChange={event=>{updateGrade({paste:event.target.value,pasteOrder});setMapping(undefined)}}/></label>
    <button className="button" disabled={busy} onClick={preparePaste}>Conferir colagem</button>
    {mapping&&<><div className="table-wrap"><table><thead><tr><th>Campo</th>{mapping.map(row=>
     <th key={row.assayId}>{columns.find(item=>item.assay.id===row.assayId)?.sample.identification}</th>)}</tr></thead>
-    <tbody>{method.fields.map(field=><tr key={field.key}><th>{field.label}</th>{mapping.map(row=><td key={row.assayId}>
+    <tbody>{fields.map(field=><tr key={field.key}><th>{field.label}</th>{mapping.map(row=><td key={row.assayId}>
      {row.readings.cells[field.key]} {result?.rows.find(item=>item.assayId===row.assayId)?.calculation.errors[field.key]}
     </td>)}</tr>)}</tbody></table></div>
     <button className="button" disabled={busy||!result||result.rows.some(row=>Object.keys(row.calculation.errors).length)}
@@ -609,7 +621,7 @@ function BenchSheet({method,orderNumber,columns,busy,canReview,reviewing,local,s
     {!reviewing&&record&&['DRAFT','RETURNED'].includes(record.stage)&&<button className="button primary" disabled={busy||Boolean(local[assay.id])||record.snapshot.blocked||!!record.snapshot.missing.length}
       onClick={()=>void review('submit')}>Enviar para revisão</button>}
     {reviewing&&record?.stage==='IN_REVIEW'&&canReview&&<div className="order-row-actions">
-     <button className="button primary" disabled={busy} onClick={()=>void review('approve')}>Aprovar resultado</button>
+     <button className="button primary" disabled={busy} onClick={()=>void review('approve')}>Aprovar resultados da ficha</button>
      <label className="field">Motivo da devolução<input value={notes[assay.id]??''}
       onChange={e=>setNotes({...notes,[assay.id]:e.target.value})}/></label>
      <button className="button" disabled={busy||!notes[assay.id]?.trim()} onClick={()=>void review('return')}>Devolver com motivo</button>

@@ -18,9 +18,11 @@ export type DashboardOverview = {
   month: string
   reception: number
   analysis: number
+  bench: { unassigned: number; fill: number; review: number }
+  publication: { ready: number; processing: number; failed: number }
   collectionsToday: number
   recollections: number
   issuance: { month: string; count: number }[]
-  matrices: { name: string; count: number }[]
+  matrices: { id: string; name: string; count: number }[]
   activity: { id: string; kind: 'RECEIVED' | 'COLLECTION_COMPLETED' | 'RECOLLECTION_OPENED' | 'ISSUED'; recordId: string; label: string; at: string }[]
 }

@@ -4,6 +4,7 @@ export type OrderDraftSource = {
   requestId: string
   bench: Record<string, string>
   calculations?: Record<string, number>
+  resultChoices?: Record<string,string>
   assays?: Record<string, { sampleId:string; methodId:string; methodVersion:number; revision:number }>
   soilAnalysisRequired?: true
 }

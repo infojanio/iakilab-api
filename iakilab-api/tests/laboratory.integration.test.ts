@@ -1283,19 +1283,27 @@ describe.runIf(enabled)('fluxo de laboratório em PostgreSQL', () => {
         kind:'WATER',draftData:{},stage:issued?'ISSUED':'VALIDATED',
         versions:{create:{number:1,snapshot:{},validatedAt:time,...(issued?{issuedAt:time,signatureStatus:'VERIFIED' as const,signatureVerifiedAt:time,signedSha256:'a'.repeat(64)}:{})}},
       }})
+      await db.report.createMany({data:[
+        {identification:'DASH-PROCESSANDO',issuanceStartedAt:new Date(),issuanceAttempt:randomUUID()},
+        {identification:'DASH-FALHA',issuanceFailedAt:new Date()},
+      ].map(row=>({...row,laboratoryId:ids[0],customerName:'Cliente teste',kind:'WATER' as const,
+        stage:'VALIDATED' as const,draftData:{}}))})
       const updated = (await dashboard()).json().overview
+      expect(updated.publication).toEqual({
+        ready:baseline.publication.ready+1,processing:baseline.publication.processing+1,failed:baseline.publication.failed+1,
+      })
       expect(updated.issuance).toHaveLength(6)
       expect(updated.issuance.at(-1)).toEqual({month:baseline.month,count:baseline.issuance.at(-1).count+1})
       expect(updated.issuance.slice(0,5)).toEqual(baseline.issuance.slice(0,5))
       expect(updated.issuance.some((entry:{count:number})=>entry.count===0)).toBe(true)
       expect(updated.collectionsToday).toBe(baseline.collectionsToday+1)
       expect(updated.matrices).toEqual(expect.arrayContaining([
-        {name:'Matriz teste · água',count:1},{name:'Matriz teste · solo',count:1},{name:'Sem classificação',count:1},
+        {id:'custom:matriz teste · água',name:'Matriz teste · água',count:1},{id:'custom:matriz teste · solo',name:'Matriz teste · solo',count:1},{id:'UNCLASSIFIED',name:'Sem classificação',count:1},
       ]))
       expect(updated.activity).toHaveLength(6)
       expect(updated.activity.map((event:{at:string})=>event.at)).toEqual(updated.activity.map((event:{at:string})=>event.at).sort().reverse())
       const foreignDashboard = (await inject({url:'/dashboard/metrics',headers:other})).json().overview
-      expect(foreignDashboard.matrices).not.toEqual(expect.arrayContaining([{name:'Matriz teste · água',count:1}]))
+      expect(foreignDashboard.matrices).not.toEqual(expect.arrayContaining([{id:'custom:matriz teste · água',name:'Matriz teste · água',count:1}]))
       expect((await inject({url:'/dashboard/metrics?laboratoryId='+ids[0],headers:other})).statusCode).toBe(403)
       remoteAddress = '192.0.2.41'
       const mixedOrder = await createOrder(analyst,{...waterIntake,number:'OS-LAUDOS-MISTOS'})

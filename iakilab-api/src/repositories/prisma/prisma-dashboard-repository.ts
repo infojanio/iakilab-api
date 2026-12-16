@@ -1,3 +1,5 @@
+import { sampleMatrices } from '../../use-cases/dashboard/sample-matrices.js'
+import { reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { Prisma, type PrismaClient, type ReportStage } from '@prisma/client'
 import type { DashboardOverview, DashboardRepository } from './Iprisma/dashboard-repository.js'
 
@@ -10,7 +12,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
 
   async metrics(laboratoryId: string) {
     const lab = Prisma.sql`${laboratoryId}::uuid`
-    const [groups, clients, samples, reception, analysis, recollections, [calendar], issuance, matrices, activity] =
+    const [groups, clients, samples, reception, analysis, recollections, [calendar], issuance, matrices, activity, sheets, [publication]] =
       await this.db.$transaction([
         this.db.$queryRaw<{ stage: ReportStage; count: bigint }[]>`
           SELECT stage, COUNT(*) AS count FROM "Report" WHERE "laboratoryId" = ${lab} GROUP BY stage ORDER BY stage`,
@@ -41,7 +43,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
           )
           SELECT to_char(periods.start, 'YYYY-MM') AS month, COALESCE(issued.count, 0) AS count
           FROM periods LEFT JOIN issued USING (start) ORDER BY periods.start`,
-        this.db.$queryRaw<DashboardOverview['matrices']>`
+        this.db.$queryRaw<{ name: string; count: number }[]>`
           SELECT COALESCE(NULLIF(btrim(type), ''), 'Sem classificação') AS name, COUNT(*)::int AS count
           FROM "Sample"
           WHERE "laboratoryId" = ${lab}
@@ -66,12 +68,37 @@ export class PrismaDashboardRepository implements DashboardRepository {
             FROM "ReportVersion" v JOIN "Report" r ON r."laboratoryId" = v."laboratoryId" AND r.id = v."reportId"
             WHERE v."laboratoryId" = ${lab} AND v."issuedAt" IS NOT NULL
           ) events ORDER BY at DESC, kind, id LIMIT 6`,
+        this.db.$queryRaw<(DashboardOverview['bench'] & { type: string })[]>`
+          SELECT s.type,
+            COUNT(*) FILTER (WHERE a.id IS NULL)::int AS unassigned,
+            COUNT(*) FILTER (WHERE a.id IS NOT NULL AND (r.stage IS NULL OR r.stage IN ('DRAFT','RETURNED')))::int AS fill,
+            COUNT(*) FILTER (WHERE r.stage = 'IN_REVIEW')::int AS review
+          FROM "Sample" s
+          LEFT JOIN "BenchAssay" a ON a."laboratoryId" = s."laboratoryId" AND a."sampleId" = s.id
+          LEFT JOIN "BenchRecord" r ON r."laboratoryId" = a."laboratoryId"
+            AND r."assayId" = a.id AND r.revision = a.revision
+          WHERE s."laboratoryId" = ${lab} AND s.active AND s."serviceOrderId" IS NOT NULL
+            AND s."inspectionDecision" IN ('ACCEPTED','ACCEPTED_WITH_RESERVATION')
+          GROUP BY s.type`,
+        this.db.$queryRaw<DashboardOverview['publication'][]>`
+          SELECT COUNT(*) FILTER (WHERE "issuanceAttempt" IS NULL AND "issuanceFailedAt" IS NULL)::int AS ready,
+                 COUNT(*) FILTER (WHERE "issuanceAttempt" IS NOT NULL)::int AS processing,
+                 COUNT(*) FILTER (WHERE "issuanceAttempt" IS NULL AND "issuanceFailedAt" IS NOT NULL)::int AS failed
+          FROM "Report" WHERE "laboratoryId" = ${lab} AND stage = 'VALIDATED'`,
       ], { isolationLevel: 'RepeatableRead' })
     const byStage = groups.map((group) => ({ stage: group.stage, count: Number(group.count) }))
     return {
       total: byStage.reduce((sum, row) => sum + row.count, 0), clients, samples, byStage,
       overview: {
-        timeZone, ...calendar, reception, analysis, recollections, issuance, matrices,
+        timeZone, ...calendar, reception, analysis, recollections, issuance, matrices: sampleMatrices(matrices), publication,
+        bench: sheets.reduce((counts, row) => {
+          if (reportSampleKind(row.type)) {
+            counts.unassigned += row.unassigned
+            counts.fill += row.fill
+            counts.review += row.review
+          }
+          return counts
+        }, { unassigned: 0, fill: 0, review: 0 }),
         activity: activity.map(event => ({ ...event, at: event.at.toISOString() })),
       },
     }

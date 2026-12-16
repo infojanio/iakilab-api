@@ -74,6 +74,7 @@ model ServiceOrder {
 model Laboratory {
   documentArchives DocumentArchive[]
   benchMethods BenchMethod[]
+  benchPackages BenchPackage[]
   stockEnabled Boolean?
   equipmentCategories FieldDeviceCategory[]
   stockItems StockItem[]
@@ -728,7 +729,25 @@ model BenchMethod {
   @@unique([laboratoryId, familyId, version])
 }
 
+// Published compositions are immutable. Editing creates a new version.
+model BenchPackage {
+  id String @id @default(uuid()) @db.Uuid
+  laboratoryId String @db.Uuid
+  familyId String @db.Uuid
+  version Int
+  definition Json
+  approvedBy String @db.Uuid
+  approvedAt DateTime @default(now())
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Restrict)
+  assays BenchAssay[]
+
+  @@unique([laboratoryId, id])
+  @@unique([laboratoryId, familyId, version])
+}
+
 model BenchAssay {
+  packageId String? @db.Uuid
+  package BenchPackage? @relation(fields: [laboratoryId, packageId], references: [laboratoryId, id], onDelete: Restrict)
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   sampleId String @db.Uuid

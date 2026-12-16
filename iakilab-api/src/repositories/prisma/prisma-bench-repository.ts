@@ -1,3 +1,5 @@
+import { packageSchema } from '../../use-cases/bench/packages.js'
+import { publishPackage, assignPackage } from './bench-packages.js'
 import { soilPrimarySource } from '../../use-cases/bench/soil-source.js'
 import { benchFieldReadings, benchFieldSource } from './bench-field-readings.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -20,8 +22,14 @@ const latest = { orderBy:{revision:'desc'}, take:1 } as const
 export class PrismaBenchRepository implements BenchRepository {
   constructor(private db:PrismaClient) {}
 
+  packages(laboratoryId:string) {
+    return this.db.benchPackage.findMany({where:{laboratoryId},orderBy:{version:'desc'}, distinct:['familyId']})
+  }
+  publishPackage: BenchRepository['publishPackage'] = (...args) => publishPackage(this.db,...args)
+  assignPackage: BenchRepository['assignPackage'] = (...args) => assignPackage(this.db,...args)
+
   methods(laboratoryId:string) {
-    return this.db.benchMethod.findMany({where:{laboratoryId}, orderBy:[{familyId:'asc'},{version:'desc'}]})
+    return this.db.benchMethod.findMany({where:{laboratoryId}, include:{_count:{select:{assays:true}}}, orderBy:[{familyId:'asc'},{version:'desc'}]})
   }
 
   changeMethod: BenchRepository['changeMethod'] = (laboratoryId,authorId,change,evidence) => this.db.$transaction(async db => {
@@ -61,7 +69,7 @@ export class PrismaBenchRepository implements BenchRepository {
     const order=await this.db.serviceOrder.findUnique({where:{laboratoryId_id:{laboratoryId,id:orderId}},select:{
       id:true,number:true,samples:{where:{active:true},orderBy:{identification:'asc'},select:{
         id:true,identification:true,type:true,depth:true,inspectionDecision:true,inspectionReason:true,
-        collectionBottles:benchFieldSource,benchAssays:{orderBy:{assignedAt:'asc'},include:{method:true,records:{orderBy:{revision:'desc'}}}},
+        collectionBottles:benchFieldSource,benchAssays:{orderBy:{assignedAt:'asc'},include:{method:true,package:{select:{definition:true,version:true}},records:{orderBy:{revision:'desc'}}}},
       }},
     }})
     if (!order) throw missing()
@@ -102,7 +110,7 @@ export class PrismaBenchRepository implements BenchRepository {
     if (save) await lockBenchSamples(db,laboratoryId,rows.map(row=>row.sampleId))
     const assays=await db.benchAssay.findMany({
       where:{laboratoryId,id:{in:rows.map(row=>row.assayId)},sample:{serviceOrderId:orderId,active:true}},
-      include:{method:true,sample:{select:{inspectionDecision:true,collectionBottles:benchFieldSource}},records:latest},
+      include:{method:true,package:true,sample:{select:{type:true,inspectionDecision:true,collectionBottles:benchFieldSource}},records:latest},
     })
     if (assays.length !== rows.length || new Set(assays.map(row=>row.methodId)).size !== 1) throw new AppError(422,'BENCH_BATCH_METHOD')
     const sourceIds=rows.flatMap(row=>row.readings.soilSource?[row.readings.soilSource.assayId]:[])
@@ -121,7 +129,20 @@ export class PrismaBenchRepository implements BenchRepository {
         if(method.kind!=='SOIL'||!origin) throw new AppError(409,'BENCH_SOIL_SOURCE_CHANGED')
         readings={...readings,cells:Object.fromEntries(Object.entries(origin.cells).filter(([key])=>method.sodium||key!=='soil3'))}
       }
+      const definition=definitionSchema.parse(assay.method.definition)
+      if(matrix(definition)!==reportSampleKind(assay.sample.type))throw new AppError(422,'BENCH_ASSIGNMENT')
       const calculation=calculate(assay.method,readings,assay.parameterKeys)
+      if(assay.package){
+        const pack=packageSchema.parse(assay.package.definition)
+        const item=pack.items.find(item=>item.familyId===assay.familyId)
+        if(!item||pack.matrix!==matrix(definition))throw new AppError(422,'BENCH_PACKAGE_INVALID')
+        for(const row of calculation.results){
+          const vmp=item.parameters.find(p=>p.key===row.key&&p.unit===row.unit)?.reference
+          row.reference=[vmp,pack.source,pack.validFrom&&'Desde '+pack.validFrom,pack.validUntil&&'Até '+pack.validUntil]
+            .filter(Boolean).join(' · ')
+          row.method ||= definition.reference
+        }
+      }
       if(pin&&origins.find(row=>row.id===pin.assayId)?.records[0]?.stage!=='APPROVED')
         calculation.alerts.push('A ficha primária vinculada precisa ser aprovada antes da revisão dos indicadores.')
       const fieldReadings=benchFieldReadings(row.sampleId,assay.sample.collectionBottles)
@@ -137,7 +158,7 @@ export class PrismaBenchRepository implements BenchRepository {
     if (saved) for (const row of outcomes) {
       const previous=assays.find(assay=>assay.id===row.assayId)?.records[0]?.snapshot as unknown as BenchCalculation|undefined
       if (previous && isDeepStrictEqual(previous.original,row.readings)) continue
-      await db.benchAssay.update({where:{id:row.assayId},data:{revision:{increment:1}}})
+      await db.benchAssay.update({where:{laboratoryId,id:row.assayId},data:{revision:{increment:1}}})
       await db.benchRecord.create({data:{laboratoryId,assayId:row.assayId,revision:row.revision+1,
         stage:'DRAFT',actorId,snapshot:row.calculation}})
     }
@@ -149,8 +170,9 @@ export class PrismaBenchRepository implements BenchRepository {
     if (!previous) throw missing()
     await lockBenchSamples(db,laboratoryId,[previous.sampleId])
     const assay=await db.benchAssay.findFirst({where:{laboratoryId,id,sample:{serviceOrderId:orderId,active:true}},
-      include:{sample:{select:{inspectionDecision:true}},records:latest}})
+      include:{method:true,sample:{select:{type:true,inspectionDecision:true}},records:latest}})
     if (!assay || !accepted(assay.sample.inspectionDecision)) throw new AppError(422,'BENCH_INSPECTION')
+    if(matrix(definitionSchema.parse(assay.method.definition))!==reportSampleKind(assay.sample.type))throw new AppError(422,'BENCH_ASSIGNMENT')
     const [record]=assay.records
     if (!record || assay.revision!==revision) throw conflict()
     if (action==='submit' ? !['DRAFT','RETURNED'].includes(record.stage) : record.stage!=='IN_REVIEW') throw conflict()
@@ -164,7 +186,7 @@ export class PrismaBenchRepository implements BenchRepository {
       }
       requireComplete(snapshot)
     }
-    await db.benchAssay.update({where:{id},data:{revision:{increment:1}}})
+    await db.benchAssay.update({where:{laboratoryId,id},data:{revision:{increment:1}}})
     return db.benchRecord.create({data:{laboratoryId,assayId:id,revision:revision+1,actorId,note,
       stage:action==='submit'?'IN_REVIEW':action==='return'?'RETURNED':'APPROVED',snapshot:record.snapshot as Prisma.InputJsonValue}})
   })

@@ -25,3 +25,29 @@
 .dashboard-report-table { max-width: 100%; }
 .overview-title { flex-wrap: wrap; gap: 8px; }
 .dashboard-real-bars .bar-col > small, .dashboard-charts .donut-legend { font-size: 12px; color: #39545d; }
+
+.dashboard-queues {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 20px;
+}
+.dashboard-queue-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  margin: 0 20px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.dashboard-queue-row strong { white-space: nowrap; color: var(--dark); }
+.dashboard-note, .dashboard-action, .dashboard-queue-row a { color: var(--teal); font-weight: 600; }
+.dashboard-note { display: block; margin: 10px 20px 16px; font-size: 12px; }
+.dashboard-action { display: inline-flex; align-items: center; gap: 4px; white-space: normal; min-width: 105px; }
+.dashboard-action svg { flex-shrink: 0; }
+.dashboard-note:hover, .dashboard-action:hover, .dashboard-queue-row a:hover { text-decoration: underline; }
+@media (max-width: 850px) {
+  .dashboard-queues { grid-template-columns: minmax(0, 1fr); }
+}

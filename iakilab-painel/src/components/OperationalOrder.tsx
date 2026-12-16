@@ -1,3 +1,4 @@
+import { benchMatrixLabels } from '../services/bench'
 import { OfficialOrderPdfs } from './OfficialOrderPdfs'
 import { OrderFieldBatch, type OrderFieldPoint } from './OrderFieldBatch'
 import { useEffect, useState } from 'react'
@@ -77,6 +78,9 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
  const analysisWorkspace=soilWorkspace||Boolean(order?.samples.some(sample=>sample.benchAssays?.length))
  const analysisPending=methodPending||soilPending
  const hasBenchSamples=Boolean(order?.samples.some(sample=>!orderSampleRestriction(sample)))
+ const reportedSamples=new Set(order?.reports.flatMap(report=>report.sampleIds??[]))
+ const reportMatrices=(['WATER','SOIL'] as const).filter(kind=>order?.operationalClosedAt&&order.samples.some(sample=>
+  !reportedSamples.has(sample.id)&&!orderSampleRestriction(sample)&&orderSampleKind(sample.type)===kind))
  const receiptStages=own?collectionStages:deliveryStages
  const stages=analysisWorkspace?[...receiptStages,'Análise','Laudo']:receiptStages
  const soilPath=base+'/service-orders/'+id+'/calculations'
@@ -155,9 +159,13 @@ export function OperationalOrder({id,base,laboratoryId:lab}:{id:string;base:stri
     {closed?<>
      <p>{order.operationalClosedAt?'Encerrada em '+new Date(order.operationalClosedAt).toLocaleString('pt-BR')+'.':'Atendimento concluído.'}</p>
      {hasBenchSamples?<>
-      <p>As amostras aceitas estão disponíveis para análise.</p>
+      <p>Na bancada, atribua os ensaios e aprove os resultados. Depois, selecione as amostras da matriz para preparar o laudo vinculado à OS.</p>
       <div className="order-row-actions">
        <Link className="button primary" to={soilPath}>Ir para análise de bancada</Link>
+       {reportMatrices.map(kind=><Link key={kind} className="button primary"
+        to={soilPath+'?'+new URLSearchParams({matriz:kind,etapa:'laudo'})}>
+        Criar laudo desta matriz · {benchMatrixLabels[kind]} <ArrowRight size={16} aria-hidden="true"/>
+       </Link>)}
        {order.reports.length>0&&<a className="button" href="#laudos-da-os" onClick={()=>{
         const panel=document.getElementById('laudos-da-os')
         if(panel instanceof HTMLDetailsElement)panel.open=true

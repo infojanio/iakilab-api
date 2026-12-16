@@ -1,3 +1,4 @@
+import { packageSchema, assignPackage } from './packages.js'
 import { z } from 'zod'
 import { AppError } from '../../domain.js'
 import type { BenchRepository, MethodChange } from '../../repositories/prisma/Iprisma/bench-repository.js'
@@ -10,6 +11,8 @@ const revision = z.number().int().min(1)
 const reason = z.string().trim().min(1).max(2000)
 const method = z.object({id,revision})
 export const benchCommand = z.discriminatedUnion('action', [
+  z.strictObject({action:z.literal('publish-package'),definition:packageSchema,previousId:id.optional()}),
+  assignPackage,
   z.object({action:z.literal('create'), definition:definitionSchema, reason, previousId:id.optional()}),
   method.extend({action:z.literal('configure'),definition:definitionSchema,reason}),
   method.extend({action:z.literal('submit'),readings:readingsSchema,expected:z.record(z.string().max(40),z.string().max(60))}),
@@ -36,12 +39,16 @@ export class ManageBenchUseCase {
       calculateBench(definitionSchema.parse(method.definition),readings,parameterKeys,configuring)
     switch(command.action) {
       case 'list': {
-        const [methods,order]=await Promise.all([this.repository.methods(lab),
+        const [methods,packages,order]=await Promise.all([this.repository.methods(lab),this.repository.packages(lab),
           command.orderId?this.repository.workspace(lab,command.orderId):undefined])
-        return {templates:templates.map(definition=>({definition,fields:benchFields(definition)})),
+        return {packages,templates:templates.map(definition=>({definition,fields:benchFields(definition)})),
           methods:methods.map(method=>({...method,fields:benchFields(definitionSchema.parse(method.definition))})),
           order,canReview:scope.actor.role!=='ANALISTA',canManage:scope.actor.role!=='ANALISTA'}
       }
+      case 'publish-package':
+        requireLaboratoryAdmin(scope)
+        return this.repository.publishPackage(lab,actor,command.definition,command.previousId)
+      case 'assign-package': return this.repository.assignPackage(lab,actor,command)
       case 'simulate':
         requireLaboratoryAdmin(scope)
         return {simulation:true,calculation:calculateBench(command.definition,command.readings,[],true)}

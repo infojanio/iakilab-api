@@ -1,41 +1,67 @@
+import { packageSchema } from '../../use-cases/bench/packages.js'
 import { soilPrimarySource } from '../../use-cases/bench/soil-source.js'
 import type { Prisma } from '@prisma/client'
 import { AppError } from '../../domain.js'
-import { benchFields, definitionSchema, type BenchCalculation } from '../../use-cases/bench/calculation.js'
-import { orderDraftSource } from '../../use-cases/reports/order-draft-source.js'
+import { benchFields, definitionSchema, matrix, type BenchCalculation } from '../../use-cases/bench/calculation.js'
+import { orderDraftSource, reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { lockBenchSamples } from './lock-bench-samples.js'
 
 export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:string,orderId:string,sampleIds:string[]) {
+  const scope=await db.sample.count({where:{laboratoryId,serviceOrderId:orderId,id:{in:sampleIds}}})
+  if(scope!==sampleIds.length)throw new AppError(409,'REPORT_BENCH_CHANGED')
   const assays=await db.benchAssay.findMany({where:{laboratoryId,sampleId:{in:sampleIds},sample:{serviceOrderId:orderId}},
-    orderBy:{id:'asc'},include:{method:true,sample:{select:{active:true,inspectionDecision:true,identification:true}},
+    orderBy:{id:'asc'},include:{method:true,package:true,sample:{select:{type:true,active:true,inspectionDecision:true,identification:true}},
       records:{orderBy:{revision:'desc'},take:1}}})
   return assays.map(assay=>{
     const [record]=assay.records
     const pin=(record?.snapshot as BenchCalculation|undefined)?.original?.soilSource
-    const approved=record?.stage==='APPROVED'&&(!pin||Boolean(soilPrimarySource(assays,assay.sampleId,pin,true)))&&assay.sample.active&&
-      ['ACCEPTED','ACCEPTED_WITH_RESERVATION'].includes(assay.sample.inspectionDecision??'')
     const definition=definitionSchema.parse(assay.method.definition)
+    const pack=assay.package && packageSchema.parse(assay.package.definition)
+    const resultKeys:Record<string,string>={}
+    const approved=matrix(definition)===reportSampleKind(assay.sample.type)&&record?.stage==='APPROVED'&&(!pin||Boolean(soilPrimarySource(assays,assay.sampleId,pin,true)))&&assay.sample.active&&
+      ['ACCEPTED','ACCEPTED_WITH_RESERVATION'].includes(assay.sample.inspectionDecision??'')
     const calculation=approved?record.snapshot as unknown as BenchCalculation:undefined
     return {
       assayId:assay.id,sampleId:assay.sampleId,sampleIdentification:assay.sample.identification,methodId:assay.methodId,methodVersion:assay.method.version,
-      revision:assay.revision,approved,
+      revision:assay.revision,approved,resultKeys,methodName:definition.name,
+      packageName:pack?.name,position:pack?.items.findIndex(row=>row.familyId===assay.familyId)??0,
       pendingParameters:approved?[]:benchFields(definition).filter(field=>
         !assay.parameterKeys.length||assay.parameterKeys.includes(field.key)).map(field=>field.label),
-      rows:calculation?.results.flatMap(row=>row.display===null?[]:[{
-        id:row.group==='SOIL'?'os-ensaio-solo-'+row.key:'os-ensaio-'+assay.methodId+'-'+row.key,parameter:row.label,unit:row.unit,
-        result:row.display,method:row.group==='SOIL'&&definition.kind==='DIRECT'?(definition.parameters.find(field=>field.key===row.key||field.label===row.label)?.method||definition.reference):row.method??definition.reference,assayDate:row.assayDate??calculation.original.date,
-        group:row.group??(definition.kind==='SOIL'?'SOIL':'PHYSICOCHEMICAL'),
-        ...(row.group&&row.group!=='SOIL'&&{parameterKey:row.key,reference:row.reference??'',origin:row.origin,sourceId:row.sourceId,disposition:row.disposition}),
-      }])??[],
+      rows:calculation?.results.flatMap(row=>{
+        if(row.display===null)return []
+        const id=row.group==='SOIL'&&!pack?'os-ensaio-solo-'+row.key:'os-ensaio-'+assay.methodId+'-'+row.key
+        // Match derived fertility indicators to the corresponding primary result, not to display text.
+        const soilIds=[13,7,36,17,16,19,20,22,21,4,18]
+        const key=definition.kind==='SOIL'?'soil-'+soilIds[Number(row.key.slice(5))]:row.key
+        resultKeys[id]=assay.sampleId+':'+key+':'+row.unit
+        const criteria=!pack&&row.group==='SOIL'?'':row.reference
+        const method=!pack&&row.group==='SOIL'&&definition.kind==='DIRECT'
+          ? (definition.parameters.find(field=>field.key===row.key||field.label===row.label)?.method||definition.reference)
+          :row.method||definition.reference
+        return [{
+          id,parameter:row.label,unit:row.unit,result:row.display,method,assayDate:row.assayDate??calculation.original.date,
+          group:row.group??(definition.kind==='SOIL'?'SOIL' as const:'PHYSICOCHEMICAL' as const),
+          ...(row.group&&row.group!=='SOIL'&&{parameterKey:row.key,origin:row.origin,sourceId:row.sourceId,disposition:row.disposition}),
+          reference:criteria??'',
+        }]
+      })??[],
     }
-  })
+  }).sort((a,b)=>a.position-b.position)
 }
 
 type DraftRow = { id:string; parameter:string; unit:string; method:string; group:string; result?:string; assayDate?:string; parameterKey?:string; origin?:string; sourceId?:string; disposition?:string; reference?:string }
 export async function requireCurrentBench(db:Prisma.TransactionClient,lab:string,kind:string,draft:unknown,required:boolean) {
   const source=orderDraftSource(draft)
   if (!source || (kind!=='SOIL'&&kind!=='WATER')) return new Set<string>()
-  if (!required&&!source.assays) return new Set<string>()
+  const snapshot=draft as {sampleCode?:string;waterResults?:DraftRow[];soilParameters?:DraftRow[];
+    soilSamples?:{id:string;analyticalCode?:string;results:Record<string,string>}[]}
+  const rows=kind==='SOIL'?snapshot.soilParameters:snapshot.waterResults
+  if (!source.assays) {
+    const linked=(id:string)=>id.startsWith('os-ensaio-')
+    if (Object.keys(source.resultChoices??{}).length || rows?.some(row=>linked(row.id)) ||
+        snapshot.soilSamples?.some(sample=>Object.keys(sample.results).some(linked))) throw new AppError(409,'REPORT_BENCH_CHANGED')
+    if (!required) return new Set<string>()
+  }
   await lockBenchSamples(db,lab,source.sampleIds)
   const groups=await benchProjection(db,lab,source.orderId,source.sampleIds)
   const pinned=source.assays??{}
@@ -47,9 +73,24 @@ export async function requireCurrentBench(db:Prisma.TransactionClient,lab:string
       group.methodId!==pin.methodId || group.methodVersion!==pin.methodVersion
   })) throw stale()
 
-  const snapshot=draft as {sampleCode?:string;waterResults?:DraftRow[];soilParameters?:DraftRow[];
-    soilSamples?:{id:string;analyticalCode?:string;results:Record<string,string>}[]}
-  const rows=kind==='SOIL'?snapshot.soilParameters:snapshot.waterResults
+  const candidates=new Map<string,Set<string>>()
+  for(const group of groups)for(const row of group.rows){
+    const key=group.resultKeys[row.id]
+    if(!candidates.has(key))candidates.set(key,new Set())
+    candidates.get(key)!.add(group.assayId)
+  }
+  const choices=source.resultChoices??{}
+  for(const [key,options] of candidates){
+    if(options.size>1&&!options.has(choices[key]))throw stale()
+  }
+  for(const [key,assay] of Object.entries(choices)){
+    const options=candidates.get(key)
+    if(!options||options.size<2||!options.has(assay))throw stale()
+  }
+  for(const group of groups)group.rows=group.rows.filter(row=>{
+    const selected=choices[group.resultKeys[row.id]]
+    return !selected||selected===group.assayId
+  })
   const ids=new Set<string>()
   for (const group of groups) {
     const sample=kind==='SOIL'?snapshot.soilSamples?.find(item=>item.id===group.sampleId):undefined
@@ -60,7 +101,7 @@ export async function requireCurrentBench(db:Prisma.TransactionClient,lab:string
       const matches=rows?.filter(item=>item.id===row.id)??[]
       const [actual]=matches
       if (matches.length!==1 || actual.parameter!==row.parameter || actual.unit!==row.unit || actual.method!==row.method ||
-        actual.group!==row.group ||
+        actual.group!==row.group || (actual.reference??'')!==row.reference ||
         (row.parameterKey&&(actual.parameterKey!==row.parameterKey||actual.origin!==row.origin||
          actual.sourceId!==row.sourceId||actual.disposition!==row.disposition||actual.reference!==row.reference)) ||
         (kind==='SOIL'?sample?.results[row.id]!==row.result:

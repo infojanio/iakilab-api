@@ -1,5 +1,5 @@
 import { DocumentArchiveStatus } from '../components/DocumentArchiveStatus'
-import { benchService } from '../services/bench'
+import { benchService,type Projection } from '../services/bench'
 import { ordersService } from '../services/service-orders'
 import {useEffect,useRef,useState} from 'react'
 import {Link,useLocation,useParams,useSearchParams} from 'react-router-dom'
@@ -103,13 +103,15 @@ const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=
   return()=>{active=false}
  },[soilSource,user?.laboratoryId,reload])
  const reportMethodSource=!demo&&report?.status!=='ASSINADO'?orderSource:undefined
+ const [pendingSheets,setPendingSheets]=useState<Projection[]>([])
  const [methodStale,setMethodStale]=useState(false)
  useEffect(()=>{
-  setMethodStale(false)
+  setMethodStale(false);setPendingSheets([])
   if(!reportMethodSource)return
   let active=true
   benchService(user?.laboratoryId).projection(reportMethodSource.orderId,reportMethodSource.sampleIds).then(rows=>{
    const pins=reportMethodSource.assays??{}
+   if(active)setPendingSheets(rows.filter(row=>!row.approved||pins[row.assayId]?.revision!==row.revision))
    if(active)setMethodStale(rows.length!==Object.keys(pins).length||rows.some(row=>
     !row.approved||pins[row.assayId]?.revision!==row.revision))
   }).catch(()=>{})
@@ -145,6 +147,11 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
   </ul>}
   {report.draftData?.receiptRemarks&&<p style={{whiteSpace:'pre-wrap'}}>Ressalvas de recebimento: {report.draftData.receiptRemarks}</p>}
   {soilApprovalPending&&<p role="status">Aplique ao rascunho as fichas de solo aprovadas para enviar à revisão.</p>}
+  {reportMethodSource&&pendingSheets.map(row=><p key={row.assayId}>
+   <Link to={base+'/service-orders/'+reportMethodSource.orderId+'/calculations?'+new URLSearchParams({matriz:report.reportKind??'WATER',amostra:row.sampleId})}>
+    Abrir bancada · {row.sampleIdentification} · {row.methodName} v{row.methodVersion}
+   </Link> · {row.approved?'Reaplicar ao rascunho':'Aguardando aprovação · '+row.pendingParameters?.join(', ')}
+  </p>)}
   {soilStale&&<p role="alert">Uma análise foi revisada. Aplique as fichas atuais e confira o laudo novamente antes da validação ou emissão.</p>}
   {soilSource&&soilFreshness==='unavailable'&&<p role="status">Não foi possível consultar a versão atual das fichas.</p>}
   {report.status==='RASCUNHO'&&benchPending&&!soilApprovalPending&&<p role="status">Há resultados de bancada pendentes. Após registrá-los, atualize os dados da origem na edição do rascunho.</p>}
