@@ -24,6 +24,12 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
   return options.length===1?options[0]:undefined
  }
  const overlaps=overlapLabels(draft?.items.map(item=>({method:source(item),parameterKeys:item.parameters.map(p=>p.key)}))??[])
+ const incomplete=(draft?.items??[]).flatMap(item=>{
+  const m=source(item)
+  if(!m)return item.required?[item.name]:[]
+  if(!m.definition.reportPanel)return []
+  return outputs(m).filter(f=>(!item.parameters.length||item.parameters.some(p=>p.key===f.key))&&!f.method?.trim()).map(f=>f.label)
+ })
  return <>
   <p>O pacote define o serviço e a Referência / VMP. Cada edição cria uma versão e mantém as fichas anteriores.</p>
   {packages.map(({id,definition:d,version})=><article className="bench-method-card" key={id}>
@@ -31,7 +37,7 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
    <p>{d.items.reduce((n,item)=>n+item.parameters.length,0)} parâmetros · {d.items.some(item=>item.required&&!eligibleVersions(item,methods).length)?'Sem método vinculado':d.items.some(item=>item.parameters.some(p=>!p.reference||p.reference==='Critério ainda não confirmado'))?'Referência pendente':'Pronto para usar na OS'}</p>
    <details><summary>Ver composição</summary>
    {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
-   {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
+   {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
    </div>)}</details></div>
    {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d,previousId:id})}>Nova versão</button>}
   </article>)}
@@ -46,7 +52,7 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
     const definition={...draft,items:draft.items.map(item=>{
      const method=source(item)
      if(!method)return item
-     return {...item,methodId:method.id,parameters:item.parameters.length?item.parameters:compose(outputs(method))}
+     return {...item,methodId:method.id,parameters:(item.parameters.length?item.parameters:compose(outputs(method))).map(p=>({...p,analyticalMethod:outputs(method).find(f=>f.key===p.key)?.method||undefined}))}
     })}
     if(await send({action:'publish-package',definition,previousId:editor.previousId}))edit(undefined)
    }}>
@@ -79,7 +85,8 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
     <button type="button" className="button" disabled={draft.items.length>=24} onClick={()=>update({items:[...draft.items,packageItem('')]})}>Adicionar ensaio</button>
     {!!overlaps.length&&<p role="status">Parâmetros em mais de uma ficha · {overlaps.join(', ')}. Confira as origens ao preparar o laudo.</p>}
     {error&&<p role="alert">{error}</p>}
-    <button className="button primary" disabled={busy||!draft.items.length||draft.items.some(item=>item.familyId&&(!source(item)||!eligibleVersions(item,methods).length))}>Aprovar composição e referências</button>
+    {!!incomplete.length&&<p role="alert">Sem método analítico explícito · {incomplete.join(', ')}. Configure uma versão em Métodos do laboratório.</p>}
+    <button className="button primary" disabled={busy||!!incomplete.length||!draft.items.length||draft.items.some(item=>item.familyId&&(!source(item)||!eligibleVersions(item,methods).length))}>Aprovar composição e referências</button>
    </form>
   </Modal>}
  </>
@@ -163,7 +170,7 @@ function ConfirmPackage({pack,methods,busy,target,catalog,assign}:{
     </select></label>}
    {selected&&method&&item.parameters.map(p=><label className="order-row-actions" key={p.key}>
     <input type="checkbox" checked={parameterKeys.includes(p.key)} disabled={p.required} onChange={()=>toggle(i+p.key)}/>
-    {[p.reportGroup,outputs(method).find(f=>f.key===p.key)?.label,p.unit,outputs(method).find(f=>f.key===p.key)?.method,p.required?'Obrigatório':'Opcional',p.auxiliary?'Entrada auxiliar':p.reference].filter(Boolean).join(' · ')}
+    {[p.reportGroup,outputs(method).find(f=>f.key===p.key)?.label,p.unit,p.analyticalMethod||outputs(method).find(f=>f.key===p.key)?.method||'Sem método analítico explícito',p.required?'Obrigatório':'Opcional',p.auxiliary?'Entrada auxiliar':p.reference].filter(Boolean).join(' · ')}
    </label>)}
   </fieldset>)}
   {!!overlaps.length&&<p role="status">Parâmetros em mais de uma ficha · {overlaps.join(', ')}. Confira as origens no laudo.</p>}

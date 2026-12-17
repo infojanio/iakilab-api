@@ -45,7 +45,10 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
         const key=definition.kind==='SOIL'?'soil-'+soilIds[Number(row.key.slice(5))]:row.key
         const field=definition.kind==='DIRECT'?definition.parameters.find(f=>f.key===input):undefined
         const qualifier=!item?.methodId||field?.expression==='NUMERIC'||field?.expression==='LIMIT'?'':field?.expression??''
-        const technique=item?.methodId?field?.method?.trim().toLowerCase():undefined
+        // A procedure identifies the source of a result, not a new analyte.
+        // Keep the previous signature only for already stored package definitions.
+        const explicit=item?.parameters.some(p=>p.key===input&&p.analyticalMethod)
+        const technique=item?.methodId&&!explicit?field?.method?.trim().toLowerCase():undefined
         const signature=technique||qualifier?':'+createHash('sha256').update(JSON.stringify([technique,qualifier])).digest('hex').slice(0,24):''
         resultKeys[id]=assay.sampleId+':'+key+':'+row.unit+signature
         const criteria=!pack&&row.group==='SOIL'?'':row.reference

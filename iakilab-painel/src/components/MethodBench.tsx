@@ -1,3 +1,4 @@
+import {analyticalLabel,compatibleProcedure} from '../services/analytical'
 import { PackagePlanning } from './BenchPackages'
 import {
   useEffect,
@@ -1003,6 +1004,7 @@ export function MethodBench({
                     selectedMethod.id,
                     columns.map(({ assay }) => assay.id),
                   ])}
+                  alternatives={approvedMethods}
                   method={selectedMethod}
                   orderNumber={view.order?.number ?? ''}
                   columns={columns}
@@ -1277,7 +1279,7 @@ function ParameterSelection({
 type Send = (body: object, refresh?: boolean) => Promise<unknown>
 
 function BenchSheet({
-  method,
+  alternatives,method,
   orderNumber,
   columns,
   busy,
@@ -1293,6 +1295,7 @@ function BenchSheet({
   onReview,
   sources,
 }: {
+  alternatives:Method[]
   method: Method
   orderNumber: string
   columns: { assay: Assay; sample: BenchSample }[]
@@ -1666,6 +1669,7 @@ function BenchSheet({
                   <tr key={field.key}>
                     <th scope="row">
                       {field.label}
+                      {field.method&&<small className="cell-sub">{field.method} · v{method.version}</small>}
                       {field.unit ? ' · ' + field.unit : ''}
                       {field.alternativeUnit && (
                         <small className="cell-sub">
@@ -1680,6 +1684,8 @@ function BenchSheet({
                       const { readings } = current(assay)
                       if (!applicable(assay, field.key))
                         return <td key={assay.id}>Fora da seleção</td>
+                      const plannedCode=assay.package?.definition.items.find(i=>i.methodId===assay.methodId)?.parameters.find(p=>p.key===field.key)?.analyticalMethod
+                      const options=plannedCode?alternatives.filter(m=>m.id!==method.id&&outputs(m).some(f=>f.method&&compatibleProcedure(field,f))):[]
                       const detail: BenchResultDetail = readings.details?.[
                         field.key
                       ] ?? {
@@ -1788,6 +1794,17 @@ function BenchSheet({
                                   }
                                 />
                               </label>
+                              {plannedCode?<><label className="field">Método analítico executado
+                               <select disabled={!editable||busy} value={detail.executedMethodId??''} onChange={e=>{
+                                const alternate=options.find(v=>v.id===e.target.value)
+                                changeDetail({method:alternate?outputs(alternate).find(f=>f.key===field.key)!.method!:plannedCode,executedMethodId:alternate?.id,changeReason:undefined})
+                               }}>
+                                <option value="">{plannedCode} · v{method.version} · planejado</option>
+                                {detail.executedMethodId&&!options.some(m=>m.id===detail.executedMethodId)&&<option value={detail.executedMethodId} disabled>{detail.method} · histórico</option>}
+                                {options.map(m=><option value={m.id} key={m.id}>{analyticalLabel(m,field.key)}</option>)}
+                               </select></label>
+                               {detail.executedMethodId&&<label className="field">Motivo da alteração<input disabled={!editable||busy} maxLength={500} required value={detail.changeReason??''} onChange={e=>changeDetail({changeReason:e.target.value})}/></label>}
+                              </>:<> {!field.method&&<small>Origem histórica sem método analítico explícito</small>}
                               <label className="field">
                                 Método executado
                                 <input
@@ -1799,6 +1816,7 @@ function BenchSheet({
                                   }
                                 />
                               </label>
+                              </>}
                               {method.definition.reportPanel ===
                               'SOIL_PRIMARY' ? (
                                 <label className="field">

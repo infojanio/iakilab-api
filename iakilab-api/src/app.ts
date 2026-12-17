@@ -1,3 +1,4 @@
+import {MissingProcedure} from './use-cases/bench/analytical.js'
 import { backupRoutes } from './http/controllers/backups/routes.js'
 import type { PlatformBackupUseCase } from './use-cases/backups/platform-backup.js'
 import { inventoryRoutes } from './http/controllers/inventory/routes.js'
@@ -96,6 +97,7 @@ export async function buildApp(
         message: 'Revise os campos enviados.',
       })
     if (e instanceof DispatchBlocked) return reply.status(e.status).send({ code: e.code, message: e.reasons.join(' '), reasons: e.reasons })
+    if (e instanceof MissingProcedure) return reply.status(e.status).send({code:e.code,message:'Vincule um método analítico aprovado para '+e.parameter+'.'})
     if (e instanceof AppError) return reply.status(e.status).send({ code: e.code, message: e.code })
     const statusCode =
       e instanceof Error && 'statusCode' in e && typeof e.statusCode === 'number'

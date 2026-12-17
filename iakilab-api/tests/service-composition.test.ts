@@ -45,6 +45,8 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
  const directory=process.env.IAKI_SERVICE_PREVIEWS
  async function approved(id:string,previousId?:string){
   const definition=template(id)
+  const codes:Record<string,string>={nitrate:'SMEWW 4500 NO₃⁻ D',ecoli:'SMEWW 9221 F',apparentColor:'SMEWW 2120 E',soilOil:'EPA 9071B'}
+  if(definition.kind==='DIRECT')for(const f of definition.parameters)f.method=id==='microbiology'?'POP alternativo':codes[f.key]??'POP fictício '+f.key
   const method=await send({action:'create',definition,previousId,reason:'Homologação local'}) as BenchMethod
   const cells=Object.fromEntries(definition.kind==='DIRECT'?definition.parameters.map(f=>[f.key,f.expression==='VISUAL'?'Visualmente ausente':f.expression==='PRESENCE'?'Ausente':'1']):
    ['2','1','0,1','0','3','0,2'].map((v,i)=>['soil'+i,v]))
@@ -61,7 +63,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
    }))}
  }
  async function publish(name:string,items:ReturnType<typeof item>[],matrix='WATER',previousId?:string){
-  const definition={matrix,name,items,purpose:'Teste',source:'Fonte '+name,origin:'Teste'}
+  const definition={matrix,name,items,purpose:'Teste',source:pilots.find(p=>p.name===name)?.source??'Fonte '+name,origin:'Teste'}
   const pack=await send({action:'publish-package',definition,previousId}) as BenchPackage
   return {packageId:pack.id,choices:items.map(i=>({methodId:i.methodId,parameterKeys:i.parameters.map(p=>p.key)}))}
  }
@@ -77,7 +79,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   const assay=await db.benchAssay.findFirstOrThrow({where:{...where,methodId,sampleId},include:{method:true}})
   const definition=definitionSchema.parse(assay.method.definition)
   const details=definition.kind==='DIRECT'?Object.fromEntries(definition.parameters.filter(f=>f.key in cells)
-   .map(f=>[f.key,{method:'Teste',unit:f.unit,origin:'BENCH',date,reason:cells[f.key]==='Não realizado'?'Fora do contrato':undefined}])):undefined
+   .map(f=>[f.key,{method:f.method,unit:f.unit,origin:'BENCH',date,reason:cells[f.key]==='Não realizado'?'Fora do contrato':undefined}])):undefined
   const readings={cells,date,notes:'',details,soilSource}
   const result=await send({action:'save',orderId,rows:[{assayId:assay.id,sampleId,revision:0,readings}]})
   expect(result).toMatchObject({saved:true})
@@ -88,6 +90,21 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   await db.laboratory.create({data:{id:laboratoryId,name:'Teste',slug:laboratoryId}})
   const water=await approved('well')
   const micro=await approved('microbiology')
+  // Replacing an analytical procedure requires an approved, compatible local version and reason.
+  const changePlan=await publish('Revisão de procedimento',[item(water,['ecoli'])])
+  const changeOrder=await order('troca','Água',['R-1'])
+  const changeSample=changeOrder.samples[0].id
+  await send({action:'assign-package',...changePlan,orderId:changeOrder.orderId,sampleId:changeSample})
+  const changeAssay=await db.benchAssay.findFirstOrThrow({where:{...where,sampleId:changeSample}})
+  function saveChange(changeReason:string){
+   const detail={date,unit:'100 mL',method:'POP alternativo',origin:'BENCH',executedMethodId:micro.method.id,changeReason}
+   return send({action:'save',orderId:changeOrder.orderId,rows:[{sampleId:changeSample,assayId:changeAssay.id,revision:0,
+    readings:{date,notes:'',cells:{ecoli:'Ausente'},details:{ecoli:detail}}}]})
+  }
+  await expect(saveChange('')).resolves.toMatchObject({saved:false})
+  await expect(saveChange('Alteração documentada')).resolves.toMatchObject({saved:true})
+  for(const [i,decision] of ['submit','approve'].entries())await send({action:'review',assayId:changeAssay.id,orderId:changeOrder.orderId,revision:i+1,decision})
+  expect((await benchProjection(db,laboratoryId,changeOrder.orderId,[changeSample]))[0].rows[0].method).toBe('POP alternativo')
   const basic=[item(water,['ph','turbidity'])]
   const extended=[item(water,['ph','totalIron','ecoli']),item(micro,['ecoli'])]
   const packages=[await publish('Básico',basic),await publish('Ampliado',extended)]
@@ -116,6 +133,11 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
    for(const group of groups){
     expect(group.approved).toBe(true)
     expect(group.rows).toHaveLength(keys.length)
+    if(index===2){
+     expect(group.rows.map(r=>r.method)).toEqual(['SMEWW 4500 NO₃⁻ D','SMEWW 9221 F'])
+     expect(group.rows[0].reference).toContain('CONAMA 396')
+    }
+    if(index===0)expect(new Set(group.rows.map(r=>r.method)).size).toBe(4)
     if(kind==='WATER')expect(group.rows.map(r=>r.parameterKey)).toEqual(keys)
    }
    const assays=Object.fromEntries(groups.map(g=>[g.assayId,{sampleId:g.sampleId,methodId:g.methodId,methodVersion:g.methodVersion,revision:g.revision}]))

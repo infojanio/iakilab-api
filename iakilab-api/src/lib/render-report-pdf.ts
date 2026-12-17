@@ -211,7 +211,7 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
       const detailed=[...definitions.values()].some(row=>value(row.reference)||value(row.method))
       if(detailed){
         table(
-          ['Parâmetro','Unidade',...group.map((_,i)=>'Amostra '+(first+i+1)),'Método','Referência / Valor orientador'],
+          ['Parâmetro','Unidade',...group.map((_,i)=>'Amostra '+(first+i+1)),'Método analítico','Referência / Valor orientador'],
           [0.21,0.11,...group.map(()=>0.30/group.length),0.16,0.22],
           [...definitions].map(([id,row])=>[
             shown(row.parameter,id),shown(row.unit,'—'),
@@ -283,7 +283,7 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
         return
       }
       table(
-        ['Parâmetro', 'Resultado', 'Data do ensaio', 'Unidade', 'Referência / VMP', 'Método'],
+        ['Parâmetro', 'Resultado', 'Data do ensaio', 'Unidade', 'Referência / VMP', 'Método analítico'],
         [0.22, 0.13, 0.13, 0.12, 0.18, 0.22],
         rows.map((row) => [
           shown(row.parameter),

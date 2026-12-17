@@ -1,3 +1,6 @@
+import { ProcedurePicker } from './ProcedurePicker'
+import { analyticalLabel, compatibleProcedure, form } from '../services/analytical'
+import type { BenchField } from '../services/bench'
 import { useState } from 'react'
 import { pilots } from '../services/pilots'
 import {
@@ -14,6 +17,7 @@ type Row = {
   group: string
   key: string
   method?: string
+  format?: string
   excluded?: boolean
   optional?: boolean
   operator?: string
@@ -53,7 +57,9 @@ export function GuidedPackage({
   error,
   send,
   packages,
+  configure,
 }: {
+  configure: (field: BenchField, code: string, existing?: Method) => void
   packages: BenchView['packages']
   matrix: PackageDefinition['matrix']
   lab: string
@@ -71,13 +77,50 @@ export function GuidedPackage({
   const change = (row: Row, changes: Partial<Row>) =>
     patch({ rows: d.rows.map((r) => (r === row ? { ...r, ...changes } : r)) })
   const fields = templates.flatMap((t) => t.serviceFields ?? t.fields)
-  const options = (key: string) => methods.filter((m) => outputs(m).some((f) => f.key === key))
-  const available = (key: string) => options(key).filter((m) => m.stage === 'APPROVED')
-  const method = (r: Row) => available(r.key).find((m) => m.id === r.method)
-  const field = (r: Row) => outputsFor(r).find((f) => f.key === r.key)
-  function outputsFor(r: Row) {
+  const signature = (f: BenchField) => JSON.stringify([f.unit, f.expression, f.volume])
+  function formats(key: string) {
+    const base = fields.find((f) => f.key === key)
+    const list = [...fields, ...methods.filter((m) => m.stage !== 'ARCHIVED').flatMap(outputs)].filter(
+      (f) =>
+        f.key === key &&
+        (!base ||
+          (base.group === 'BACTERIOLOGICAL' &&
+            f.group === 'BACTERIOLOGICAL' &&
+            ['PRESENCE', 'NMP', 'UFC'].includes(f.expression ?? '')) ||
+          (base.expression === 'LIMIT' && f.expression === 'NUMERIC' && base.unit === f.unit) ||
+          compatibleProcedure(base, f)),
+    )
+    return list.filter((f, i) => list.findIndex((t) => signature(t) === signature(f)) === i)
+  }
+  const target = (r: Row) => formats(r.key).find((f) => !r.format || signature(f) === r.format)
+  function options(r: Row) {
+    const expected = target(r)
+    return methods.filter((m) => expected && outputs(m).some((f) => compatibleProcedure(expected, f)))
+  }
+  const available = (r: Row) =>
+    options(r).filter(
+      (m) =>
+        m.stage === 'APPROVED' &&
+        (m.definition.kind === 'SOIL' ||
+          !!outputs(m)
+            .find((f) => f.key === r.key)
+            ?.method?.trim()),
+    )
+  const method = (r: Row) => available(r).find((m) => m.id === r.method)
+  const field = (r: Row) => {
     const m = method(r)
-    return m ? outputs(m) : fields
+    return m ? outputs(m).find((f) => f.key === r.key) : target(r)
+  }
+  const reset = { operator: undefined, criterion: undefined, lower: undefined, upper: undefined }
+  function resume() {
+    const loaded = JSON.parse(saved!) as Draft
+    set({
+      ...loaded,
+      rows: loaded.rows.map((r) => {
+        const list = available(r)
+        return !r.method && list.length === 1 ? { ...r, method: list[0].id } : r
+      }),
+    })
   }
   const selected = d.rows.filter((r) => !r.excluded)
   const covered = selected.filter(method).length
@@ -99,13 +142,17 @@ export function GuidedPackage({
       source: '',
       context: '',
       rows: rows.map((r) => {
-        const list = available(r.key)
+        const list = available(r)
         return { ...r, method: list.length === 1 ? list[0].id : undefined }
       }),
     })
   }
   function add(key: string) {
-    if (key) patch({ rows: [...d.rows, { group: 'Adicionais', key }] })
+    if (key) {
+      const row = { group: 'Adicionais', key }
+      const list = available(row)
+      patch({ rows: [...d.rows, { ...row, method: list.length === 1 ? list[0].id : undefined }] })
+    }
   }
   function rule(r: Row) {
     const operator = r.operator
@@ -168,6 +215,7 @@ export function GuidedPackage({
     }
     item.parameters.push({
       ...compose([f])[0],
+      analyticalMethod: f.method?.trim() || undefined,
       required: !r.optional,
       reportGroup: r.group,
       reference: criterion(r),
@@ -186,6 +234,7 @@ export function GuidedPackage({
     !d.purpose.trim() ||
     !d.origin.trim() ||
     source.length > 160 ||
+    items.length > 24 ||
     !items.some((i) => i.required)
   function close() {
     if (!busy) set(undefined)
@@ -206,7 +255,7 @@ export function GuidedPackage({
           Montar do zero
         </button>
         {saved && (
-          <button className="button" onClick={() => set(JSON.parse(saved))}>
+          <button className="button" onClick={() => resume()}>
             Continuar rascunho local
           </button>
         )}
@@ -266,6 +315,16 @@ export function GuidedPackage({
                       Fonte citada · {model?.source || 'Serviço próprio'}. Confira a redação, a unidade e
                       o item antes de confirmar. Condições e séries exigem revisão técnica.
                     </p>
+                    {model && model !== pilots[6] && (
+                      <button
+                        className="button small"
+                        onClick={() =>
+                          patch({ source: model.source, rows: d.rows.map((r) => ({ ...r, ...reset })) })
+                        }
+                      >
+                        Usar fonte citada e revisar critérios
+                      </button>
+                    )}
                     <div className="form-grid">
                       {!!profiles.length && (
                         <label className="field">
@@ -324,14 +383,14 @@ export function GuidedPackage({
                           >
                             Alternar grupo
                           </button>
+                          <p>Parâmetro · Unidade e expressão · Método analítico · Situação</p>
                           <select
                             aria-label={'Vincular grupo ' + group}
                             value=""
                             onChange={(e) =>
                               patch({
                                 rows: d.rows.map((r) =>
-                                  r.group === group &&
-                                  available(r.key).some((m) => m.id === e.target.value)
+                                  r.group === group && available(r).some((m) => m.id === e.target.value)
                                     ? {
                                         ...r,
                                         method: e.target.value,
@@ -347,7 +406,7 @@ export function GuidedPackage({
                           >
                             <option value="">Aplicar aos compatíveis</option>
                             {methods
-                              .filter((m) => m.stage === 'APPROVED')
+                              .filter((m) => rows.some((r) => available(r).includes(m)))
                               .map((m) => (
                                 <option key={m.id} value={m.id}>
                                   {describe(m)}
@@ -359,7 +418,7 @@ export function GuidedPackage({
                       {rows.map((r, i) => {
                         const m = method(r),
                           f = field(r),
-                          list = options(r.key)
+                          list = options(r)
                         return (
                           <div className="guided-row" key={r.key}>
                             <label>
@@ -370,13 +429,23 @@ export function GuidedPackage({
                                   onChange={() => change(r, { excluded: !r.excluded })}
                                 />
                               )}{' '}
-                              {f?.label ?? 'Cloro residual · confirmar fração'} {f?.unit}
+                              {f?.label ??
+                                (r.key === 'chlorine' ? 'Cloro residual · confirmar fração' : r.key)}
+                              {f && <small>{form(f)}</small>}
                             </label>
                             {r.key === 'chlorine' ? (
                               <select
                                 aria-label="Fração de cloro"
                                 value=""
-                                onChange={(e) => change(r, { key: e.target.value })}
+                                onChange={(e) => {
+                                  const key = e.target.value
+                                  const list = available({ ...r, key })
+                                  change(r, {
+                                    key,
+                                    ...reset,
+                                    method: list.length === 1 ? list[0].id : undefined,
+                                  })
+                                }}
                               >
                                 <option disabled value="">
                                   Confirmar fração
@@ -386,32 +455,36 @@ export function GuidedPackage({
                               </select>
                             ) : d.step === 2 ? (
                               <>
-                                <select
-                                  aria-label={'Método ' + r.key}
-                                  value={m?.id ?? ''}
-                                  onChange={(e) =>
-                                    change(r, {
-                                      method: e.target.value,
-                                      operator: undefined,
-                                      criterion: undefined,
-                                      lower: undefined,
-                                      upper: undefined,
-                                    })
-                                  }
-                                >
-                                  <option value="">
-                                    {list.some((v) => v.stage === 'REVIEW')
-                                      ? 'Aguardando aprovação'
-                                      : list.some((v) => v.stage === 'DRAFT')
-                                        ? 'Método em rascunho'
-                                        : 'Sem método vinculado'}
-                                  </option>
-                                  {available(r.key).map((v) => (
-                                    <option key={v.id} value={v.id}>
-                                      {describe(v)}
-                                    </option>
-                                  ))}
-                                </select>
+                                {formats(r.key).length > 1 && (
+                                  <select
+                                    aria-label={'Forma de resultado ' + r.key}
+                                    value={r.format ?? ''}
+                                    onChange={(e) =>
+                                      change(r, { ...reset, format: e.target.value, method: undefined })
+                                    }
+                                  >
+                                    {formats(r.key).map((v, i) => (
+                                      <option key={signature(v)} value={i ? signature(v) : ''}>
+                                        {form(v)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                                {f ? (
+                                  <ProcedurePicker
+                                    field={f}
+                                    approved={available(r)}
+                                    selected={m}
+                                    others={list}
+                                    pick={(id) => change(r, { ...reset, method: id })}
+                                    configure={(code, existing) => {
+                                      persist()
+                                      configure(f, code, existing)
+                                    }}
+                                  />
+                                ) : (
+                                  <span>Forma indisponível · selecione novamente</span>
+                                )}
                                 <label>
                                   <input
                                     type="checkbox"
@@ -437,7 +510,7 @@ export function GuidedPackage({
                               </>
                             ) : (
                               <>
-                                <span>{m ? describe(m) : 'Sem método vinculado'}</span>
+                                <span>{m ? analyticalLabel(m, r.key) : 'Sem método vinculado'}</span>
                                 <select
                                   aria-label={'Critério ' + r.key}
                                   value={r.operator ?? pending}
@@ -519,11 +592,20 @@ export function GuidedPackage({
                     </select>
                   </label>
                 )}
+                {items.length > 24 && (
+                  <p role="alert">
+                    O pacote aceita até 24 fichas. Agrupe procedimentos em versões multiparâmetro.
+                  </p>
+                )}
                 {conflict && <p>Escolha uma única versão de cada família.</p>}
                 {covered !== selected.length && (
                   <p>
-                    Salve o rascunho e abra Métodos do laboratório para configurar ou aprovar as versões
-                    pendentes.
+                    Pendentes ·{' '}
+                    {selected
+                      .filter((r) => !method(r))
+                      .map((r) => field(r)?.label ?? r.key)
+                      .join(', ')}
+                    . Abra a busca para configurar ou aprovar uma versão.
                   </p>
                 )}
                 {!items.some((i) => i.required) && <p>Inclua pelo menos um parâmetro obrigatório.</p>}

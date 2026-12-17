@@ -1,3 +1,4 @@
+import {procedure} from '../../use-cases/bench/analytical.js'
 import { assess } from '../../use-cases/bench/criteria.js'
 import { requiredInputs } from '../../use-cases/bench/soil-planning.js'
 import { isPrimary, packageSchema } from '../../use-cases/bench/packages.js'
@@ -118,6 +119,8 @@ export class PrismaBenchRepository implements BenchRepository {
     const sourceIds=rows.flatMap(row=>row.readings.soilSource?[row.readings.soilSource.assayId]:[])
     const origins=sourceIds.length?await db.benchAssay.findMany({where:{laboratoryId,id:{in:sourceIds},sample:{serviceOrderId:orderId}},
       include:{method:true,records:latest}}):[]
+    const alternatives=rows.flatMap(r=>Object.values(r.readings.details??{}).flatMap(d=>d.executedMethodId?[d.executedMethodId]:[]))
+    const executed=alternatives.length?await db.benchMethod.findMany({where:{laboratoryId,id:{in:alternatives},stage:'APPROVED'}}):[]
     const outcomes=rows.map(row=>{
       const assay=assays.find(item=>item.id===row.assayId)!
       if (assay.sampleId!==row.sampleId) throw missing()
@@ -147,6 +150,20 @@ export class PrismaBenchRepository implements BenchRepository {
         calculation.results.sort((a,b)=>position(a.inputKey??a.key)-position(b.inputKey??b.key))
         for(const row of calculation.results){
           const parameter=item.parameters.find(p=>p.key===row.key&&p.unit===row.unit)
+          const planned=item.parameters.find(p=>p.key===(row.inputKey??row.key))
+          const detail=readings.details?.[row.inputKey??row.key]
+          if(planned?.analyticalMethod){
+            let code:string|undefined=planned.analyticalMethod
+            if(detail?.executedMethodId){
+              const alternate=executed.find(m=>m.id===detail.executedMethodId)
+              const d=alternate&&definitionSchema.parse(alternate.definition)
+              code=d&&matrix(d)===pack.matrix&&detail.changeReason&&alternate?.id!==assay.methodId?procedure(d,planned):undefined
+              if(code)calculation.alerts.push(row.label+' · '+planned.analyticalMethod+' → '+code+' · v'+alternate!.version+' · '+detail.changeReason)
+            }
+            if(!code||detail?.method&&code!==detail.method)
+              calculation.errors[planned.key]='Confira o método aprovado, a versão e o motivo da alteração.'
+            row.method=code
+          }
           const vmp=parameter?.reference
           const evaluation=parameter?.criterion?assess(parameter.criterion,row.display):undefined
           if(evaluation)calculation.alerts.push(row.label+' · '+evaluation)

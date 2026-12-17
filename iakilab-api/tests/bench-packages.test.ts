@@ -71,6 +71,7 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
     if(definition.kind!=='DIRECT')throw Error('Painel esperado')
     definition.name=id==='well'?'Método compartilhado':definition.name
     definition.reference='Procedimento '+i
+    for(const p of definition.parameters)p.method=definition.reference
     if(i&&id==='well')definition.parameters.find(p=>p.key==='conductivity')!.unit='mS/cm'
     const cells=Object.fromEntries(definition.parameters.map((p,j)=>[p.key,p.expression==='VISUAL'?'Visualmente ausente':p.expression==='PRESENCE'?'Ausente':j===1?'< 0,01':'0']))
     const readings={cells,date,notes:'',details:Object.fromEntries(definition.parameters.map(p=>[p.key,{method:definition.reference,unit:p.unit,date,origin:'BENCH'}]))}
@@ -97,10 +98,14 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
    expect(list.filter(m=>definitionSchema.parse(m.definition).name==='Método compartilhado')).toHaveLength(1)
    expect(list.every(m=>m.laboratoryId===lab)).toBe(true)
    const definition={matrix:'WATER',name:water.type,origin:water.type,purpose:'Teste',source:'Fonte '+i,items:methods.map(m=>m.item)}
+   const forged=structuredClone(definition)
+   Object.assign(forged.items[0].parameters[0],{analyticalMethod:'Código forjado'})
+   await expect(send({action:'publish-package',definition:forged})).rejects.toMatchObject({code:'BENCH_PROCEDURE_REQUIRED'})
    const pending={name:'Pendente',parameters:[],required:true}
-   const old=await send({action:'publish-package',definition:{...definition,items:[...definition.items,pending]}}) as BenchPackage
+   await expect(send({action:'publish-package',definition:{...definition,items:[...definition.items,pending]}})).rejects.toMatchObject({code:'BENCH_PROCEDURE_REQUIRED'})
+   const old=await send({action:'publish-package',definition:{...definition,items:[...definition.items,{...pending,required:false}]}}) as BenchPackage
    const command={action:'assign-package',orderId,sampleId,choices:methods.map(m=>m.choice),packageId:old.id}
-   await expect(send(command)).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
+   await expect(send({...command,choices:[primary.choice]})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
    expect(await db.benchAssay.count({where:{sampleId}})).toBe(0)
    const pack=await send({action:'publish-package',previousId:old.id,definition}) as BenchPackage
    command.packageId=pack.id
@@ -117,6 +122,15 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
    for(const assay of assays){
     const {method,definition,readings}=methods.find(m=>m.method.id===assay.methodId)!
     const row={sampleId,assayId:assay.id,revision:0,readings}
+    const changed=structuredClone(row)
+    const detail=Object.values(changed.readings.details)[0]
+    detail.method='Código forjado'
+    await expect(send({action:'save',orderId,rows:[changed]})).resolves.toMatchObject({saved:false})
+    if(i){
+     const foreign=await db.benchMethod.findFirstOrThrow({where:{laboratoryId:labs[0]}})
+     Object.assign(detail,{executedMethodId:foreign.id,changeReason:'Teste'})
+     await expect(send({action:'save',orderId,rows:[changed]})).resolves.toMatchObject({saved:false})
+    }
     await send({action:'save',orderId,rows:[row]})
     await send({action:'review',orderId,assayId:assay.id,revision:1,decision:'submit'})
     expect((await benchProjection(db,lab,orderId,[sampleId])).find(g=>g.assayId===assay.id)?.rows).toEqual([])

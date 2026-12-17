@@ -59,6 +59,18 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  function edit(definition:MethodDefinition,method?:Method) {
   clearError();setTestMethod(undefined);setDefinition(structuredClone(definition));setTarget(method);setReason(method?.stage==='DRAFT'?method.reason:'')
  }
+ function configure(field:BenchField,code:string,existing?:Method){
+  setTab(0)
+  if(existing?.stage==='REVIEW'){clearError();setReview(existing);return}
+  if(existing){edit(existing.definition,existing);return}
+  const template=templates.find(t=>t.definition.kind==='DIRECT'&&t.definition.reportPanel&&t.fields.some(f=>f.key===field.key))
+   ??templates.find(t=>t.definition.kind==='DIRECT'&&t.definition.reportPanel)
+  if(!template)return
+  const draft=methods.find(m=>m.stage==='DRAFT'&&m.definition.parameters?.some(f=>f.key===field.key&&f.method===code&&f.unit===field.unit&&f.expression===field.expression))
+  if(draft){edit(draft.definition,draft);return}
+  edit({...template.definition,name:(field.label+' · '+(code||'Procedimento local')).slice(0,120),
+   parameters:[{...field,method:code,required:true}],reference:matrix==='SOIL'&&field.key.startsWith('soil-')?template.definition.reference:code})
+ }
  function editField(index:number,patch:Partial<BenchField>) {
   if(definition?.parameters)setDefinition({...definition,parameters:definition.parameters.map((field,i)=>i===index?{...field,...patch}:field)})
  }
@@ -116,7 +128,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     {d.items.flatMap(item=>item.parameters.map(p=><p key={item.methodId+p.key}>{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label||p.key} · {p.unit} · {p.reference||'Critério ainda não confirmado'}</p>))}
    </details>)}
   </>}
-  {tab===2&&canManage&&lab&&<GuidedPackage {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
+  {tab===2&&canManage&&lab&&<GuidedPackage configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
   {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&<>
    <p>A biblioteca do IAkiLab cria uma cópia local em rascunho. Configure o procedimento e teste um caso conhecido antes da aprovação. Para organizar conjuntos, abra Pacotes de ensaios.</p>
@@ -192,7 +204,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
       onChange={e=>editField(index,{decimals:Number(e.target.value)})}/></label>
     </>}
     {definition.reportPanel&&<>
-     <label className="field">Método sugerido<input value={parameter.method??''} onChange={e=>editField(index,{method:e.target.value})}/></label>
+     <label className="field">Método analítico · código e edição ou revisão<input maxLength={120} value={parameter.method??''} onChange={e=>editField(index,{method:e.target.value})}/></label>
      <label className="field">Referência / VMP<input value={parameter.reference??''} onChange={e=>editField(index,{reference:e.target.value})}/></label>
      {definition.reportPanel==='TREATED_WATER'&&<label className="field">Grupo<select value={parameter.group??'PHYSICOCHEMICAL'} onChange={e=>editField(index,{group:e.target.value as BenchField['group']})}>
       <option value="PHYSICOCHEMICAL">Físico-químico</option><option value="BACTERIOLOGICAL">Bacteriológico</option>

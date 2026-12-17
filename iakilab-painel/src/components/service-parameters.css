@@ -17,3 +17,10 @@
 .guided-row :is(select,input:not([type=checkbox])),.guided-package fieldset>select{min-width:0;max-width:100%;border:1px solid #b9cfca;border-radius:6px;padding:.5rem;background:white;color:inherit}
 .guided-row label{display:flex;align-items:center;gap:.4rem}
 .guided-row input[type=checkbox]{width:1rem;height:1rem;flex:none;accent-color:var(--teal)}
+.procedure-picker{display:grid;gap:.4rem;grid-column:span 2;min-width:0}
+.procedure-picker summary{cursor:pointer;color:#075e59;font-weight:600;padding:.55rem;border:1px solid #b9cfca;border-radius:6px}
+.procedure-picker details[open]{display:grid;gap:.5rem;padding:.5rem;background:#f6fbfa}
+.procedure-picker details[open]>*{display:block;margin:.5rem 0;white-space:normal;text-align:left}
+.procedure-picker small,.guided-row label small{display:block;color:#416361}
+.procedure-picker input{width:100%}
+@media(max-width:700px){.procedure-picker{grid-column:1/-1}}

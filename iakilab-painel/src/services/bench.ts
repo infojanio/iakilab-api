@@ -11,7 +11,7 @@ export type Method = {
  _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
  evidence?:{calculation:Calculation;expected:Record<string,string>}
 }
-export type BenchResultDetail={method:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
+export type BenchResultDetail={method:string;executedMethodId?:string;changeReason?:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
 export type BenchReadings={cells:Record<string,string>;date:string;notes:string;details?:Record<string,BenchResultDetail>;soilSource?:{assayId:string;revision:number}}
 export type Calculation={
  original:BenchReadings;results:{key:string;label:string;unit:string;raw:string|null;display:string|null;reason?:string;method?:string;reference?:string;assayDate?:string;origin?:string;disposition?:string}[]
@@ -48,7 +48,7 @@ export function benchService(lab?:string) {
 }
 
 export type PackageItem={name:string;methodId?:string;familyId?:string;required:boolean;parameters:{
- reportGroup?:string;criterion?:{operator:string;item:string;lower?:string;upper?:string}
+ analyticalMethod?:string;reportGroup?:string;criterion?:{operator:string;item:string;lower?:string;upper?:string}
  key:string;unit:string;expression:string;required:boolean;reference:string;auxiliary?:boolean
 }[]}
 export type PackageDefinition={name:string;model?:string;context?:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;

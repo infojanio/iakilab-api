@@ -164,6 +164,7 @@ async function readResponse<T>(
         BENCH_KNOWN_CASE:'Os valores esperados precisam corresponder aos resultados do caso conhecido.',
         BENCH_SAMPLE_LINKED:'A amostra tem ensaios atribuídos e deve permanecer vinculada à OS.',
         BENCH_INPUT_MISSING:'Confira as entradas necessárias e selecione a revisão aprovada da ficha primária desta amostra.',
+        BENCH_PROCEDURE_REQUIRED:detail?.message || 'Vincule o método analítico aprovado.',
         BENCH_PACKAGE_INVALID:'Confira a vigência, a matriz, as versões e os itens obrigatórios do pacote.',
         BENCH_ASSIGNMENT:'Confira a matriz, o recebimento e a aprovação da versão do método.',
         REPORT_BENCH_CHANGED:'Aplique e confira as revisões aprovadas dos ensaios antes de prosseguir.',

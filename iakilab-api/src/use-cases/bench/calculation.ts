@@ -387,6 +387,8 @@ export const readingsSchema = z
         z
           .object({
             method: z.string().trim().max(120),
+            executedMethodId:z.uuid().optional(),
+            changeReason:z.string().trim().max(500).optional(),
             unit: z.string().trim().max(40),
             date: z.union([z.iso.date(), z.literal('')]),
             origin: z.enum(['INSTRUMENT', 'FIELD', 'WORKSHEET', 'BENCH']),

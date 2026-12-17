@@ -1,3 +1,4 @@
+import {procedure,MissingProcedure} from '../../use-cases/bench/analytical.js'
 import { benchFields } from '../../use-cases/bench/calculation.js'
 import { requiredInputs, primaryKeys } from '../../use-cases/bench/soil-planning.js'
 import { randomUUID } from 'node:crypto'
@@ -21,6 +22,7 @@ export function publishPackage(db: PrismaClient, laboratoryId: string, approvedB
     for (const item of definition.items) {
       if (!item.familyId) {
         if (item.parameters.length||item.methodId) throw invalid()
+        if(item.required)throw new MissingProcedure(item.name)
         continue
       }
       const eligible=candidates.filter(method=>{
@@ -29,6 +31,15 @@ export function publishPackage(db: PrismaClient, laboratoryId: string, approvedB
         return matrix(d)===definition.matrix&&compatible(item,d)
       })
       if(eligible.length!==1)throw invalid()
+      const approved=definitionSchema.parse(eligible[0].definition)
+      for(const p of item.parameters){
+        if(approved.kind==='DIRECT'&&approved.reportPanel){
+          const code=procedure(approved,p)
+          if(!code||p.analyticalMethod&&p.analyticalMethod!==code)
+            throw new MissingProcedure(approved.parameters.find(f=>f.key===p.key)?.label??p.key)
+          p.analyticalMethod=code
+        }else if(p.analyticalMethod)throw invalid()
+      }
       if(item.parameters.length)item.methodId=eligible[0].id
     }
     const familyId = previous ? previous.familyId : randomUUID()
@@ -67,6 +78,7 @@ export function assignPackage(db: PrismaClient, laboratoryId:string, assignedBy:
       const d=definitionSchema.parse(method.definition)
       const selected=choices.find(choice=>choice.methodId===method.id)!.parameterKeys
       const keys=item.parameters.filter(p=>selected.includes(p.key)).map(p=>p.key)
+      if(item.parameters.some(p=>p.analyticalMethod&&procedure(d,p)!==p.analyticalMethod))throw invalid()
       if(matrix(d)!==definition.matrix || (item.methodId&&item.methodId!==method.id) ||
          keys.length!==selected.length || (item.parameters.length&&!keys.length) ||
          item.parameters.some(p=>p.required&&!keys.includes(p.key)) || !compatible(item,d))throw invalid()
