@@ -1,3 +1,4 @@
+import {pilots} from '../../iakilab-painel/src/services/pilots'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { PrismaClient, type BenchMethod, type BenchPackage } from '@prisma/client'
@@ -18,9 +19,9 @@ function template(id:string){
  return definitionSchema.parse(library.find(t=>t.templateId===id))
 }
 it('expõe uma ficha ampla por finalidade e calcula apenas os indicadores selecionados',()=>{
- expect(library).toHaveLength(8)
+ expect(library).toHaveLength(9)
  library.forEach(d=>definitionSchema.parse(d))
- expect(serviceFields(template('well'))).toHaveLength(26)
+ expect(serviceFields(template('well'))).toHaveLength(45)
  expect(serviceFields(template('soilComplete'))).toHaveLength(37)
  const d=template('fertility')
  const batch=calculateBench(d,{cells:{soil0:'2',soil1:'1'},date,notes:''},['index9'])
@@ -45,7 +46,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
  async function approved(id:string,previousId?:string){
   const definition=template(id)
   const method=await send({action:'create',definition,previousId,reason:'Homologação local'}) as BenchMethod
-  const cells=Object.fromEntries(definition.kind==='DIRECT'?definition.parameters.map(f=>[f.key,f.expression==='PRESENCE'?'Ausente':'1']):
+  const cells=Object.fromEntries(definition.kind==='DIRECT'?definition.parameters.map(f=>[f.key,f.expression==='VISUAL'?'Visualmente ausente':f.expression==='PRESENCE'?'Ausente':'1']):
    ['2','1','0,1','0','3','0,2'].map((v,i)=>['soil'+i,v]))
   const readings={cells,date,notes:''}
   const expected=Object.fromEntries(calculateBench(definition,readings,[],true).results.map(r=>[r.key,r.display]))
@@ -76,7 +77,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   const assay=await db.benchAssay.findFirstOrThrow({where:{...where,methodId,sampleId},include:{method:true}})
   const definition=definitionSchema.parse(assay.method.definition)
   const details=definition.kind==='DIRECT'?Object.fromEntries(definition.parameters.filter(f=>f.key in cells)
-   .map(f=>[f.key,{method:'Teste',unit:f.unit,origin:'BENCH',date}])):undefined
+   .map(f=>[f.key,{method:'Teste',unit:f.unit,origin:'BENCH',date,reason:cells[f.key]==='Não realizado'?'Fora do contrato':undefined}])):undefined
   const readings={cells,date,notes:'',details,soilSource}
   const result=await send({action:'save',orderId,rows:[{assayId:assay.id,sampleId,revision:0,readings}]})
   expect(result).toMatchObject({saved:true})
@@ -91,6 +92,44 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   const extended=[item(water,['ph','totalIron','ecoli']),item(micro,['ecoli'])]
   const packages=[await publish('Básico',basic),await publish('Ampliado',extended)]
   const primary=await approved('soilComplete')
+  const environment=await approved('environment')
+  for(const [index,pilot] of pilots.slice(0,7).entries()){
+   const kind=pilot.matrix
+   const method=index===5?environment:index===6?primary:water
+   const keys=pilot.rows.map(r=>r.key==='chlorine'?'freeChlorine':r.key)
+   const scope=item(method,keys)
+   scope.parameters.sort((a,b)=>keys.indexOf(a.key)-keys.indexOf(b.key))
+   expect(scope.parameters).toHaveLength(keys.length)
+   const plan=await publish(pilot.name,[scope],kind)
+   const name='piloto-'+index
+   const {orderId,samples}=await order(name,kind==='SOIL'?'Solo':'Água',index===6?['S1','S2']:['P-'+index])
+   for(const sample of samples){
+    const command={action:'assign-package',orderId,sampleId:sample.id,...plan}
+    await Promise.all([send(command),send(command)])
+    const values:Record<string,string>={ph:'4,95',freeChlorine:'0,53',alkalinity:'76',fluoride:index===1?'Não realizado':'0,00',nitrate:'3,0',soilOil:'< 3,34',benzene:'< 1,0'}
+    const cells=Object.fromEntries(scope.parameters.map(p=>[p.key,p.expression==='PRESENCE'?'Ausente':p.expression==='VISUAL'?'Visualmente ausente':values[p.key]??'1']))
+    await fill(orderId,sample.id,method.method.id,cells)
+   }
+   const sampleIds=samples.map(s=>s.id)
+   const groups=await benchProjection(db,laboratoryId,orderId,sampleIds)
+   expect(groups).toHaveLength(samples.length)
+   for(const group of groups){
+    expect(group.approved).toBe(true)
+    expect(group.rows).toHaveLength(keys.length)
+    if(kind==='WATER')expect(group.rows.map(r=>r.parameterKey)).toEqual(keys)
+   }
+   const assays=Object.fromEntries(groups.map(g=>[g.assayId,{sampleId:g.sampleId,methodId:g.methodId,methodVersion:g.methodVersion,revision:g.revision}]))
+   const orderSource={sampleIds,orderId,assays,requestId:randomUUID(),bench:Object.fromEntries(sampleIds.map(id=>[id,'']))}
+   const draft=kind==='WATER'?{orderSource,sampleCode:samples[0].identification,waterResults:groups[0].rows}:
+    {orderSource,soilParameters:groups[0].rows,soilSamples:samples.map((s,i)=>({
+     id:s.id,analyticalCode:s.identification,identification:'Solo '+i,depth:i?'20–40 cm':'0–20 cm',
+     results:Object.fromEntries(groups.find(g=>g.sampleId===s.id)!.rows.map(row=>[row.id,row.result])),
+    }))}
+   await db.$transaction(tx=>requireCurrentBench(tx,laboratoryId,kind,draft,true))
+   const pdf=await renderReportPreview({kind,identification:name,draftData:draft},'Teste fictício')
+   expect(pdf.length).toBeGreaterThan(1000)
+   if(directory)await writeFile(directory+'/'+name+'.pdf',pdf)
+  }
   const fertility=await approved('fertility')
   const soilItems=[item(primary,['soil-2','soil-3','soil-9','soil-35'],['soil-9','soil-35']),item(fertility,['index0'])]
   const soil=await publish('Fertilidade',soilItems,'SOIL')
@@ -162,4 +201,4 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   await db.laboratory.deleteMany({where:{id:laboratoryId}})
   await db.$disconnect()
  }
-},90000)
+},240000)

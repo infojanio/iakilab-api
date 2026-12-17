@@ -28,8 +28,12 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
   <p>O pacote define o serviço e a Referência / VMP. Cada edição cria uma versão e mantém as fichas anteriores.</p>
   {packages.map(({id,definition:d,version})=><article className="bench-method-card" key={id}>
    <div><h3>{d.name} · v{version}</h3><p>{[d.origin,d.purpose,d.source,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
-   {d.items.map((item,i)=><p key={i}>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>)}</div>
-   {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d,previousId:id})}>Editar composição</button>}
+   <p>{d.items.reduce((n,item)=>n+item.parameters.length,0)} parâmetros · {d.items.some(item=>item.required&&!eligibleVersions(item,methods).length)?'Sem método vinculado':d.items.some(item=>item.parameters.some(p=>!p.reference||p.reference==='Critério ainda não confirmado'))?'Referência pendente':'Pronto para usar na OS'}</p>
+   <details><summary>Ver composição</summary>
+   {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
+   {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
+   </div>)}</details></div>
+   {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d,previousId:id})}>Nova versão</button>}
   </article>)}
   <h3>Conjuntos de partida do IAkiLab</h3>
   {starters(matrix,methods).map(d=><article className="bench-method-card" key={d.name}>
@@ -51,7 +55,7 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
       value={String(draft[k as keyof PackageDefinition]??'')} onChange={e=>update({[k]:e.target.value|| (k.startsWith('valid')?undefined:'')})}/></label>)}</div>
     {draft.items.map((item,i)=>{
      const method=source(item)
-     return <fieldset key={i}><legend>Ensaio {i+1}</legend>
+     return <fieldset key={i}><legend>{item.name||'Novo ensaio'}</legend>
       <label className="field">Escopo<input required maxLength={120} value={item.name} onChange={e=>change(i,{name:e.target.value})}/></label>
       <label className="field">Versão aprovada do laboratório<select value={method?.id??''} onChange={e=>{
        const m=available.find(m=>m.id===e.target.value)
@@ -159,7 +163,7 @@ function ConfirmPackage({pack,methods,busy,target,catalog,assign}:{
     </select></label>}
    {selected&&method&&item.parameters.map(p=><label className="order-row-actions" key={p.key}>
     <input type="checkbox" checked={parameterKeys.includes(p.key)} disabled={p.required} onChange={()=>toggle(i+p.key)}/>
-    {[outputs(method).find(f=>f.key===p.key)?.label,p.unit,outputs(method).find(f=>f.key===p.key)?.method,p.required?'Obrigatório':'Opcional',p.auxiliary?'Entrada auxiliar':p.reference].filter(Boolean).join(' · ')}
+    {[p.reportGroup,outputs(method).find(f=>f.key===p.key)?.label,p.unit,outputs(method).find(f=>f.key===p.key)?.method,p.required?'Obrigatório':'Opcional',p.auxiliary?'Entrada auxiliar':p.reference].filter(Boolean).join(' · ')}
    </label>)}
   </fieldset>)}
   {!!overlaps.length&&<p role="status">Parâmetros em mais de uma ficha · {overlaps.join(', ')}. Confira as origens no laudo.</p>}

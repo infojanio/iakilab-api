@@ -72,7 +72,7 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
     definition.name=id==='well'?'Método compartilhado':definition.name
     definition.reference='Procedimento '+i
     if(i&&id==='well')definition.parameters.find(p=>p.key==='conductivity')!.unit='mS/cm'
-    const cells=Object.fromEntries(definition.parameters.map((p,j)=>[p.key,p.expression==='PRESENCE'?'Ausente':j===1?'< 0,01':'0']))
+    const cells=Object.fromEntries(definition.parameters.map((p,j)=>[p.key,p.expression==='VISUAL'?'Visualmente ausente':p.expression==='PRESENCE'?'Ausente':j===1?'< 0,01':'0']))
     const readings={cells,date,notes:'',details:Object.fromEntries(definition.parameters.map(p=>[p.key,{method:definition.reference,unit:p.unit,date,origin:'BENCH'}]))}
     const draft=await send({action:'create',definition,reason:'Teste'}) as BenchMethod
     await send({action:'submit',id:draft.id,revision:1,readings,expected:cells})

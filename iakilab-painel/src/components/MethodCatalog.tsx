@@ -1,3 +1,5 @@
+import {GuidedPackage} from './GuidedPackage'
+import {pilots} from '../services/pilots'
 import {PackageCatalog} from './BenchPackages'
 import { useState } from 'react'
 import { fieldText, benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
@@ -19,11 +21,11 @@ function referenceKey(value:string) {
  return (qualifier??'')+(integer==='0'&&!decimals?'':sign)+integer+(decimals?'.'+decimals:'')
 }
 
-export function MethodCatalog({matrix,packages,methods,templates,samples,canManage,busy,error,clearError,send}:{
- matrix:keyof typeof benchMatrixLabels;packages:BenchView['packages'];methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
+export function MethodCatalog({lab,matrix,packages,methods,templates,samples,canManage,busy,error,clearError,send}:{
+ lab?:string;matrix:keyof typeof benchMatrixLabels;packages:BenchView['packages'];methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
  busy:boolean;error:string;clearError:()=>void;send:Send
 }) {
- const [tab,setTab]=useState(0)
+ const [tab,setTab]=useState(2)
  const [definition,setDefinition]=useState<MethodDefinition>()
  const [target,setTarget]=useState<Method>()
  const [reason,setReason]=useState('')
@@ -104,9 +106,17 @@ export function MethodCatalog({matrix,packages,methods,templates,samples,canMana
  const matches=output.length>0&&output.every(row=>!differs(row.key,row.display))
  return <>
   <nav className="bench-matrix-nav" aria-label="Configuração de bancada">
-   {['Métodos do laboratório','Modelos de partida','Pacotes de ensaios'].map((label,i)=>
-    <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label}</button>)}
+   {[2,0,1,3].map(i=>{const label=['Métodos do laboratório','Biblioteca de fichas','Pacotes de ensaios','Referências e critérios'][i];return <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label}</button>})}
   </nav>
+  {tab===3&&<>
+   <p>Fontes citadas nos pilotos · confirmar edição, contexto e vigência antes de usar. Configure os critérios na prévia do pacote ou em Nova versão.</p>
+   {pilots.filter(p=>p.matrix===matrix).map(p=><p key={p.name}>{p.source} · {p.context}</p>)}
+   {packages.map(({id,definition:d,version})=><details key={id}><summary>{d.name} · v{version} · {d.source||'Referência pendente'}</summary>
+    <p>{[d.origin,d.purpose,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
+    {d.items.flatMap(item=>item.parameters.map(p=><p key={item.methodId+p.key}>{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label||p.key} · {p.unit} · {p.reference||'Critério ainda não confirmado'}</p>))}
+   </details>)}
+  </>}
+  {tab===2&&canManage&&lab&&<GuidedPackage {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
   {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&<>
    <p>A biblioteca do IAkiLab cria uma cópia local em rascunho. Configure o procedimento e teste um caso conhecido antes da aprovação. Para organizar conjuntos, abra Pacotes de ensaios.</p>
@@ -116,14 +126,14 @@ export function MethodCatalog({matrix,packages,methods,templates,samples,canMana
      {fields.map(f=><p key={f.key}>{fieldText(f)}</p>)}
      {d.kind==='SOIL'&&<p>Indicadores · {serviceFields?.map(f=>f.label).join(', ')}</p>}
     </details></div>
-    {canManage&&<div className="order-row-actions"><button className="button primary" disabled={busy} onClick={()=>edit(d)}>Criar cópia local</button>
+    {canManage&&<div className="order-row-actions"><button className="button primary" disabled={busy} onClick={()=>edit(d)}>Criar método a partir da ficha</button>
      {d.templateId&&methods.filter(m=>m.definition.templateId===d.templateId&&m.stage==='APPROVED'&&!methods.some(n=>n.familyId===m.familyId&&n.version>m.version)).map(m=>
       <button key={m.id} className="button" onClick={()=>edit(d,m)}>Usar modelo em nova versão de {m.definition.name} · v{m.version}</button>)}
     </div>}
    </article>)}
   </>}
   {tab===0&&<>
-  {!methods.length?<p>Nenhum método cadastrado. Abra Modelos de partida para criar uma cópia.</p>:
+  {!methods.length?<p>Nenhum método cadastrado. Abra Biblioteca de fichas para criar uma cópia.</p>:
    !listed.some(m=>m.stage==='APPROVED')&&<p>Nenhuma versão aprovada para atribuição na OS. Confira os rascunhos e os testes ou crie uma versão.</p>}
   <div className="bench-method-list">
    {listed.map(renderMethod)}
@@ -168,7 +178,7 @@ export function MethodCatalog({matrix,packages,methods,templates,samples,canMana
       editField(index,{expression,volume,group:micro?'BACTERIOLOGICAL':'PHYSICOCHEMICAL',
        unit:volume?(expression==='PRESENCE'?'':expression+'/')+volume:parameter.volume?'':parameter.unit})
      }}><option value="">Selecione</option><option value="NUMERIC">Numérico</option><option value="LIMIT">Numérico ou limite</option>
-      <option value="PRESENCE">Presença ou ausência</option><option>NMP</option><option>UFC</option></select></label>
+      <option value="VISUAL">Avaliação visual</option><option value="PRESENCE">Presença ou ausência</option><option>NMP</option><option>UFC</option></select></label>
      {parameter.volume!==undefined&&<label className="field">Volume de referência<input required maxLength={24} value={parameter.volume}
       onChange={e=>editField(index,{volume:e.target.value,unit:(parameter.expression==='PRESENCE'?'':parameter.expression+'/')+e.target.value})}/></label>}
     </>}

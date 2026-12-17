@@ -2,6 +2,7 @@ import {basicKeys,compose,fieldText,outputs,type Method,type Parameter,type Benc
 import './service-parameters.css'
 
 const group=(f:BenchField)=>{
+ if(f.expression==='VISUAL')return 'Avaliação visual e sensorial'
  if(f.inputs)return 'Indicadores calculados'
  if(f.group==='BACTERIOLOGICAL')return 'Microbiológicos'
  if(!f.key.startsWith('soil-'))return 'Físico-químicos'
@@ -47,9 +48,9 @@ export function ServiceParameters({method,parameters,onChange}:{
       {p&&<>
        <label><input type="checkbox" checked={p.required} onChange={e=>update(f.key,{required:e.target.checked})}/> Obrigatório</label>
        {['soil-2','soil-3','soil-9','soil-35','soil-6','soil-5'].includes(f.key)&&<label>
-        <input type="checkbox" checked={!!p.auxiliary} onChange={e=>update(f.key,{auxiliary:e.target.checked,reference:''})}/> Apenas entrada de cálculo</label>}
+        <input type="checkbox" checked={!!p.auxiliary} onChange={e=>update(f.key,{auxiliary:e.target.checked,reference:'',criterion:undefined})}/> Apenas entrada de cálculo</label>}
        {!p.auxiliary&&<label className="field">Referência / VMP de {f.label}
-        <input maxLength={160} value={p.reference} onChange={e=>update(f.key,{reference:e.target.value})}/>
+        <input maxLength={160} value={p.reference} onChange={e=>update(f.key,{reference:e.target.value,criterion:undefined})}/>
        </label>}
        {f.inputs&&<small>Entradas necessárias · {f.inputs.map(v=>method.fields.find(input=>input.key===v.key)?.label).join(', ')}</small>}
       </>}

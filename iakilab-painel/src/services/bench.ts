@@ -1,6 +1,6 @@
 import { request } from './api'
 
-export type BenchField = {inputs?:{key:string;primary:string}[];expression?:'NUMERIC'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
+export type BenchField = {inputs?:{key:string;primary:string}[];expression?:'NUMERIC'|'VISUAL'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
 export type MethodDefinition = {
  kind:'DIRECT'|'SOIL'|'PIGMENTS';name:string;reference:string;criteria:string;decimals:number
  templateId?:string;reportPanel?:'WATER'|'TREATED_WATER'|'SOIL_PRIMARY';parameters?:BenchField[];sodium?:boolean;massUnits?:boolean;ratios?:boolean
@@ -48,9 +48,10 @@ export function benchService(lab?:string) {
 }
 
 export type PackageItem={name:string;methodId?:string;familyId?:string;required:boolean;parameters:{
+ reportGroup?:string;criterion?:{operator:string;item:string;lower?:string;upper?:string}
  key:string;unit:string;expression:string;required:boolean;reference:string;auxiliary?:boolean
 }[]}
-export type PackageDefinition={name:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
+export type PackageDefinition={name:string;model?:string;context?:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
  validFrom?:string;validUntil?:string;items:PackageItem[]}
 export type BenchPackage={id:string;version:number;definition:PackageDefinition}
 export const outputs=(method:Method)=>method.serviceFields??(method.definition.reportPanel?method.fields:[])

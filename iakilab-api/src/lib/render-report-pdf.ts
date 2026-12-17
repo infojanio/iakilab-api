@@ -208,6 +208,19 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
           if (!definitions.has(id)) definitions.set(id, { parameter: id })
         }
       }
+      const detailed=[...definitions.values()].some(row=>value(row.reference)||value(row.method))
+      if(detailed){
+        table(
+          ['Parâmetro','Unidade',...group.map((_,i)=>'Amostra '+(first+i+1)),'Método','Referência / Valor orientador'],
+          [0.21,0.11,...group.map(()=>0.30/group.length),0.16,0.22],
+          [...definitions].map(([id,row])=>[
+            shown(row.parameter,id),shown(row.unit,'—'),
+            ...results.map(result=>shown(result[id],draft.orderSource&&Object.hasOwn(result,id)?'Pendente':'—')),
+            shown(row.method,'—'),shown(row.reference,'—'),
+          ]),
+        )
+        continue
+      }
       table(
         ['Parâmetro', 'Unidade', ...group.map((_, i) => 'Amostra ' + (first + i + 1))],
         [0.31, 0.15, ...group.map(() => 0.54 / group.length)],
@@ -282,9 +295,12 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
         ]),
       )
     }
+    const visual = results.filter(row=>row.group==='PHYSICOCHEMICAL'&&
+      ['dyes','floating','waste','taste','visualOil'].includes(value(row.parameterKey)))
+    if(visual.length)waterTable('Avaliação visual e sensorial',visual)
     waterTable(
       '3. Ensaios físico-químicos',
-      results.filter((row) => row.group === 'PHYSICOCHEMICAL'),
+      results.filter((row) => row.group === 'PHYSICOCHEMICAL'&&!visual.includes(row)),
     )
     waterTable(
       '4. Ensaios bacteriológicos',

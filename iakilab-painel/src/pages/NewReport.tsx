@@ -233,7 +233,13 @@ function StructuredWizard({kind,initial,current,nextOrderSample}:{kind:'WATER'|'
    setConflicts(undefined)
   }}>Conferir alterações</button>
  </Modal>}
- {soilReview&&<Modal title="Conferir resultados do rascunho" onClose={()=>setSoilReview(undefined)}>
+ {soilReview&&<Modal title="Relatório de ensaio · conferir resultados do rascunho" onClose={()=>setSoilReview(undefined)}>
+  {[...new Set(soilReview.differences.map(row=>row.sample))].map(sample=>{
+   const rows=soilReview.differences.filter(row=>row.sample===sample)
+   return <details key={sample}><summary>{sample} · {rows.length} linhas para conferência</summary>
+    {rows.map((row,i)=><p key={i}>{row.parameter} · {row.value} {row.unit} · {row.method} · {row.assayDate} · {row.reference}</p>)}
+   </details>
+  })}
   <p>Confira os valores por código analítico. Depois de aplicar, salve o rascunho para gravar o vínculo com as fichas aprovadas.</p>
   {soilReview.differences.length?<div className="table-wrap"><table>
    <thead><tr><th>Amostra</th><th>Parâmetro</th><th>Anterior</th><th>Aprovado</th><th>Unidade</th><th>Data, método, origem e referência</th></tr></thead>

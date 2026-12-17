@@ -1,3 +1,4 @@
+import { assess } from '../../use-cases/bench/criteria.js'
 import { requiredInputs } from '../../use-cases/bench/soil-planning.js'
 import { isPrimary, packageSchema } from '../../use-cases/bench/packages.js'
 import { publishPackage, assignPackage } from './bench-packages.js'
@@ -142,9 +143,14 @@ export class PrismaBenchRepository implements BenchRepository {
       if(pack){
         const item=pack.items.find(item=>item.familyId===assay.familyId)
         if(!item||pack.matrix!==matrix(definition))throw new AppError(422,'BENCH_PACKAGE_INVALID')
+        const position=(key:string)=>assay.parameterKeys.indexOf(key)
+        calculation.results.sort((a,b)=>position(a.inputKey??a.key)-position(b.inputKey??b.key))
         for(const row of calculation.results){
-          const vmp=item.parameters.find(p=>p.key===row.key&&p.unit===row.unit)?.reference
-          row.reference=[vmp,pack.source,pack.validFrom&&'Desde '+pack.validFrom,pack.validUntil&&'Até '+pack.validUntil]
+          const parameter=item.parameters.find(p=>p.key===row.key&&p.unit===row.unit)
+          const vmp=parameter?.reference
+          const evaluation=parameter?.criterion?assess(parameter.criterion,row.display):undefined
+          if(evaluation)calculation.alerts.push(row.label+' · '+evaluation)
+          row.reference=[vmp,evaluation,pack.source,pack.validFrom&&'Desde '+pack.validFrom,pack.validUntil&&'Até '+pack.validUntil]
             .filter(Boolean).join(' · ')
           row.method ||= definition.reference
         }

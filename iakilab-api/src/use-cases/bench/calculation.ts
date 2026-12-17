@@ -35,7 +35,7 @@ const field = z
     unit: z.string().max(40),
     required: z.boolean(),
     expression: z
-      .enum(['NUMERIC', 'LIMIT', 'PRESENCE', 'NMP', 'UFC'])
+      .enum(['NUMERIC', 'LIMIT', 'VISUAL', 'PRESENCE', 'NMP', 'UFC'])
       .optional(),
     volume: z.string().trim().min(1).max(24).optional(),
     precision: z.number().int().min(0).max(8).optional(),
@@ -520,11 +520,12 @@ export function calculateBench(
         continue
       }
       const notPerformed = /^não realizado$/iu.test(entered)
+      const visual = field.expression === 'VISUAL' && /^visualmente (ausente|presente)$/iu.test(entered)
       const qualitative = /^(ausente|presente)$/iu.test(entered)
       const numeric = /^([<>≤≥])?\s*(-?\d{1,9}(?:[.,]\d{1,12})?)$/.exec(entered)
       if (field.expression && !notPerformed) {
         const valid =
-          field.expression === 'PRESENCE'
+          field.expression === 'VISUAL' ? visual : field.expression === 'PRESENCE'
             ? qualitative
             : numeric &&
               (field.expression !== 'NUMERIC' || !numeric[1]) &&
@@ -542,7 +543,7 @@ export function calculateBench(
       )
         errors[field.key] = 'Unidade incompatível com a versão deste parâmetro'
       if (
-        !numeric &&
+        !numeric && !visual &&
         !notPerformed &&
         !(qualitative && field.group === 'BACTERIOLOGICAL')
       )
@@ -572,7 +573,7 @@ export function calculateBench(
         ? null
         : notPerformed
           ? 'Não realizado'
-          : qualitative
+          : visual ? entered : qualitative
             ? entered.toLowerCase() === 'ausente'
               ? 'Ausente'
               : 'Presente'

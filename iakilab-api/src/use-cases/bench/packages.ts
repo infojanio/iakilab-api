@@ -1,3 +1,4 @@
+import {criterionSchema,criterionText} from './criteria.js'
 import { z } from 'zod'
 import { indicatorInputs, primaryKeys } from './soil-planning.js'
 import { calculateSoil } from '../soil-analysis/calculate.js'
@@ -8,15 +9,16 @@ const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
 const item = z.strictObject({
   name: label, methodId:z.uuid().optional(), familyId: z.uuid().optional(), required: z.boolean(),
   parameters: z.array(z.strictObject({
-    key, auxiliary:z.boolean().optional(), unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
+    key, reportGroup:label.optional(), criterion:criterionSchema.optional(), auxiliary:z.boolean().optional(), unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
   })).max(maxBenchParameters).refine(rows => new Set(rows.map(row => row.key)).size === rows.length),
 })
 export const packageSchema = z.strictObject({
-  name: label, matrix: z.enum(['WATER','SOIL']), origin: z.string().trim().max(120), purpose: label,
+  name: label, model:label.optional(), context:label.optional(), matrix: z.enum(['WATER','SOIL']), origin: z.string().trim().max(120), purpose: label,
   source: z.string().trim().max(160), validFrom: z.iso.date().optional(), validUntil: z.iso.date().optional(),
   items: z.array(item).min(1).max(24),
 }).refine(value => {
   const ids = value.items.flatMap(row => row.familyId ? [row.familyId] : [])
+  if(value.items.some(i=>i.parameters.some(p=>p.criterion&&(!value.source||criterionText(p.criterion)!==p.reference))))return false
   return new Set(ids).size === ids.length && (!value.validFrom || !value.validUntil || value.validFrom <= value.validUntil)
 })
 export const assignPackage = z.strictObject({

@@ -83,7 +83,7 @@ function CatalogWorkspace({lab,orderId,laboratoryName,sampleId,matrix,originMatr
   {view&&<Panel title={benchMatrixLabels[matrix]}>
    {view.order&&<p className="bench-catalog-origin">OS {view.order.number}{origin&&<> · Amostra <strong>{origin.identification}</strong></>}</p>}
    {!view.canManage&&<p>O administrador do laboratório configura e aprova as versões.</p>}
-   <MethodCatalog key={matrix} matrix={matrix} packages={view.packages.filter(p=>p.definition.matrix===matrix)} methods={view.methods.filter(method=>benchMatrix(method.definition)===matrix)}
+   <MethodCatalog lab={lab} key={matrix} matrix={matrix} packages={view.packages.filter(p=>p.definition.matrix===matrix)} methods={view.methods.filter(method=>benchMatrix(method.definition)===matrix)}
     templates={view.templates.filter(template=>benchMatrix(template.definition)===matrix)}
     samples={view.order?.samples??[]} canManage={view.canManage} busy={busy} error={error}
     clearError={()=>setError('')} send={send}/>
