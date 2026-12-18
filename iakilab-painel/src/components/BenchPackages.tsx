@@ -1,3 +1,4 @@
+import {serviceStatus} from '../services/analysis-setup'
 import {ServiceParameters} from './ServiceParameters'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -31,21 +32,33 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
   return outputs(m).filter(f=>(!item.parameters.length||item.parameters.some(p=>p.key===f.key))&&!f.method?.trim()).map(f=>f.label)
  })
  return <>
-  <p>O pacote define o serviço e a Referência / VMP. Cada edição cria uma versão e mantém as fichas anteriores.</p>
-  {packages.map(({id,definition:d,version})=><article className="bench-method-card" key={id}>
+  <div className="setup-metrics">
+    <div>Pacotes e versões<strong>{packages.length}</strong></div>
+    <div>Fichas aprovadas<strong>{available.length}</strong></div>
+    <div>Em configuração ou revisão<strong>{methods.filter(m=>['DRAFT','REVIEW'].includes(m.stage)).length}</strong></div>
+  </div>
+  {!packages.length&&<p>Nenhum serviço cadastrado para esta matriz.</p>}
+  {packages.map(pack=>{
+    const {id,definition:d,version}=pack
+    const status=serviceStatus(pack,methods,new Date().toLocaleDateString('sv-SE'))
+    return <article className="bench-method-card setup-service" key={id}>
    <div><h3>{d.name} · v{version}</h3><p>{[d.origin,d.purpose,d.source,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
-   <p>{d.items.reduce((n,item)=>n+item.parameters.length,0)} parâmetros · {d.items.some(item=>item.required&&!eligibleVersions(item,methods).length)?'Sem método vinculado':d.items.some(item=>item.parameters.some(p=>!p.reference||p.reference==='Critério ainda não confirmado'))?'Referência pendente':'Pronto para usar na OS'}</p>
+   <div className="setup-tools"><strong className={status.status==='Configurado'?'setup-ready':'setup-warning'}>{status.status}</strong>
+   <span>{status.total} parâmetros</span><span>{d.items.length-status.missing.length} de {d.items.length} ensaios vinculados</span>
+   <span>{status.pending} critérios pendentes</span></div>
+   {!!status.missing.length&&<p>Confira as versões de {status.missing.join(', ')} em Métodos e versões.</p>}
    <details><summary>Ver composição</summary>
    {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
    {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
    </div>)}</details></div>
    {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d,previousId:id})}>Nova versão</button>}
-  </article>)}
-  <h3>Conjuntos de partida do IAkiLab</h3>
+  </article>})}
+  <details className="setup-import"><summary>Configuração avançada · conjuntos de partida</summary>
   {starters(matrix,methods).map(d=><article className="bench-method-card" key={d.name}>
    <div><strong>{d.name}</strong>{d.items.map(item=><p key={item.name}>{item.name} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>)}</div>
    {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d})}>Configurar pacote</button>}
   </article>)}
+  </details>
   {draft&&<Modal title="Configurar pacote" onClose={()=>!busy&&edit(undefined)}>
    <form className="service-package" onSubmit={async e=>{
     e.preventDefault()

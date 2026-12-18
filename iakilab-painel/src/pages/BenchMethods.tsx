@@ -68,7 +68,7 @@ function CatalogWorkspace({lab,orderId,laboratoryName,sampleId,matrix,originMatr
  const origin=view?.order?.samples.find(sample=>sample.id===sampleId&&orderSampleKind(sample.type)===originMatrix)
  const returnQuery=new URLSearchParams({matriz:originMatrix,etapa:'planejar',...(origin&&{amostra:origin.id})})
  return <>
-  <Heading title="Métodos de bancada" description={laboratoryName||'Laboratório ativo'} action={view?.order&&
+  <Heading title="Configuração de análises, parâmetros e métodos" description={laboratoryName||'Laboratório ativo'} action={view?.order&&
    <Link className="button" to={base+'/service-orders/'+view.order.id+'/calculations?'+returnQuery}>
     <ArrowLeft size={17} aria-hidden="true"/>Voltar à bancada
    </Link>}/>

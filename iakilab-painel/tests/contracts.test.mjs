@@ -416,3 +416,69 @@ test('Grade de solo usa somente as entradas dos indicadores planejados por colun
  assert.equal(planned(method,{parameterKeys:['index0']},'soil2'),true)
  assert.equal(planned(method,{parameterKeys:[]},'soil2'),true)
 })
+
+test('Configuração preserva as listas completas e a ordem mesmo ao filtrar ou editar cópias',async()=>{
+ const {matchesField,selectedFields,parseCases}=await moduleOf('src/services/analysis-setup.ts')
+ const fields=[{key:'ca',label:'Cálcio',unit:'cmolc/dm³'},{key:'mg',label:'Magnésio',unit:'cmolc/dm³'}]
+ assert.ok(matchesField(fields[0],'calcio'))
+ const all=selectedFields(fields,new Set(['mg','ca']))
+ assert.deepEqual(all,fields)
+ all[0].label='outro'
+ assert.equal(fields[0].label,'Cálcio')
+ assert.deepEqual(selectedFields(fields,new Set(['mg'])),[fields[1]])
+ const testCase=parseCases('ca;1,00;1,01\nMagnésio\t2\t2',fields)
+ assert.equal(testCase.expected.ca,'1,01')
+ assert.equal(testCase.readings.ca,'1,00')
+ assert.throws(()=>parseCases('ca;1;1\nca;2;2',fields))
+ assert.throws(()=>parseCases('ca;2',fields))
+})
+test('Completar o relatório mantém resultados existentes, outras técnicas e a separação por matriz',async()=>{
+ const {missingLines,reportModels}=await moduleOf('src/services/report-composition.ts')
+ const fields=Array.from({length:45},(_,i)=>({key:'p'+i,label:'Linha '+i,unit:'mg/L',required:true}))
+ const view={templates:[{definition:{reportPanel:'WATER'},fields},{definition:{reportPanel:'SOIL_PRIMARY'},fields:fields.slice(0,37)}],packages:[],methods:[]}
+ const water=reportModels(false,view)[1].lines,soil=reportModels(true,view)[1].lines
+ assert.equal(water.length,45)
+ assert.equal(soil.length,37)
+ const existing=[{...water[0],result:'7',method:'A'}]
+ const add=missingLines(existing,water)
+ assert.equal(add.length,44)
+ assert.equal(existing[0].result,'7')
+ assert.equal(missingLines([...existing,...add],water).length,0)
+ assert.equal(missingLines(existing,[{...water[0],method:'B'}]).length,1)
+ assert.equal(missingLines(existing,soil).length,37)
+ assert.ok(add.every(f=>!('result' in f)))
+})
+test('Pacote de laudo usa a versão compatível, mantém opcionais e exclui entradas auxiliares',async()=>{
+ const {reportModels}=await moduleOf('src/services/report-composition.ts')
+ const {serviceStatus}=await moduleOf('src/services/analysis-setup.ts')
+ const fields=['a','b','c'].map(key=>({key,label:key,unit:'mg/L',method:'POP',expression:'LIMIT'}))
+ const method={id:'m',familyId:'f',stage:'APPROVED',definition:{reportPanel:'WATER'},fields}
+ const parameters=fields.map((f,i)=>({...f,required:i===0,reference:i?'Critério ainda não confirmado':'Máximo 3',auxiliary:i===2}))
+ const pack={version:1,definition:{name:'Teste',matrix:'WATER',items:[{methodId:'m',familyId:'f',name:'Ficha',parameters}]}}
+ const view={templates:[],methods:[method],packages:[pack]}
+ const lines=reportModels(false,view)[1].lines
+ assert.deepEqual(lines.map(l=>l.parameter),['a','b'])
+ assert.equal(lines[1].reference,'')
+ assert.equal(serviceStatus(pack,[method],'2026-01-01').status,'Revisar referências')
+ method.stage='ARCHIVED'
+ assert.equal(reportModels(false,view).length,1)
+ assert.equal(serviceStatus(pack,[method],'2026-01-01').status,'Revisar métodos')
+})
+test('Modelo completo de solo ajusta somente linhas legadas vazias e preserva os valores de todas as amostras',async()=>{
+ const {composeReport,reportModels}=await moduleOf('src/services/report-composition.ts')
+ const rows=templates.createStructuredDraft('SOIL').soilParameters
+ const fields=rows.map(f=>({key:f.id,label:f.id==='soil-7'?'CTC a pH 7 (T)':f.parameter,unit:['soil-0','soil-18'].includes(f.id)?'':f.unit}))
+ fields.push({key:'soil-36',label:'CTC efetiva',unit:'cmolc/dm³'})
+ const view={templates:[{definition:{reportPanel:'SOIL_PRIMARY'},fields}],packages:[],methods:[]}
+ const model=reportModels(true,view)[1]
+ const {missing,updates}=composeReport(rows,model,new Set())
+ assert.equal(updates.size,3)
+ assert.equal(missing.length,1)
+ const after=[...rows.map(r=>updates.get(r.id)??r),...missing]
+ assert.equal(after.length,37)
+ assert.equal(composeReport(after,reportModels(true,view)[1],new Set()).missing.length,0)
+ const kept=composeReport(rows,model,new Set(['soil-18']))
+ assert.ok(!kept.updates.has('soil-18'))
+ assert.equal(kept.missing.length,2)
+ assert.equal(rows[18].unit,'%')
+})

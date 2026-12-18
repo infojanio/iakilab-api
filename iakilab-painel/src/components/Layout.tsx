@@ -71,7 +71,7 @@ const operationMenu = [
 export const labMenu = [
   { path: '', label: 'Visão geral', icon: LayoutDashboard },
   { path: '/clients', label: 'Clientes', icon: Users },
-  { path: '/bench-methods', label: 'Métodos de bancada', icon: FlaskConical, authenticatedOnly: true },
+  { path: '/bench-methods', label: 'Configuração de análises', icon: FlaskConical, authenticatedOnly: true },
   {
     path: '/service-orders',
     label: 'Ordens de serviço',

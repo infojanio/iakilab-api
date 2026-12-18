@@ -1,14 +1,6 @@
-import {basicKeys,compose,fieldText,outputs,type Method,type Parameter,type BenchField} from '../services/bench'
+import { groupOf as group } from '../services/analysis-setup'
+import {basicKeys,compose,fieldText,outputs,type Method,type Parameter} from '../services/bench'
 import './service-parameters.css'
-
-const group=(f:BenchField)=>{
- if(f.expression==='VISUAL')return 'Avaliação visual e sensorial'
- if(f.inputs)return 'Indicadores calculados'
- if(f.group==='BACTERIOLOGICAL')return 'Microbiológicos'
- if(!f.key.startsWith('soil-'))return 'Físico-químicos'
- const n=Number(f.key.slice(5))
- return n>=29&&n<=35?'Elementos':n>=23&&n<=28?'Textura':'Química do solo'
-}
 
 export function ServiceParameters({method,parameters,onChange}:{
  method:Method;parameters:Parameter[];onChange:(value:Parameter[])=>void
