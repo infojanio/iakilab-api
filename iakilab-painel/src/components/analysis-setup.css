@@ -32,3 +32,9 @@
 .method-setup legend{font-weight:700;color:#075e59}
 .method-setup .full-width{grid-column:1/-1}
 @media(max-width:700px){.modal .guided-summary{position:static}.method-setup.form-grid{grid-template-columns:minmax(0,1fr)}.setup-steps li:not([aria-current]){display:none}}
+
+.bench-add-parameter {
+  justify-self: start;
+  align-self: start;
+  width: fit-content;
+}

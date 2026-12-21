@@ -434,7 +434,7 @@ export function GuidedPackage({
                       <legend>{group}</legend>
                       {step === 2 && (
                         <>
-                          <p>Parâmetro · Unidade e expressão · Método analítico · Situação</p>
+                          <label className="field">Método para parâmetros compatíveis</label>
                           <select
                             aria-label={'Vincular grupo ' + group}
                             value=""
@@ -472,11 +472,36 @@ export function GuidedPackage({
                           list = options(r)
                         return (
                           <div className="guided-row" key={r.key}>
-                            <label>
-                              {f?.label ??
-                                (r.key === 'chlorine' ? 'Cloro residual · confirmar fração' : r.key)}
-                              {f && <small>{form(f)}</small>}
-                            </label>
+                            <header className="guided-row-header">
+                              <div>
+                                <h4>{f?.label ?? (r.key === 'chlorine' ? 'Cloro residual' : r.key)}</h4>
+                                {f && <small>{form(f)}</small>}
+                              </div>
+                              {r.key !== 'chlorine' && <div className="guided-row-actions">
+                                <label>
+                                  <input
+                                    type="checkbox"
+                                    checked={!r.optional}
+                                    onChange={() => change(r, { optional: !r.optional })}
+                                  />{' '}
+                                  Obrigatório
+                                </label>
+                                <button
+                                  className="button small"
+                                  disabled={!i}
+                                  onClick={() => {
+                                    const next = [...d.rows],
+                                      j = next.indexOf(r),
+                                      k = next.indexOf(rows[i - 1])
+                                    next[j] = next[k]
+                                    next[k] = r
+                                    patch({ rows: next })
+                                  }}
+                                >
+                                  Mover acima
+                                </button>
+                              </div>}
+                            </header>
                             {r.key === 'chlorine' ? (
                               <select
                                 aria-label="Fração de cloro"
@@ -499,6 +524,8 @@ export function GuidedPackage({
                               </select>
                             ) : (
                               <>
+                              <section className="guided-method" aria-label="Método analítico">
+                                <h4>Método analítico</h4>
                                 {formats(r.key).length > 1 && (
                                   <select
                                     aria-label={'Forma de resultado ' + r.key}
@@ -529,28 +556,9 @@ export function GuidedPackage({
                                 ) : (
                                   <span>Forma indisponível · selecione novamente</span>
                                 )}
-                                <label>
-                                  <input
-                                    type="checkbox"
-                                    checked={!r.optional}
-                                    onChange={() => change(r, { optional: !r.optional })}
-                                  />{' '}
-                                  Obrigatório
-                                </label>
-                                <button
-                                  className="button small"
-                                  disabled={!i}
-                                  onClick={() => {
-                                    const next = [...d.rows],
-                                      j = next.indexOf(r),
-                                      k = next.indexOf(rows[i - 1])
-                                    next[j] = next[k]
-                                    next[k] = r
-                                    patch({ rows: next })
-                                  }}
-                                >
-                                  Mover acima
-                                </button>
+                              </section>
+                              <section className="guided-criterion" aria-label="Critério de comparação">
+                                <h4>Critério de comparação</h4>
                                 <select
                                   aria-label={'Critério ' + r.key}
                                   value={r.operator ?? pending}
@@ -601,6 +609,7 @@ export function GuidedPackage({
                                   />
                                 )}
                                 <small>{criterion(r)}</small>
+                              </section>
                               </>
                             )}
                           </div>

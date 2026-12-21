@@ -297,7 +297,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </fieldset>)}
    {missingSoilParameters.length>0&&<button className="button small" type="button" onClick={()=>setDefinition({...definition,
     parameters:[...definition.parameters??[],...missingSoilParameters]})}>Incluir parâmetros do modelo Solo</button>}
-   {definition.kind==='DIRECT'&&<button className="button small" type="button" onClick={()=>setDefinition({...definition,
+   {definition.kind==='DIRECT'&&<button className="button small bench-add-parameter" type="button" onClick={()=>setDefinition({...definition,
     parameters:[...definition.parameters??[],{key:'p'+crypto.randomUUID().replaceAll('-',''),label:'',unit:'',required:true}]})}>Adicionar novo parâmetro</button>}
    {definition.kind==='SOIL'&&(['sodium','massUnits','ratios'] as const).map((key,index)=><label key={key}>
     <input type="checkbox" checked={definition[key]} onChange={event=>setDefinition({...definition,[key]:event.target.checked})}/>
