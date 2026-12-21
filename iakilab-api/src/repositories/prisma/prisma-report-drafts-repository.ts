@@ -7,14 +7,36 @@ import { approvedCalculation } from '../../use-cases/reports/approved-calculatio
 import { orderDraftSource, reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import type {
+  PdfTemplateKey,
+  PdfTemplateRepository,
   ReportDraftsRepository,
   DraftData,
   OriginalPdf,
   DraftTransition,
 } from './Iprisma/report-drafts-repository.js'
 
-export class PrismaReportDraftsRepository implements ReportDraftsRepository {
+export class PrismaReportDraftsRepository implements ReportDraftsRepository, PdfTemplateRepository {
   constructor(private db: PrismaClient, private soilPilot?: string) {}
+
+  async getPdfTemplate(key: PdfTemplateKey) {
+    const template = await this.db.reportPdfTemplate.findUnique({
+      where: { laboratoryId_userId_kind: key },
+      select: { fields: true },
+    })
+    return template?.fields ?? null
+  }
+
+  async savePdfTemplate(key: PdfTemplateKey, fields: Prisma.InputJsonObject) {
+    await this.db.reportPdfTemplate.upsert({
+      where: { laboratoryId_userId_kind: key },
+      create: { ...key, fields },
+      update: { fields },
+    })
+  }
+
+  async removePdfTemplate(key: PdfTemplateKey) {
+    await this.db.reportPdfTemplate.deleteMany({ where: key })
+  }
 
   createDraft(laboratoryId: string, actorId: string, data: DraftData, original?: OriginalPdf) {
     return this.db.$transaction(async (db) => {

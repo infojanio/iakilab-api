@@ -6,7 +6,7 @@ import {GuidedPackage} from './GuidedPackage'
 import {pilots} from '../services/pilots'
 import {PackageCatalog} from './BenchPackages'
 import { useState } from 'react'
-import { fieldText, benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
+import { benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
  type BenchSample, type BenchView, type Calculation, type Method, type MethodDefinition } from '../services/bench'
 import { BenchMemory } from './BenchMemory'
 import { Modal } from './common'
@@ -29,12 +29,14 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  lab?:string;matrix:keyof typeof benchMatrixLabels;packages:BenchView['packages'];methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
  busy:boolean;error:string;clearError:()=>void;send:Send
 }) {
+ const [selectedPilot,setSelectedPilot]=useState<(typeof pilots)[number]>()
+ const [selectedTemplate,setSelectedTemplate]=useState<BenchView['templates'][number]>()
  const [copy,setCopy]=useState<MethodDefinition>()
  const [selection,setSelection]=useState(new Set<string>())
  const [caseText,setCaseText]=useState('')
  const [caseError,setCaseError]=useState('')
  const [imported,setImported]=useState<Record<string,string>>({})
- const [tab,setTab]=useState(2)
+ const [tab,setTab]=useState(1)
  const [definition,setDefinition]=useState<MethodDefinition>()
  const [target,setTarget]=useState<Method>()
  const [reason,setReason]=useState('')
@@ -127,7 +129,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const matches=output.length>0&&output.every(row=>!differs(row.key,row.display))
  return <>
   <nav className="bench-matrix-nav" aria-label="Configuração de bancada">
-   {[2,1,3,0].map(i=>{const label=['Métodos e versões','Catálogo de análises','Meus serviços','Referências e critérios'][i];return <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label}</button>})}
+   {[1,2,3,0].map(i=>{const label=['Métodos e versões','Modelos de ficha','Minhas fichas','Referências e critérios'][i];return <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>{setSelectedTemplate(undefined);setSelectedPilot(undefined);setTab(i)}}>{label}</button>})}
   </nav>
   {tab===3&&<>
    <p>Confira a edição, o contexto e a vigência de cada fonte. Ajuste os critérios na etapa Referências do serviço ou ao criar uma nova versão.</p>
@@ -137,29 +139,70 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     {d.items.flatMap(item=>item.parameters.map(p=><p key={item.methodId+p.key}>{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label||p.key} · {p.unit} · {p.reference||'Critério ainda não confirmado'}</p>))}
    </details>)}
   </>}
-  {tab===2&&canManage&&lab&&<GuidedPackage batch={(template,fields)=>{setTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
+  {tab===2&&canManage&&lab&&<GuidedPackage initialTemplate={selectedTemplate} initialPilot={selectedPilot} batch={(template,fields)=>{setTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
   {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&<>
-   <p>A biblioteca do IAkiLab cria uma cópia local em rascunho. Configure o procedimento e teste um caso conhecido antes da aprovação. Para montar um pacote, abra Meus serviços.</p>
-   {templates.map(({definition:d,fields,serviceFields})=><article className="bench-method-card library-card" key={d.name}>
-    <div><h3>{d.name}</h3><p>{d.kind==='DIRECT'?d.reportPanel?'Registro de resultados finais':'Leitura direta para ensaios avulsos':'Cálculo a partir de leituras'} · {d.criteria}</p>
-    <details><summary>Ver parâmetros · {fields.length} entradas</summary>
-     {fields.map(f=><p key={f.key}>{fieldText(f)}</p>)}
-     {d.kind==='SOIL'&&<p>Indicadores · {serviceFields?.map(f=>f.label).join(', ')}</p>}
-    </details></div>
-    {canManage&&<div className="order-row-actions"><button className="button primary" disabled={busy} onClick={()=>{
-       if(!d.parameters?.length)return edit(d)
-       setSelection(new Set(d.parameters.map(f=>f.key)));setCopy(d)
-     }}>Criar método a partir da ficha</button>
-     {d.templateId&&methods.filter(m=>m.definition.templateId===d.templateId&&m.stage==='APPROVED'&&!methods.some(n=>n.familyId===m.familyId&&n.version>m.version)).map(m=>
-      <button key={m.id} className="button" onClick={()=>edit(d,m)}>Usar modelo em nova versão de {m.definition.name} · v{m.version}</button>)}
-    </div>}
+   <h3>Modelos de ficha</h3>
+   {pilots.filter(p=>p.matrix===matrix).map(p=><article className="bench-method-card library-card" key={p.name}>
+    <div><h3>{p.name}</h3><p>{p.source}</p><small>{p.context}</small></div>
+    {canManage&&lab&&<button type="button" className="button primary" disabled={busy} onClick={()=>{
+     setSelectedTemplate(undefined)
+     setSelectedPilot(p)
+     setTab(2)
+    }}>Configurar ficha</button>}
    </article>)}
+   {!templates.length&&<p>Nenhum modelo disponível para esta matriz.</p>}
+   {templates.map(({definition:d,fields,serviceFields})=>{
+    const parameters=serviceFields?.length?serviceFields:fields
+    const canUseTemplate=Boolean(canManage&&lab&&d.reportPanel&&d.parameters?.length)
+    return <article className="bench-method-card library-card" key={d.name}>
+     <div>
+      <h3>{d.name}</h3>
+      <p>{d.kind==='DIRECT'?'Registro de resultados':'Cálculo a partir de leituras'}</p>
+      <details>
+       <summary>Ver parâmetros ({parameters.length})</summary>
+       {d.reference&&<p>Referência do procedimento {d.reference}</p>}
+       {d.criteria&&<p>Critérios do procedimento {d.criteria}</p>}
+       <div className="table-wrap"><table>
+        <thead><tr><th>Parâmetro</th><th>Unidade</th><th>Método</th><th>Referência</th></tr></thead>
+        <tbody>{parameters.map(f=><tr key={f.key}>
+         <td>{f.label}</td><td>{f.unit||'—'}</td><td>{f.method||'—'}</td>
+         <td>{[f.reference,f.referenceA,f.referenceB].filter(Boolean).join(' · ')||'—'}</td>
+        </tr>)}</tbody>
+       </table></div>
+       {serviceFields?.length&&<details>
+        <summary>Ver entradas da ficha</summary>
+        <ul>{fields.map(f=><li key={f.key}>{[f.label,f.unit,f.method,f.reference].filter(Boolean).join(' · ')}</li>)}</ul>
+       </details>}
+      </details>
+     </div>
+     {canManage&&<div className="order-row-actions">
+      {canUseTemplate&&<button type="button" className="button primary" disabled={busy} onClick={()=>{
+       setSelectedPilot(undefined)
+       setSelectedTemplate({definition:d,fields,serviceFields})
+       setTab(2)
+      }}>Criar ficha com este modelo</button>}
+
+     </div>}
+    </article>
+   })}
   </>}
   {tab===0&&<>
-  <p className="setup-note">Configure, teste e revise a ficha. Depois da aprovação, volte a Meus serviços para continuar o rascunho local.</p>
-  <button className="button" onClick={()=>setTab(2)}>Voltar a Meus serviços</button>
-  {!methods.length?<p>Nenhum método cadastrado. Abra Catálogo de análises para criar uma cópia.</p>:
+  <p className="setup-note">Cadastre e verifique procedimentos analíticos. Métodos aprovados podem ser reutilizados nas fichas do laboratório.</p>
+  <button className="button" onClick={()=>setTab(2)}>Voltar a Minhas fichas</button>
+  {canManage&&templates.length>0&&<details>
+   <summary>Cadastrar método a partir de um procedimento de referência</summary>
+   {templates.map(({definition:d})=><div className="order-row-actions" key={d.name}>
+    <button className="button" disabled={busy} onClick={()=>{
+     if(!d.parameters?.length)return edit(d)
+     setSelection(new Set(d.parameters.map(f=>f.key)))
+     setCopy(d)
+    }}>Cadastrar método · {d.name}</button>
+    {d.templateId&&methods.filter(m=>m.definition.templateId===d.templateId&&m.stage==='APPROVED'&&!methods.some(n=>n.familyId===m.familyId&&n.version>m.version)).map(m=>
+     <button key={m.id} className="button" disabled={busy} onClick={()=>edit(d,m)}>Nova versão de {m.definition.name} · v{m.version}</button>)}
+   </div>)}
+  </details>}
+  {!methods.length?<p>Nenhum método cadastrado. Use um procedimento de referência para começar.</p>:
    !listed.some(m=>m.stage==='APPROVED')&&<p>Nenhuma versão aprovada para atribuição na OS. Confira os rascunhos e os testes ou crie uma versão.</p>}
   <div className="bench-method-list">
    {listed.map(renderMethod)}

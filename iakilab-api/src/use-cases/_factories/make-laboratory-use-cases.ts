@@ -21,7 +21,8 @@ import { makeAttachReportToServiceOrderUseCase } from './make-attach-report-to-s
 import type { LocalPdfStorage } from '../../lib/pdf-storage.js'
 import type { ClientsRepository } from '../../repositories/prisma/Iprisma/clients-repository.js'
 import type { SamplesRepository } from '../../repositories/prisma/Iprisma/samples-repository.js'
-import type { ReportDraftsRepository } from '../../repositories/prisma/Iprisma/report-drafts-repository.js'
+import { makePdfTemplateUseCase } from './make-pdf-template-use-case.js'
+import type { ReportDraftsRepository, PdfTemplateRepository } from '../../repositories/prisma/Iprisma/report-drafts-repository.js'
 import type { DashboardRepository } from '../../repositories/prisma/Iprisma/dashboard-repository.js'
 import type { ReportsRepository } from '../../repositories/prisma/Iprisma/reports-repository.js'
 import type { GetLaboratoryProfileUseCase } from '../users/get-laboratory-profile.js'
@@ -59,7 +60,7 @@ type LaboratoryRepositories = {
   soilAnalysis?: SoilAnalysisRepository
   bench?: BenchRepository
   dashboard: DashboardRepository
-  drafts: ReportDraftsRepository
+  drafts: ReportDraftsRepository & PdfTemplateRepository
 }
 
 export function makeLaboratoryUseCases(
@@ -116,6 +117,7 @@ export function makeLaboratoryUseCases(
       getMetrics: makeGetMetricsUseCase(auth, repositories.dashboard),
     },
     drafts: {
+      pdfTemplate: makePdfTemplateUseCase(auth, repositories.drafts),
       createDraft: makeCreateDraftUseCase(auth, repositories.drafts),
       previewReport: makePreviewReportUseCase(getLaboratoryProfile, reports),
       importReportPdf: makeImportReportPdfUseCase(auth, repositories.drafts, storage),

@@ -3,7 +3,7 @@ import { groupOf } from '../services/analysis-setup'
 import { ProcedurePicker } from './ProcedurePicker'
 import { analyticalLabel, compatibleProcedure, form } from '../services/analytical'
 import type { BenchField } from '../services/bench'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { pilots } from '../services/pilots'
 import {
   compose,
@@ -63,7 +63,11 @@ export function GuidedPackage({
   packages,
   configure,
   batch,
+  initialTemplate,
+  initialPilot,
 }: {
+  initialPilot?: (typeof pilots)[number]
+  initialTemplate?: BenchView['templates'][number]
   batch: (template: Method['definition'], fields: BenchField[]) => void
   configure: (field: BenchField, code: string, existing?: Method) => void
   packages: BenchView['packages']
@@ -147,7 +151,7 @@ export function GuidedPackage({
       step: 2,
       name: p?.name || d.name,
       model: p?.name ?? '',
-      source: '',
+      source: p?.source ?? '',
       context: '',
       rows: rows.map((r) => {
         const list = available(r)
@@ -165,6 +169,10 @@ export function GuidedPackage({
         return {...row,method:list.length===1?list[0].id:undefined}
       })})
   }
+  useEffect(()=>{
+    if(initialPilot)choose(initialPilot)
+    else if(initialTemplate)loadPanel(initialTemplate)
+  },[initialPilot,initialTemplate])
   function add(key: string) {
     if (key) {
       const row = { group: 'Adicionais', key }
@@ -263,7 +271,8 @@ export function GuidedPackage({
     save(value)
     close()
   }
-  const steps=['Serviço','Parâmetros','Métodos','Referências','Revisão']
+  const steps=['Modelo de ficha','Configuração','Revisão']
+  const step=d.step===5?3:d.step===1?1:2
   const pendingCount=selected.filter(r=>criterion(r)===pending).length
   const rowFields=d.rows.map(r=>field(r)??{key:r.key,label:r.key==='chlorine'?'Cloro residual · confirmar fração':r.key,unit:'',required:true})
   const missingDetails=!d.name.trim()||!d.origin.trim()||!d.purpose.trim()
@@ -274,16 +283,16 @@ export function GuidedPackage({
   return (
     <>
       <div className="setup-banner">
-        <div><h3>Meus serviços</h3><p>Comece pelo relatório que o cliente precisa receber. Escolha o modelo e confira os métodos e as referências antes de liberar o pacote.</p></div>
+        <div><h3>Minhas fichas</h3><p>Consulte as fichas do laboratório ou crie uma a partir de um modelo.</p></div>
         <div className="setup-tools">
-          <button className="button primary" onClick={()=>set(blank)}>Configurar novo serviço</button>
+          <button className="button primary" onClick={()=>set(blank)}>Nova ficha</button>
           {saved&&<button className="button" onClick={resume}>Continuar rascunho local</button>}
         </div>
       </div>
       {draft && (
-        <Modal title={d.step+' de 5 · '+steps[d.step-1]} onClose={close}>
+        <Modal title={step+' de 3 · '+steps[step-1]} onClose={close}>
           <div className="service-package guided-package">
-            <ol className="setup-steps">{steps.map((label,index)=><li key={label} aria-current={index+1===d.step?'step':undefined}>{index+1} · {label}</li>)}</ol>
+            <ol className="setup-steps">{steps.map((label,index)=><li key={label} aria-current={index+1===step?'step':undefined}>{index+1} · {label}</li>)}</ol>
             <div className="guided-summary">
               <strong>
                 {matrix === 'SOIL' ? 'Solo' : 'Água e efluentes'} · {d.name} · {d.origin} · {d.purpose}
@@ -296,7 +305,7 @@ export function GuidedPackage({
             {d.step===1&&<div className="form-grid">
               {(['origin', 'purpose', 'name'] as const).map((k) => (
                 <label className="field" key={k}>
-                  {{ origin: 'Origem ou ponto', purpose: 'Finalidade', name: 'Nome do serviço' }[k]}
+                  {{ origin: 'Origem ou ponto', purpose: 'Finalidade', name: 'Nome da ficha' }[k]}
                   <input maxLength={120} value={d[k]} onChange={(e) => patch({ [k]: e.target.value })} />
                 </label>
               ))}
@@ -316,7 +325,7 @@ export function GuidedPackage({
                     <p>
                       {match(p)
                         ? 'Sugestão pela indicação de “' + match(p) + '” na origem ou finalidade.'
-                        : 'Alternativa para esta matriz.'}{' '}
+                        : p.source}{' '}
                       {p.rows.length} parâmetros · {p.context}
                     </p>
                   </div>
@@ -332,13 +341,17 @@ export function GuidedPackage({
               {d.rows.length>0&&<button className="button primary" onClick={()=>advance(2)}>Manter minha seleção</button>}
             </>) : (
               <>
-                {d.step===2&&<>
+                {step===2&&missingDetails&&<p role="alert">Preencha a origem, a finalidade e o nome da ficha.</p>}
+                {step===2&&<div className="form-grid">{(['origin','purpose','name'] as const).map(k=>
+                  <label key={k} className="field">{{origin:'Origem ou ponto',purpose:'Finalidade',name:'Nome da ficha'}[k]}
+                  <input maxLength={120} value={d[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>}
+                {step===2&&<>
                   <p>Escolha o que compõe o serviço. Desmarcar um parâmetro só altera este rascunho. Para incluí-lo no relatório, mantenha-o selecionado.</p>
                   {!!d.rows.length&&<ParameterSelection fields={rowFields} groups={new Map(d.rows.map(r=>[r.key,r.group]))}
                     selected={new Set(selected.map(r=>r.key))}
                     change={keys=>patch({rows:d.rows.map(r=>({...r,excluded:!keys.has(r.key)}))})}/>}
                 </>}
-                {d.step===3&&<>
+                {step===2&&<>
                   <p>Confira as versões sugeridas. Uma única versão aprovada compatível é vinculada automaticamente. Abra a busca da linha para escolher outra técnica ou retomar uma ficha.</p>
                   {panels.map(t=>{
                     const entries=selected.filter(r=>!method(r)&&!available(r).length).map(target)
@@ -352,15 +365,16 @@ export function GuidedPackage({
                 {d.step===5&&<>
                   <h3>Composição do relatório</h3>
                   <p>{d.source||'Fonte não informada'} · {d.context||'Contexto não informado'}</p>
-                  <p>Confira as linhas do pacote. Os resultados serão carregados das análises aprovadas na bancada.</p>
-                  <div className="setup-table"><table><thead><tr><th>Parâmetro</th><th>Unidade</th><th>Método e versão</th><th>Referência</th><th>Exigência</th></tr></thead>
+                  <p>Confira os parâmetros e critérios antes de publicar a ficha.</p>
+                  {source&&<p><strong>Fonte dos critérios</strong> {source}</p>}
+                  <div className="setup-table"><table><thead><tr><th>Parâmetro</th><th>Unidade</th><th>Método e versão</th><th>Critério</th><th>Exigência</th></tr></thead>
                   <tbody>{selected.map(r=>{
                     const f=field(r),m=method(r)
                     return <tr key={r.key}><td>{f?.label||r.key}</td><td>{f?.unit||'—'}</td><td>{m?analyticalLabel(m,r.key):'Pendente'}</td><td>{criterion(r)}</td><td>{r.optional?'Opcional':'Obrigatório'}</td></tr>
                   })}</tbody></table></div>
                   {!!pendingCount&&<p role="status">{pendingCount} critérios ainda pendentes. Volte para conferir as regras ou indicar explicitamente quando a comparação não se aplica.</p>}
                 </>}
-                {d.step === 4 && (
+                {step === 2 && (
                   <>
                     <p>
                       O método descreve a técnica. A referência define como comparar o resultado para este serviço. Fonte citada · {model?.source || 'Serviço próprio'}. Confira a redação, a unidade e
@@ -381,7 +395,7 @@ export function GuidedPackage({
                         <label className="field">
                           Copiar critérios compatíveis e revisar o contexto
                           <select value="" onChange={(e) => applyProfile(e.target.value)}>
-                            <option value="">Escolha uma referência local</option>
+                            <option value="">Escolha um perfil local</option>
                             {profiles.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.definition.name} · v{p.version} · {p.definition.source}
@@ -412,13 +426,13 @@ export function GuidedPackage({
                     )}
                   </>
                 )}
-                {(d.step===3||d.step===4)&&[...new Set(d.rows.map((r) => r.group))].map((group) => {
+                {step===2&&[...new Set(d.rows.map((r) => r.group))].map((group) => {
                   const rows = d.rows.filter((r) => r.group === group && !r.excluded)
                   if (!rows.length) return null
                   return (
                     <fieldset key={group}>
                       <legend>{group}</legend>
-                      {d.step === 3 && (
+                      {step === 2 && (
                         <>
                           <p>Parâmetro · Unidade e expressão · Método analítico · Situação</p>
                           <select
@@ -483,7 +497,7 @@ export function GuidedPackage({
                                 <option value="freeChlorine">Livre</option>
                                 <option value="totalChlorine">Total</option>
                               </select>
-                            ) : d.step === 3 ? (
+                            ) : (
                               <>
                                 {formats(r.key).length > 1 && (
                                   <select
@@ -537,10 +551,6 @@ export function GuidedPackage({
                                 >
                                   Mover acima
                                 </button>
-                              </>
-                            ) : (
-                              <>
-                                <span>{m ? analyticalLabel(m, r.key) : 'Sem método vinculado'}</span>
                                 <select
                                   aria-label={'Critério ' + r.key}
                                   value={r.operator ?? pending}
@@ -599,7 +609,7 @@ export function GuidedPackage({
                     </fieldset>
                   )
                 })}
-                {d.step === 2 && (
+                {step === 2 && (
                   <label className="field">
                     Incluir parâmetro
                     <select value="" onChange={(e) => add(e.target.value)}>
@@ -628,7 +638,7 @@ export function GuidedPackage({
                   </p>
                 )}
                 {conflict && <p>Escolha uma única versão de cada família.</p>}
-                {d.step>=3 && covered !== selected.length && (
+                {step===2 && covered !== selected.length && (
                   <p>
                     Pendentes ·{' '}
                     {selected
@@ -638,21 +648,17 @@ export function GuidedPackage({
                     . Abra a busca para configurar ou aprovar uma versão.
                   </p>
                 )}
-                {d.step>=3&&!items.some((i) => i.required) && <p>Inclua pelo menos um parâmetro obrigatório.</p>}
-                {d.step === 4 && blocked && (
+                {step===2&&!items.some((i) => i.required) && <p>Inclua pelo menos um parâmetro obrigatório.</p>}
+                {step === 2 && blocked && (
                   <p role="alert">
                     Confira nome, origem, finalidade, métodos e critérios. Informe o item da fonte e os
                     limites em ordem crescente ou deixe o critério pendente.
                   </p>
                 )}
-                {d.step===2&&missingDetails&&<p role="alert">Preencha a origem, a finalidade e o nome do serviço.</p>}
-                {d.step===2&&<div className="form-grid">{(['origin','purpose','name'] as const).map(k=>
-                  <label key={k} className="field">{{origin:'Origem ou ponto',purpose:'Finalidade',name:'Nome do serviço'}[k]}
-                  <input maxLength={120} value={d[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>}
-                <button className="button" onClick={()=>advance(d.step-1)}>Voltar</button>
-                {d.step<5 ? (
-                  <button className="button primary" disabled={!selected.length||missingDetails||(d.step===3&&(covered!==selected.length||conflict||items.length>24||!items.some(i=>i.required)))||(d.step===4&&blocked)}
-                    onClick={()=>advance(d.step+1)}>{d.step===2?'Confirmar métodos':d.step===3?'Configurar referências':'Prévia do relatório'}</button>
+                <button className="button" onClick={()=>advance(step===3?2:1)}>Voltar</button>
+                {step===2 ? (
+                  <button className="button primary" disabled={busy||missingDetails||blocked}
+                    onClick={()=>advance(5)}>Revisar ficha</button>
                 ) : (
                   <button
                     className="button primary"
@@ -681,7 +687,7 @@ export function GuidedPackage({
                       }
                     }}
                   >
-                    Aprovar pacote para a OS
+                    Publicar ficha para uso na OS
                   </button>
                 )}
               </>

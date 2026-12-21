@@ -28,7 +28,7 @@ export const pilots = [
     'Portaria GM/MS 888/2021 · Anexo XX',
     /distribui|tratada|potabil/,
     'Redação aplicável',
-    { [physical]: 'fluoride apparentColor ph', [micro]: 'ecoli' },
+    { [physical]: 'turbidity apparentColor fluoride nitrate nitrite freeChlorine', [micro]: 'totalColiforms ecoli' },
   ),
   pilot('Qualidade da água de piscina', 'ABNT NBR 10818:2016', /piscina|recrea/, 'Edição adotada', {
     [physical]:
@@ -56,7 +56,7 @@ export const pilots = [
   ),
   pilot(
     'Esgoto bruto — caracterização de entrada',
-    'CONAMA 430/2011 · citação do piloto',
+    'Caracterização operacional de entrada',
     /entrada|bruto|bruta de esgoto/,
     'Etapa do tratamento',
     {
@@ -80,7 +80,7 @@ export const pilots = [
   ),
   pilot(
     'Fertilidade do solo — análise agronômica',
-    'IN MAPA nº 2 de 09/10/2008 · confirmar citação',
+    'Embrapa · Manual de Métodos de Análise de Solo (2017)',
     /fertilidade|agron|plantio/,
     'Tabela regional adotada',
     {
@@ -93,9 +93,23 @@ export const pilots = [
   ),
   pilot(
     'Efluentes de rotina — lançamento',
-    'Licença de lançamento',
+    'CONAMA 520/2026 · conferir vigência, transição e licença',
     /descarga|saída|lancamento|lançamento|efluente tratado/,
     'Ponto de descarga e licença',
     { [physical]: 'ph waterTemperature bod cod tss settleable oilGrease' },
+  ),
+  pilot(
+    'Água envasada e gelo',
+    'RDC ANVISA 717/2022 · RDC 724/2022 · IN 161/2022 e atualizações',
+    /envasad|gelo/,
+    'Identifique o produto, a categoria e o plano amostral',
+    { [micro]: 'ecoli' },
+  ),
+  pilot(
+    'Água mineral e potável de mesa',
+    'Resolução ANM 193/2024 · RDC ANVISA 717/2022',
+    /mineral|potável de mesa/,
+    'Identifique a fonte, a etapa de controle e a categoria do produto',
+    { [micro]: 'ecoli' },
   ),
 ]

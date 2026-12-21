@@ -4,6 +4,7 @@ import type { makeLaboratoryUseCases } from '../../../use-cases/_factories/make-
 import { verifyJWT } from '../../middlewares/verify-jwt.js'
 import { importReportPdf } from './import-report-pdf.js'
 import { replaceRectificationPdf } from './replace-rectification-pdf.js'
+import { pdfTemplate } from './pdf-template.js'
 import { createDraft } from './create-draft.js'
 import { updateDraft } from './update-draft.js'
 import { submitReport } from './submit-report.js'
@@ -19,6 +20,10 @@ export async function reportDraftRoutes(
 ) {
   const secure = { preHandler: verifyJWT(auth) }
   const preview = { ...secure, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }
+  const template = pdfTemplate(service.pdfTemplate)
+  app.get('/report-pdf-templates/:kind', secure, template)
+  app.put('/report-pdf-templates/:kind', secure, template)
+  app.delete('/report-pdf-templates/:kind', secure, template)
   app.post('/reports/drafts/preview', preview, previewDraft(service.previewReport))
   app.get('/reports/:id/preview', preview, previewSavedReport(service.previewReport))
   app.post('/reports/drafts/import-pdf', secure, importReportPdf(service.importReportPdf))

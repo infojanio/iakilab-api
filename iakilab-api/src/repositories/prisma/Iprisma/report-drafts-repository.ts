@@ -18,6 +18,18 @@ export type DraftTransition = {
   original?: OriginalPdf
 }
 
+export type PdfTemplateKey = {
+  laboratoryId: string
+  userId: string
+  kind: 'WATER' | 'SOIL'
+}
+
+export interface PdfTemplateRepository {
+  getPdfTemplate(key: PdfTemplateKey): Promise<Prisma.JsonValue | null>
+  savePdfTemplate(key: PdfTemplateKey, fields: Prisma.InputJsonObject): Promise<void>
+  removePdfTemplate(key: PdfTemplateKey): Promise<void>
+}
+
 export interface ReportDraftsRepository {
   createDraft(
     lab: string,

@@ -72,6 +72,7 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  reportPdfTemplates ReportPdfTemplate[]
   documentArchives DocumentArchive[]
   benchMethods BenchMethod[]
   benchPackages BenchPackage[]
@@ -113,6 +114,7 @@ model Laboratory {
   reportEvents ReportEvent[]
 }
 model User {
+  reportPdfTemplates ReportPdfTemplate[]
   id String @id @default(uuid()) @db.Uuid
   name String
   email String @unique
@@ -831,4 +833,16 @@ model OfficialOrderPdf {
   createdBy String @db.Uuid
   order ServiceOrder @relation(fields: [laboratoryId, orderId], references: [laboratoryId, id], onDelete: Restrict)
   @@id([laboratoryId, orderId, version])
+}
+
+model ReportPdfTemplate {
+  laboratoryId String     @db.Uuid
+  userId       String     @db.Uuid
+  kind         ReportKind
+  fields       Json
+  updatedAt    DateTime   @updatedAt
+  laboratory   Laboratory @relation(fields: [laboratoryId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([laboratoryId, userId, kind])
 }

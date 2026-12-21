@@ -1,8 +1,9 @@
+import { isTrainingPackage } from './analysis-setup'
 import { benchMatrix, eligibleVersions, outputs, type BenchView, type BenchField } from './bench'
 import { newDraftId, waterCatalog, soilCatalog } from '../data/report-templates'
 import type { ParameterDefinition } from '../types/report-draft'
 
-type Composition = { name:string; lines:ParameterDefinition[]; soilKeys?: Map<string,string> }
+type Composition = { name:string; lines:ParameterDefinition[]; service?:boolean; soilKeys?: Map<string,string> }
 const normalize=(value:string)=>value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/\s+/g,' ')
 function identity(row:ParameterDefinition){
   const label=normalize(row.parameter)
@@ -33,12 +34,12 @@ export function reportModels(soil:boolean,view?:BenchView):Composition[] {
   if(!view)return models
   for(const t of view.templates){
     if(benchMatrix(t.definition)!==matrix||!t.definition.reportPanel)continue
-    const lines=t.fields.map(f=>line(f))
+    const lines=t.fields.map(f=>line(f,f.method,f.reference))
     const soilKeys=soil ? new Map(lines.map((row,i)=>[row.id,t.fields[i].key])) : undefined
     models.push({name:t.definition.name,lines,soilKeys})
   }
   for(const pack of view.packages){
-    if(pack.definition.matrix!==matrix)continue
+    if(pack.definition.matrix!==matrix||isTrainingPackage(pack))continue
     const lines:ParameterDefinition[]=[]
     let valid=true
     for(const item of pack.definition.items){
@@ -49,10 +50,21 @@ export function reportModels(soil:boolean,view?:BenchView):Composition[] {
         if(param.auxiliary)continue
         const f=fields.find(v=>v.key===param.key)
         if(!f){valid=false;break}
-        lines.push(line(f,param.analyticalMethod||f.method,param.reference==='Critério ainda não confirmado'?'':param.reference))
+        const reference=param.reference==='Critério ainda não confirmado'?'':param.reference
+        const criterion=param.criterion
+        const condition=criterion?[criterion.operator,criterion.lower,criterion.upper,criterion.item].filter(Boolean).join(' '):''
+        lines.push(line(f,param.analyticalMethod||f.method,[...new Set([reference,condition,criterion&&pack.definition.source].filter(Boolean))].join(' · ')))
       }
     }
-    if(valid&&lines.length)models.push({name:pack.definition.name+' · v'+pack.version,lines})
+    if(valid&&lines.length)models.push({name:pack.definition.name+' · v'+pack.version,lines,service:true})
+  }
+  for(const method of view.methods){
+    if(method.stage!=='APPROVED'||benchMatrix(method.definition)!==matrix)continue
+    const fields=outputs(method)
+    if(fields.length)models.push({
+      name:method.definition.name+' · método v'+method.version,
+      lines:fields.map(field=>line(field,field.method||method.definition.reference,field.reference)),
+    })
   }
   return models
 }
@@ -62,6 +74,15 @@ export function reportModels(soil:boolean,view?:BenchView):Composition[] {
 // divergir no rótulo ou na unidade. Nunca reinterpretar um resultado já lançado.
 export function composeReport(existing:ParameterDefinition[], model:Composition, filled:Set<string>){
   const updates=new Map<string,ParameterDefinition>()
+  for(const current of existing){
+    if(filled.has(current.id))continue
+    const matches=model.lines.filter(line=>identity(current)===identity(line)&&
+      (!current.method.trim()||normalize(current.method)===normalize(line.method)))
+    if(matches.length!==1)continue
+    const method=current.method||matches[0].method
+    const reference=current.reference||matches[0].reference
+    if(method!==current.method||reference!==current.reference)updates.set(current.id,{...current,method,reference})
+  }
   const missing=missingLines(existing,model.lines).filter(line=>{
     const key=model.soilKeys?.get(line.id)
     if(!key || filled.has(key) || updates.has(key))return true

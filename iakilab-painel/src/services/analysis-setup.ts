@@ -44,3 +44,11 @@ export function parseCases(text:string, fields:BenchField[]) {
   if(!Object.keys(readings).length)throw new Error('Informe ao menos uma linha de teste.')
   return {readings,expected}
 }
+
+
+// Nomes registrados no inventário das aulas de configuração de análises.
+const trainingPackages = new Set([
+  'Água tratada 007 Demo', 'Água 007 Demo', 'Efluentes 007 Demo', 'Solo 007 Demo',
+  'Pacote Água 007 Demo', 'Pacote Efluentes 007 Demo', 'Pacote Solo 007 Demo',
+])
+export const isTrainingPackage = (pack: BenchPackage) => trainingPackages.has(pack.definition.name.trim())

@@ -1,3 +1,4 @@
+import {isTrainingPackage} from '../services/analysis-setup'
 import { useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -83,8 +84,8 @@ function CatalogWorkspace({lab,orderId,laboratoryName,sampleId,matrix,originMatr
   {view&&<Panel title={benchMatrixLabels[matrix]}>
    {view.order&&<p className="bench-catalog-origin">OS {view.order.number}{origin&&<> · Amostra <strong>{origin.identification}</strong></>}</p>}
    {!view.canManage&&<p>O administrador do laboratório configura e aprova as versões.</p>}
-   <MethodCatalog lab={lab} key={matrix} matrix={matrix} packages={view.packages.filter(p=>p.definition.matrix===matrix)} methods={view.methods.filter(method=>benchMatrix(method.definition)===matrix)}
-    templates={view.templates.filter(template=>benchMatrix(template.definition)===matrix)}
+   <MethodCatalog lab={lab} key={matrix} matrix={matrix} packages={view.packages.filter(p=>p.definition.matrix===matrix&&!isTrainingPackage(p))} methods={view.methods.filter(method=>benchMatrix(method.definition)===matrix)}
+    templates={view.templates.filter(template=>benchMatrix(template.definition)===matrix&&template.definition.name!=='Leitura direta')}
     samples={view.order?.samples??[]} canManage={view.canManage} busy={busy} error={error}
     clearError={()=>setError('')} send={send}/>
   </Panel>}
