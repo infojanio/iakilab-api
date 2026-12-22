@@ -1,3 +1,4 @@
+import { assessBenchResult } from '../services/bench-assessment'
 import {analyticalLabel,compatibleProcedure} from '../services/analytical'
 import { PackagePlanning } from './BenchPackages'
 import {
@@ -247,6 +248,7 @@ export function MethodBench({
   const reviewing = eligible.filter(
     ({ assay }) => assay.records[0]?.stage === 'IN_REVIEW',
   )
+  const reviewSummary=eligible.filter(({assay})=>['IN_REVIEW','RETURNED','APPROVED'].includes(assay.records[0]?.stage))
   const approved = eligible.filter(
     ({ assay }) => assay.records[0]?.stage === 'APPROVED',
   )
@@ -937,7 +939,21 @@ export function MethodBench({
                     )}
                   </div>
                 )}
-                {reviewing.map((item) => (
+                {reviewSummary.length>0&&<div className="table-wrap"><table>
+                  <thead><tr><th>Amostra</th><th>Parâmetro</th><th>Resultado</th><th>Unidade</th><th>Critério aplicável</th><th>Avaliação</th><th>Revisão</th><th>Ação</th></tr></thead>
+                  <tbody>{reviewSummary.flatMap(item=>item.assay.records[0].snapshot.results
+                    .filter(row=>row.display!==null).map(row=>{
+                      const assessment=assessBenchResult(item.assay,row)
+                      return <tr key={item.assay.id+':'+row.key}>
+                        <th scope="row">{item.sample.identification}</th><td>{row.label}</td><td>{row.display}</td>
+                        <td>{row.unit||'—'}</td><td>{assessment.reference||'—'}</td>
+                        <td><strong>{assessment.status}</strong></td><td><AssayState assay={item.assay}/></td>
+                        <td><button type="button" className="button small" disabled={busy}
+                          onClick={()=>open(2,item.method,[item])}>Conferir ensaio</button></td>
+                      </tr>
+                    }))}</tbody>
+                </table></div>}
+                {reviewing.filter(item=>!item.assay.records[0].snapshot.results.some(row=>row.display!==null)).map((item) => (
                   <div className="bench-queue-item" key={item.assay.id}>
                     <div>
                       <strong>{item.sample.identification}</strong> ·{' '}
@@ -1499,6 +1515,10 @@ function BenchSheet({
       {!reviewing && (
         <form onSubmit={(event) => void submit('save', event)}>
           <h4>Leituras de bancada</h4>
+          <p role="status">{columns.filter(({assay})=>{
+            const saved=assay.records[0]?.snapshot
+            return saved&&!saved.missing.length&&!Object.keys(saved.errors).length&&saved.results.some(row=>row.display!==null)
+          }).length} de {columns.length} amostras com resultado completo salvo</p>
           {method.definition.kind === 'SOIL' &&
             displayedColumns.map(({ assay, sample }) => {
               const readings = current(assay).readings
@@ -2109,7 +2129,7 @@ function BenchSheet({
         return (
           <section key={assay.id}>
             <h4>
-              {sample.identification} ·{' '}
+              {sample.identification} · {method.definition.name} · v{method.version} ·{' '}
               {record ? stages[record.stage] : 'Aguardando preenchimento'}
             </h4>
             {record?.snapshot.original.soilSource && (
@@ -2132,6 +2152,8 @@ function BenchSheet({
                 antes de enviar.
               </p>
             ) : null}
+            {!reviewing&&(!record||record.snapshot.missing.length>0||Object.keys(record.snapshot.errors).length>0||
+              !record.snapshot.results.some(row=>row.display!==null))&&<p role="status">Amostra com preenchimento pendente.</p>}
             {calculation && (
               <div className={reviewing ? 'bench-review-content' : undefined}>
                 {reviewing && (
@@ -2155,6 +2177,8 @@ function BenchSheet({
                 )}
                 <section>
                   <h4>Resultados e alertas</h4>
+                  {reviewing&&record&&<p>Revisão {record.revision} · {new Date(record.recordedAt).toLocaleString('pt-BR')}
+                    {record.actorId&&<> · Responsável {record.actorId}</>}{record.note&&<> · {record.note}</>}</p>}
                   <BenchMemory data={calculation} />
                 </section>
               </div>

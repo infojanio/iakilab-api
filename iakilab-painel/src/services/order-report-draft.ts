@@ -286,6 +286,7 @@ export function methodConflicts(groups:Projection[]){
 export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Projection[],resultChoices:Record<string,string>={}) {
  const source=current.orderSource
  if(!source||!groups.length)throw new Error('Atribua pelo menos um ensaio e aprove a ficha na bancada.')
+ if(groups.some(group=>!source.sampleIds.includes(group.sampleId)))throw new Error('A revisão pertence a uma amostra fora deste laudo.')
  const pending=groups.filter(group=>!group.approved)
  if(pending.length)throw new Error('Fichas aguardando aprovação: '+pending.map(group=>
   (group.sampleIdentification??group.sampleId)+' · '+(group.methodName??'Ensaio')+' · '+(group.pendingParameters??[]).join(', ')).join('; '))

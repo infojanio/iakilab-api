@@ -5,17 +5,19 @@ import type { InspectionDecision } from '../types/report'
 import { inspectionLabels } from './SampleInspection'
 import { Modal } from './common'
 
-export function OrderReception({order,routes,lab,onClose,onSave}:{
- order:ServiceOrderDetail; routes:Route[]; lab?:string; onClose:()=>void; onSave:(order:ServiceOrderDetail)=>void
+export function OrderReception({order,routes,lab,sampleId,onClose,onSave}:{
+ order:ServiceOrderDetail; routes:Route[]; lab?:string; sampleId?:string; onClose:()=>void; onSave:(order:ServiceOrderDetail)=>void
 }) {
  const [decisions,setDecisions]=useState<Record<string,InspectionDecision>>({})
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
- const samples=order.samples.filter(sample=>order.pending.reception.includes(sample.id))
- const activeSampleIds=new Set(order.samples.filter(sample=>sample.active!==false).map(sample=>sample.id))
+ const activeSamples=[...new Map(order.samples.filter(sample=>sample.active!==false).map(sample=>[sample.id,sample])).values()]
+ const activeSampleIds=new Set(activeSamples.map(sample=>sample.id))
+ const samples=activeSamples.filter(sample=>order.pending.reception.includes(sample.id)&&(!sampleId||sample.id===sampleId))
+ const received=activeSamples.filter(sample=>sample.receivedAt||sample.inspectionDecision).length
  const collected=routes.flatMap(route=>route.stops.flatMap(stop=>stop.plannedBottles
   .filter(bottle=>bottle.collected&&activeSampleIds.has(bottle.sample.id)).map(bottle=>({route,bottle}))))
- const boxes=routes.filter(route=>!route.boxReceipt&&collected.some(row=>row.route.id===route.id))
+ const boxes=routes.filter(route=>!route.boxReceipt&&collected.some(row=>row.route.id===route.id&&(!sampleId||row.bottle.sample.id===sampleId)))
  const read=(form:FormData,key:string)=>String(form.get(key)??'').trim()
  async function submit(event:FormEvent<HTMLFormElement>) {
   event.preventDefault()
@@ -57,6 +59,12 @@ export function OrderReception({order,routes,lab,onClose,onSave}:{
  }
  return <Modal title={'Recebimento da OS '+order.number} onClose={()=>{if(!busy)onClose()}}>
   <form className="collection-form" onSubmit={submit}>
+   <dl className="setup-metrics">
+    <div><dt>Esperadas</dt><dd>{activeSamples.length} amostras</dd></div>
+    <div><dt>Recebidas</dt><dd>{received} amostras</dd></div>
+    <div><dt>Pendentes de recebimento</dt><dd>{activeSamples.length-received} amostras</dd></div>
+   </dl>
+   {!routes.length&&<p>Contagem baseada nas amostras cadastradas nesta OS. Previsão por rota indisponível.</p>}
    <fieldset className="collection-form" disabled={busy}>
     {!!(boxes.length||samples.length)&&<fieldset>
      <legend>Dados comuns da chegada</legend>
@@ -86,8 +94,8 @@ export function OrderReception({order,routes,lab,onClose,onSave}:{
      {samples.map(sample=>{
       const byRoute=[...new Map(collected.filter(row=>row.bottle.sample.id===sample.id)
        .map(row=>[row.route.id,row.route])).values()]
-      return <details className="preparation-record" key={sample.id}>
-       <summary>{sample.identification} · {sample.collectionOrigin?.location||sample.collectionPoint||sample.type} · {inspectionLabels[decisions[sample.id]??'ACCEPTED']}</summary>
+      return <details className="preparation-record" key={sample.id} open={sampleId===sample.id||undefined}>
+       <summary>{sample.identification} · {sample.collectionOrigin?.location||sample.collectionPoint||sample.type} · {decisions[sample.id]?inspectionLabels[decisions[sample.id]]:'Aguardando inspeção'}</summary>
        {sample.collectedAt&&<p>Coleta registrada em {new Date(sample.collectedAt).toLocaleString('pt-BR')}.</p>}
        {byRoute.length>1&&<label className="field">Caixa de referência<select name={'box.'+sample.id}>
         {byRoute.map(route=><option key={route.id} value={route.id}>{route.name||'Rota de coleta'}</option>)}
@@ -117,8 +125,8 @@ export function OrderReception({order,routes,lab,onClose,onSave}:{
    {error&&<p role="alert" className="error">{error}</p>}
    <div className="modal-actions">
     <button type="button" className="button" onClick={onClose} disabled={busy}>Cancelar</button>
-    <button className="button primary" type="submit" value="close" disabled={busy}>{busy?'Salvando…':boxes.length||samples.length?'Receber e encerrar OS':'Encerrar OS'}</button>
-    {!!(boxes.length||samples.length)&&<button className="button" type="submit" value="save" disabled={busy}>Salvar recebimento</button>}
+    {!sampleId&&<button className="button primary" type="submit" value="close" disabled={busy}>{busy?'Salvando…':boxes.length||samples.length?'Receber e encerrar OS':'Encerrar OS'}</button>}
+    {!!(boxes.length||samples.length)&&<button className={sampleId?"button primary":"button"} type="submit" value="save" disabled={busy}>Salvar recebimento</button>}
    </div>
   </form>
  </Modal>

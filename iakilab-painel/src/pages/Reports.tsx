@@ -123,8 +123,32 @@ const [report,setReport]=useState<Report|null>(null);const [loading,setLoading]=
  const benchPending=orderSource?.sampleIds.some(sampleId=>!orderSource.bench[sampleId]?.trim()&&!orderSource.calculations?.[sampleId]&&!methodSamples.has(sampleId))??false
  const orderPath=(report?.serviceOrderId||intendedOrder)?base+'/service-orders/'+(report?.serviceOrderId||intendedOrder)+'#proxima-acao':undefined
  const canPreview = report?.status !== 'ASSINADO' && (report?.reportKind === 'WATER' || report?.reportKind === 'SOIL')
-return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." />
+ const reportActions=!demo&&!loading&&!error&&report?.revision&&user&&<div className="order-row-actions">
+  {canPreview&&<button className={report.status==='RASCUNHO'&&!needsOrderLink&&!benchPending&&!soilApprovalPending&&!soilStale&&!needsCorrectedPdf?'button':'button primary'} onClick={()=>setPreview(true)}>Conferir prévia</button>}
+  {needsOrderLink&&<button className="button primary" disabled={pending} onClick={()=>void attachToOrder()}>Vincular laudo à OS</button>}
+  {report.status==='RASCUNHO'&&<>
+   {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'+(intendedOrder?'?'+new URLSearchParams({os:intendedOrder}):'')}>Editar rascunho</Link>}
+   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf||benchPending||soilApprovalPending||soilStale} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
+  </>}
+  {report.status==='AGUARDANDO_VALIDACAO'&&user.role==='ADMIN'&&<>
+   <button className="button" disabled={pending} onClick={()=>setReturning(true)}>Devolver para ajustes</button>
+   <button className="button primary" disabled={pending||soilStale} onClick={()=>void transition('validate')}>Validar laudo</button>
+  </>}
+  {report.status==='VALIDADO'&&user.role==='ADMIN'&&soilStale&&
+   <button className="button primary" disabled={pending} onClick={()=>setReturning(true)}>Reabrir para atualizar os cálculos</button>}
+  {report.status==='VALIDADO'&&user.role==='ADMIN'&&!soilStale&&signer&&(signer.status==='VALID'||signer.status==='EXPIRING_SOON')&&
+   <button className="button primary" disabled={pending} onClick={()=>setConfirmIssue(true)}>
+    {report.signatureStatus==='FAILED'?'Tentar emissão novamente':'Emitir e assinar'}
+   </button>}
+  {report.status==='ASSINADO'&&pdf&&<a className="button primary" href="#pdf-assinado">Abrir PDF assinado</a>}
+  {report.publicCode&&<Link className="button" to={'/consulta?code='+encodeURIComponent(report.publicCode)}>Abrir consulta pública</Link>}
+  {pending&&<span role="status">Atualizando laudo…</span>}
+ </div>
+return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLeft size={16}/>{orderPath?'Voltar à ordem de serviço':'Voltar aos laudos'}</Link><Heading eyebrow="DOCUMENTO LABORATORIAL" title={report?.identification||'Detalhes do laudo'} description="Dados da amostra, resultados e rastreabilidade em um só lugar." action={reportActions||undefined} />
  {feedback&&<p role="status">{feedback}</p>}
+ {report&&<p>Origem · {orderSource?'Ordem de serviço e fichas da bancada':report.reportKind==='PDF_UPLOAD'?'PDF importado':'Registro manual'}</p>}
+ {report?.status==='AGUARDANDO_VALIDACAO'&&user?.role!=='ADMIN'&&<p role="status">A validação aguarda um administrador do laboratório.</p>}
+ {needsOrderLink&&<p role="status">Vincule o laudo à ordem de serviço antes de enviá-lo para revisão.</p>}
  {!demo&&report?.status==='ASSINADO'&&<Panel title="Cópia externa do PDF" action=
   {<button className="button" onClick={()=>setReload(value=>value+1)}>Atualizar situação</button>}>
   <div className="order-row-actions"><DocumentArchiveStatus archive={report.archive}/></div>
@@ -166,26 +190,7 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
   <p role="status">{signer ? describeSigner(signer) : signerLoadError ? 'Não foi possível consultar o certificado.' : 'Consultando o certificado…'}</p>
   {signer&&'validFrom' in signer&&<p>Validade de {certificateDate(signer.validFrom)} a {certificateDate(signer.validUntil)}.</p>}
  </Panel>}
- {!demo&&!loading&&!error&&report?.revision&&user&&<div className="modal-actions">
-  {canPreview&&<button className="button" onClick={()=>setPreview(true)}>Conferir modelo</button>}
-  {needsOrderLink&&<button className="button primary" disabled={pending} onClick={()=>void attachToOrder()}>Vincular laudo à OS</button>}
-  {report.status==='RASCUNHO'&&<>
-   {(report.reportKind==='WATER'||report.reportKind==='SOIL')&&<Link className="button" to={base+'/reports/'+report.id+'/edit'+(intendedOrder?'?'+new URLSearchParams({os:intendedOrder}):'')}>Editar rascunho</Link>}
-   {!needsOrderLink&&<button className="button primary" disabled={pending||needsCorrectedPdf||benchPending||soilApprovalPending||soilStale} onClick={()=>void transition('submit')}>Enviar para revisão</button>}
-  </>}
-  {report.status==='AGUARDANDO_VALIDACAO'&&user.role==='ADMIN'&&<>
-   <button className="button" disabled={pending} onClick={()=>setReturning(true)}>Devolver para ajustes</button>
-   <button className="button primary" disabled={pending||soilStale} onClick={()=>void transition('validate')}>Validar laudo</button>
-  </>}
-  {report.status==='VALIDADO'&&user.role==='ADMIN'&&soilStale&&
-   <button className="button primary" disabled={pending} onClick={()=>setReturning(true)}>Reabrir para atualizar os cálculos</button>}
-  {report.status==='VALIDADO'&&user.role==='ADMIN'&&!soilStale&&signer&&(signer.status==='VALID'||signer.status==='EXPIRING_SOON')&&
-   <button className="button primary" disabled={pending} onClick={()=>setConfirmIssue(true)}>
-    {report.signatureStatus==='FAILED'?'Tentar emissão novamente':'Emitir e assinar'}
-   </button>}
-  {report.publicCode&&<Link className="button" to={'/consulta?code='+encodeURIComponent(report.publicCode)}>Abrir consulta pública</Link>}
-  {pending&&<span role="status">Atualizando laudo…</span>}
- </div>}{returning&&<Modal title="Devolver laudo para ajustes" onClose={()=>{if(!pending)setReturning(false)}}>
+ {returning&&<Modal title="Devolver laudo para ajustes" onClose={()=>{if(!pending)setReturning(false)}}>
   <form onSubmit={event=>{event.preventDefault();if(returnReason.trim())void transition('return',returnReason.trim())}}>
    <label className="field">Motivo da devolução<textarea value={returnReason} onChange={event=>setReturnReason(event.target.value)} required maxLength={2000} disabled={pending}/></label>
    {actionError&&<p role="alert" className="error">{actionError}</p>}
@@ -195,7 +200,7 @@ return <><Link className="back-link" to={orderPath||base+'/reports'}><ChevronLef
   <p>O PDF final ficará acessível a quem tiver o link ou o QR Code após a verificação da assinatura.</p>
   <button className="button primary" onClick={()=>{setConfirmIssue(false);void transition('issue')}}>Confirmar emissão</button>
  </Modal>}{preview&&canPreview&&report&&<Modal title="Prévia do laudo" onClose={()=>setPreview(false)}><StructuredPdfPreview reportId={report.id} laboratoryId={user?.laboratoryId||''}/></Modal>}
- {loading?<Skeleton/>:error?<div className="error">{error}</div>:!report?<Empty title="Laudo não encontrado"/>:<><div className="workflow">{Object.entries(statusLabels).map(([value,label],i)=><div key={value} className={report.status===value?'selected':''}><span>{i+1}</span>{label}{i<3&&<ChevronRight size={16}/>}</div>)}</div><div className="detail-grid"><Panel title="Cliente e identificação" action={<Status value={report.status}/>}><dl><dt>Cliente</dt><dd>{report.customerName||'—'}</dd><dt>CPF / CNPJ</dt><dd>{report.document||'—'}</dd><dt>E-mail</dt><dd>{report.email||'—'}</dd><dt>Telefone</dt><dd>{report.phone||'—'}</dd><dt>Endereço</dt><dd>{report.address||'—'}</dd><dt>Emissão</dt><dd>{date(report.createdAt)}</dd></dl></Panel><Panel title="Amostra e coleta"><dl><dt>Tipo</dt><dd>{report.sampleType||'—'}</dd><dt>Origem</dt><dd>{report.sampleOrigin||'—'}</dd><dt>Data de entrada</dt><dd>{date(report.entryDate)}</dd><dt>Coleta</dt><dd>{date(report.collectionDate)} · {report.collectionTime||'—'}</dd><dt>Coletor</dt><dd>{report.collectionAgent||'—'}</dd><dt>Responsável técnico</dt><dd>{report.technicianName||'—'}</dd></dl></Panel></div><Panel title="Resultados laboratoriais" subtitle={demo?'Valores fictícios; referências apenas ilustrativas.':undefined}><div className="table-wrap"><table><thead><tr><th>PARÂMETRO</th><th>RESULTADO</th><th>UNIDADE</th><th>REFERÊNCIA</th></tr></thead><tbody>{results.map((r,i)=><tr key={i}><td>{r.parameter}</td><td><strong>{r.result}</strong></td><td>{r.unit}</td><td>{r.reference}</td></tr>)}</tbody></table>{!results.length&&<Empty title="Resultados não disponíveis neste formato"/>}</div><div className="panel-note"><strong>Observações</strong><p>{report.notes||'Nenhuma observação registrada.'}</p></div></Panel><div className="detail-grid"><Panel title="Documento PDF"><AuthorizedReportPdf key={`${user?.laboratoryId}:${report.id}:${pdf}`} url={pdf} reportName={report.identification||report.id} demo={demo}/></Panel>{!demo&&report.originalPdfUrl&&<Panel title="PDF original privado"><AuthorizedReportPdf
+ {loading?<Skeleton/>:error?<div className="error">{error}</div>:!report?<Empty title="Laudo não encontrado"/>:<><div className="workflow">{Object.entries(statusLabels).map(([value,label],i)=><div key={value} className={report.status===value?'selected':''}><span>{i+1}</span>{label}{i<3&&<ChevronRight size={16}/>}</div>)}</div><div className="detail-grid"><Panel title="Cliente e identificação" action={<Status value={report.status}/>}><dl><dt>Cliente</dt><dd>{report.customerName||'—'}</dd><dt>CPF / CNPJ</dt><dd>{report.document||'—'}</dd><dt>E-mail</dt><dd>{report.email||'—'}</dd><dt>Telefone</dt><dd>{report.phone||'—'}</dd><dt>Endereço</dt><dd>{report.address||'—'}</dd><dt>Emissão</dt><dd>{date(report.createdAt)}</dd></dl></Panel><Panel title="Amostra e coleta"><dl><dt>Tipo</dt><dd>{report.sampleType||'—'}</dd><dt>Origem</dt><dd>{report.sampleOrigin||'—'}</dd><dt>Data de entrada</dt><dd>{date(report.entryDate)}</dd><dt>Coleta</dt><dd>{date(report.collectionDate)} · {report.collectionTime||'—'}</dd><dt>Coletor</dt><dd>{report.collectionAgent||'—'}</dd><dt>Responsável técnico</dt><dd>{report.technicianName||'—'}</dd></dl></Panel></div><Panel title="Resultados laboratoriais" subtitle={demo?'Valores fictícios; referências apenas ilustrativas.':undefined}><div className="table-wrap"><table><thead><tr><th>PARÂMETRO</th><th>RESULTADO</th><th>UNIDADE</th><th>REFERÊNCIA</th></tr></thead><tbody>{results.map((r,i)=><tr key={i}><td>{r.parameter}</td><td><strong>{r.result}</strong></td><td>{r.unit}</td><td>{r.reference}</td></tr>)}</tbody></table>{!results.length&&<Empty title="Resultados não disponíveis neste formato"/>}</div><div className="panel-note"><strong>Observações</strong><p>{report.notes||'Nenhuma observação registrada.'}</p></div></Panel><div className="detail-grid"><div id="pdf-assinado"><Panel title="Documento PDF"><AuthorizedReportPdf key={`${user?.laboratoryId}:${report.id}:${pdf}`} url={pdf} reportName={report.identification||report.id} demo={demo}/></Panel></div>{!demo&&report.originalPdfUrl&&<Panel title="PDF original privado"><AuthorizedReportPdf
  key={report.id+':original'} url={authorizedPdfUrl(report.originalPdfUrl)} reportName={(report.identification||report.id)+'-original'} demo={false}/></Panel>}
  <Panel title="Histórico de validação">{report.validationHistory?.length?<div className="history">{report.validationHistory.map((h,i)=><div key={i}><span className="online-dot"/><strong>{h.description}{h.reason && ' · '+h.reason}</strong><small>{date(h.date)}</small></div>)}</div>:<Empty title="Sem histórico disponível"/>}</Panel></div></>}</>}
 

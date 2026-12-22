@@ -482,3 +482,32 @@ test('Modelo completo de solo ajusta somente linhas legadas vazias e preserva os
  assert.equal(kept.missing.length,2)
  assert.equal(rows[18].unit,'%')
 })
+
+test('Bench assessment uses the pinned criterion, context, unit and unqualified result', async()=>{
+  const {assessBenchResult}=await moduleOf('src/services/bench-assessment.ts')
+  const parameter={key:'ph',unit:'',reference:'Faixa 6 9 · Regra de teste',criterion:{operator:'Faixa',lower:'6',upper:'9'}}
+  const definition={context:'Água fictícia',source:'Referência de teste',items:[{methodId:'m',parameters:[parameter]}]}
+  const assay={methodId:'m',package:{definition}}
+  const row={key:'ph',unit:'',raw:'9.000000000001',display:'9,00'}
+  assert.equal(assessBenchResult(assay,row).status,'Fora do limite')
+  assert.equal(assessBenchResult(assay,{...row,raw:'9',display:'9'}).status,'Dentro do limite')
+  assert.equal(assessBenchResult(assay,{...row,display:'< LQ'}).status,'Critério a confirmar')
+  assert.equal(assessBenchResult(assay,{...row,unit:'mg/L'}).status,'Critério a confirmar')
+  assert.equal(assessBenchResult({...assay,package:{definition:{...definition,context:''}}},row).status,'Critério a confirmar')
+  assert.equal(assessBenchResult({methodId:'m'},row).status,'Sem critério configurado')
+})
+
+test('Report draft rejects an unapproved correction and pins the approved revision to its sample',async()=>{
+  const {prepareMethodDraft}=await moduleOf('src/services/order-report-draft.ts')
+  const draft={...templates.createStructuredDraft('SOIL'),soilParameters:[],
+    soilSamples:[{id:'b',results:{}},{id:'a',results:{}}],
+    orderSource:{orderId:'os',requestId:'request',sampleIds:['a','b'],bench:{}}}
+  const row={id:'os-ensaio-ph',parameter:'pH',unit:'',method:'Método local',reference:'',result:'6,2',group:'SOIL'}
+  const a={assayId:'ensaio-a',sampleId:'a',methodId:'m',methodVersion:1,revision:5,approved:true,rows:[row]}
+  const b={...a,assayId:'ensaio-b',sampleId:'b',revision:3,rows:[{...row,result:'5,1'}]}
+  assert.throws(()=>prepareMethodDraft(draft,[{...a,approved:false},b]),/aguardando aprovação/)
+  assert.throws(()=>prepareMethodDraft(draft,[a,{...b,sampleId:'outro'}]),/fora deste laudo/)
+  const {draft:updated}=prepareMethodDraft(draft,[a,b])
+  assert.deepEqual(updated.soilSamples.map(sample=>sample.results[row.id]),['5,1','6,2'])
+  assert.equal(updated.orderSource.assays['ensaio-a'].revision,5)
+})
