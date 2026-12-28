@@ -33,14 +33,14 @@ export const benchCommand = z.discriminatedUnion('action', [
 export class ManageBenchUseCase {
   constructor(private auth:AuthService,private repository:BenchRepository) {}
 
-  async execute(scope:Scope, command:z.infer<typeof benchCommand>|{action:'list';orderId?:string}) {
+  async execute(scope:Scope, command:z.infer<typeof benchCommand>|{action:'list';orderId?:string;versions?:'all'}) {
     const lab=await this.auth.tenant(scope.actor,scope.laboratoryId)
     const actor=scope.actor.user.id
     const calculate=(method:{definition:unknown},readings:Parameters<typeof calculateBench>[1],parameterKeys?:string[],configuring=false)=>
       calculateBench(definitionSchema.parse(method.definition),readings,parameterKeys,configuring)
     switch(command.action) {
       case 'list': {
-        const [methods,packages,order]=await Promise.all([this.repository.methods(lab),this.repository.packages(lab),
+        const [methods,packages,order]=await Promise.all([this.repository.methods(lab),this.repository.packages(lab,command.versions),
           command.orderId?this.repository.workspace(lab,command.orderId):undefined])
         return {packages,templates:library.map(definition=>({definition,fields:benchFields(definition),serviceFields:serviceFields(definition)})),
           methods:methods.map(method=>{
@@ -66,6 +66,9 @@ export class ManageBenchUseCase {
         return this.repository.review(lab,actor,command.orderId,command.assayId,command.revision,command.decision,command.note)
       default:
         requireLaboratoryAdmin(scope)
+        if((command.action==='create'||command.action==='configure')&&command.definition.kind==='DIRECT'&&
+          command.definition.parameters.some(f=>f.key==='ph'&&/^(?:SME?WW\s*)?4500\s*[-–]?\s*B\b/i.test(f.method?.trim()||'')))
+          throw new AppError(422,'BENCH_PROCEDURE_REQUIRED')
         return this.repository.changeMethod(lab,actor,command as MethodChange,(method,readings,expected)=>{
           const calculation=calculate(method,readings,[],true)
           requireComplete(calculation)

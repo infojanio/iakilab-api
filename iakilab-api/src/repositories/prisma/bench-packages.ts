@@ -35,7 +35,7 @@ export function publishPackage(db: PrismaClient, laboratoryId: string, approvedB
       for(const p of item.parameters){
         if(approved.kind==='DIRECT'&&approved.reportPanel){
           const code=procedure(approved,p)
-          if(!code||p.analyticalMethod&&p.analyticalMethod!==code)
+          if(!code|| (p.key==='ph'&&/^(?:SME?WW\s*)?4500\s*[-–]?\s*B\b/i.test(code)) ||p.analyticalMethod&&p.analyticalMethod!==code)
             throw new MissingProcedure(approved.parameters.find(f=>f.key===p.key)?.label??p.key)
           p.analyticalMethod=code
         }else if(p.analyticalMethod)throw invalid()

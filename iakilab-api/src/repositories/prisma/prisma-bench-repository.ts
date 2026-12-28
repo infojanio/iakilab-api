@@ -25,8 +25,8 @@ const latest = { orderBy:{revision:'desc'}, take:1 } as const
 export class PrismaBenchRepository implements BenchRepository {
   constructor(private db:PrismaClient) {}
 
-  packages(laboratoryId:string) {
-    return this.db.benchPackage.findMany({where:{laboratoryId},orderBy:{version:'desc'}, distinct:['familyId']})
+  packages(laboratoryId:string,versions?:'all') {
+    return this.db.benchPackage.findMany({where:{laboratoryId},orderBy:{version:'desc'}, distinct:versions==='all'?undefined:['familyId']})
   }
   publishPackage: BenchRepository['publishPackage'] = (...args) => publishPackage(this.db,...args)
   assignPackage: BenchRepository['assignPackage'] = (...args) => assignPackage(this.db,...args)
@@ -167,7 +167,9 @@ export class PrismaBenchRepository implements BenchRepository {
           const vmp=parameter?.reference
           const evaluation=parameter?.criterion?assess(parameter.criterion,row.display):undefined
           if(evaluation)calculation.alerts.push(row.label+' · '+evaluation)
-          row.reference=[vmp,evaluation,pack.source,pack.validFrom&&'Desde '+pack.validFrom,pack.validUntil&&'Até '+pack.validUntil]
+          const b=parameter?.criterion?.basis
+          const refs=b?[b.source,b.edition,b.condition,b.expression]:parameter?.reference==='Sem comparação aplicável'?[]:[pack.source]
+          row.reference=[vmp,evaluation,...refs,pack.validFrom&&'Desde '+pack.validFrom,pack.validUntil&&'Até '+pack.validUntil]
             .filter(Boolean).join(' · ')
           row.method ||= definition.reference
         }

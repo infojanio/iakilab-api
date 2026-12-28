@@ -59,6 +59,7 @@ export function suggestions(key: string) {
         },
       ]
     : []
+  if(key==='ph') list.push({code:'SMWW 4500-H⁺ B', source:'Standard Methods · eletrometria · conferir técnica e edição',prefill:false})
   if (key === 'nitrate')
     list.push({
       code: 'SMEWW 4500 NO₃⁻ D ou 4110 B',

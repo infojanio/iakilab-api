@@ -10,7 +10,7 @@ export type MethodChange =
   | { action:'approve'|'archive'; id:string; revision:number }
 
 export interface BenchRepository {
-  packages(lab:string): Promise<unknown[]>
+  packages(lab:string,versions?:'all'): Promise<unknown[]>
   publishPackage(lab:string,actor:string,definition:PackageDefinition,previousId?:string):Promise<unknown>
   assignPackage(lab:string,actor:string,command:PackageAssignment):Promise<unknown>
   methods(lab: string): Promise<BenchMethod[]>

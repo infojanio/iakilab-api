@@ -86,7 +86,7 @@ export function ProcedurePicker({
             </button>
           </div>
         ))}
-        <strong>Sugestões da biblioteca</strong>
+        <strong>Sugestão a confirmar</strong>
         {suggestions(key)
           .filter((s) => matches(s.code))
           .map((s) => (

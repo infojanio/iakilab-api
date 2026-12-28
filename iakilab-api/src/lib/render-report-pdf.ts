@@ -179,7 +179,8 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
       const group = samples.slice(first, first + 3)
       heading('ANÁLISE DE SOLO · ' + identification)
       fields([
-        ...(draft.orderReference ? [['Ordem de serviço', draft.orderReference] as [string, unknown]] : []),
+        ...(object(draft.sheet).name ? [['Ficha de origem',value(object(draft.sheet).name)+' · v'+object(draft.sheet).version] as [string, unknown]] : []),
+      ...(draft.orderReference ? [['Ordem de serviço', draft.orderReference] as [string, unknown]] : []),
         ['Cliente', draft.customerName],
         ['CPF / CNPJ', draft.document],
         ['Propriedade', draft.property],
@@ -244,6 +245,7 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
     ])
     heading('2. Informações de amostragem')
     fields([
+      ...(object(draft.sheet).name ? [['Ficha de origem',value(object(draft.sheet).name)+' · v'+object(draft.sheet).version] as [string, unknown]] : []),
       ...(draft.orderReference ? [['Ordem de serviço', draft.orderReference] as [string, unknown]] : []),
       ...(draft.sampleCode ? [['Código interno', draft.sampleCode] as [string, unknown]] : []),
       ...(draft.sampleOriginalIdentification ? [['Identificação original', draft.sampleOriginalIdentification] as [string, unknown]] : []),
@@ -265,7 +267,7 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
       ],
       ['Coletor', draft.collectionAgent],
       ['Chuva durante a coleta', draft.rainCondition],
-      ['Referência normativa', draft.normativeReference],
+      ['Referências e critérios de comparação', draft.normativeReference],
       ['Enquadramento', draft.classification],
     ])
     const field = records(draft.fieldResults)
@@ -282,14 +284,16 @@ async function renderStructured(report: ReportLayout, laboratory: LaboratoryHead
         paragraph('Nenhum ensaio selecionado para este grupo.')
         return
       }
+      const lq=rows.some(row=>value(row.quantificationLimit))
       table(
-        ['Parâmetro', 'Resultado', 'Data do ensaio', 'Unidade', 'Referência / VMP', 'Método analítico'],
-        [0.22, 0.13, 0.13, 0.12, 0.18, 0.22],
+        ['Parâmetro', 'Resultado', 'Data do ensaio', 'Unidade', ...(lq?['LQ']:[]), 'Critério de comparação', 'Método analítico'],
+        lq?[.17,.11,.12,.10,.08,.23,.19]:[.19,.12,.13,.11,.24,.21],
         rows.map((row) => [
           shown(row.parameter),
           shown(row.result, draft.orderSource ? 'Pendente' : '—'),
           date(row.assayDate) || '—',
           shown(row.unit, '—'),
+          ...(lq?[shown(row.quantificationLimit,'—')]:[]),
           shown(row.reference, 'Referência não configurada'),
           shown(row.method, '—'),
         ]),

@@ -3,7 +3,7 @@ import { ParameterSelection } from './ParameterSelection'
 import { selectedFields, parseCases } from '../services/analysis-setup'
 import { suggestions, form } from '../services/analytical'
 import {GuidedPackage} from './GuidedPackage'
-import {pilots} from '../services/pilots'
+import {pilots, starterPackages} from '../services/pilots'
 import {PackageCatalog} from './BenchPackages'
 import { useState } from 'react'
 import { benchMatrix, benchMatrixLabels, emptyReadings, type BenchField, type BenchReadings,
@@ -29,6 +29,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  lab?:string;matrix:keyof typeof benchMatrixLabels;packages:BenchView['packages'];methods:Method[];templates:BenchView['templates'];samples:BenchSample[];canManage:boolean
  busy:boolean;error:string;clearError:()=>void;send:Send
 }) {
+ const [revision,revise]=useState<BenchView['packages'][number]>()
  const [selectedPilot,setSelectedPilot]=useState<(typeof pilots)[number]>()
  const [selectedTemplate,setSelectedTemplate]=useState<BenchView['templates'][number]>()
  const [copy,setCopy]=useState<MethodDefinition>()
@@ -36,8 +37,16 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const [caseText,setCaseText]=useState('')
  const [caseError,setCaseError]=useState('')
  const [imported,setImported]=useState<Record<string,string>>({})
- const [tab,setTab]=useState(1)
+ const [tab,setTab]=useState(2)
+
+ function openTab(next:number) {
+  revise(undefined)
+  setSelectedTemplate(undefined)
+  setSelectedPilot(undefined)
+  setTab(next)
+ }
  const [definition,setDefinition]=useState<MethodDefinition>()
+ const invalidLimits=definition?.parameters?.some(f=>Number(f.detectionLimit)>Number(f.quantificationLimit))
  const [target,setTarget]=useState<Method>()
  const [reason,setReason]=useState('')
  const [readings,setReadings]=useState<BenchReadings>(emptyReadings)
@@ -129,21 +138,40 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const matches=output.length>0&&output.every(row=>!differs(row.key,row.display))
  return <>
   <nav className="bench-matrix-nav" aria-label="Configuração de bancada">
-   {[1,2,3,0].map(i=>{const label=['Métodos e versões','Modelos de ficha','Minhas fichas','Referências e critérios'][i];return <button key={label} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i} onClick={()=>{setSelectedTemplate(undefined);setSelectedPilot(undefined);setTab(i)}}>{label}</button>})}
+   {[2,1,3,0,5].map(i=>{
+    const label=['Métodos e versões','Modelos de ficha','Minhas fichas','Referências e critérios','Pacotes de análises','Histórico de alterações'][i]
+    return <button key={i} className={tab===i?'button primary':'button'} disabled={busy} aria-pressed={tab===i}
+     onClick={()=>openTab(i)}>{label}</button>
+   })}
   </nav>
+  {tab===5&&<>
+   <h3>Versões dos métodos</h3>
+   {!positions.length&&<p>Nenhuma versão registrada nesta matriz.</p>}
+   {positions.map(m=><details key={m.id} className="setup-history">
+    <summary>{m.definition.name} · v{m.version} · {methodStages[m.stage]}</summary>
+    <p>Motivo da alteração — {m.reason}</p>
+    {m.approvedAt&&<p>Aprovação em {new Date(m.approvedAt).toLocaleString('pt-BR')}</p>}
+    <p>Referência — {m.definition.reference}</p>
+    <p>Aceitação — {m.definition.criteria}</p>
+    {m.definition.formulaNote&&<p>Fórmula — {m.definition.formulaNote}</p>}
+    {m.definition.qualityControl&&<p>Controle de qualidade — {m.definition.qualityControl}</p>}
+    {m.definition.parameters?.map(f=><p key={f.key}>{f.label} · {f.unit} · {f.method}
+     {f.detectionLimit&&' · LD '+f.detectionLimit}{f.quantificationLimit&&' · LQ '+f.quantificationLimit}</p>)}
+   </details>)}
+  </>}
   {tab===3&&<>
-   <p>Confira a edição, o contexto e a vigência de cada fonte. Ajuste os critérios na etapa Referências do serviço ou ao criar uma nova versão.</p>
-   {pilots.filter(p=>p.matrix===matrix).map(p=><article className="setup-source" key={p.name}><strong>{p.name}</strong><span>{p.source}</span><small>{p.context}</small></article>)}
+   <p>Confira a edição, o contexto e a vigência de cada fonte. Ajuste os critérios na etapa Ajustar ficha ou ao criar uma nova versão.</p>
+   {[...starterPackages,...pilots].filter(p=>p.matrix===matrix).map(p=><article className="setup-source" key={p.name}><strong>{p.name}</strong><span>{p.source}</span><small>{p.context}</small></article>)}
    {packages.map(({id,definition:d,version})=><details key={id}><summary>{d.name} · v{version} · {d.source||'Referência pendente'}</summary>
     <p>{[d.origin,d.purpose,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
     {d.items.flatMap(item=>item.parameters.map(p=><p key={item.methodId+p.key}>{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label||p.key} · {p.unit} · {p.reference||'Critério ainda não confirmado'}</p>))}
    </details>)}
   </>}
-  {tab===2&&canManage&&lab&&<GuidedPackage initialTemplate={selectedTemplate} initialPilot={selectedPilot} batch={(template,fields)=>{setTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
-  {tab===2&&<PackageCatalog {...{methods,packages,matrix,busy,canManage,send,error}}/>}
+  {tab===2&&canManage&&lab&&<GuidedPackage revision={revision} key={lab+matrix} initialTemplate={selectedTemplate} initialPilot={selectedPilot} batch={(template,fields)=>{setTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
+  {tab===2&&<PackageCatalog revise={pack=>revise({...pack})} {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&<>
    <h3>Modelos de ficha</h3>
-   {pilots.filter(p=>p.matrix===matrix).map(p=><article className="bench-method-card library-card" key={p.name}>
+   {[...starterPackages,...pilots].filter(p=>p.matrix===matrix).map(p=><article className="bench-method-card library-card" key={p.name}>
     <div><h3>{p.name}</h3><p>{p.source}</p><small>{p.context}</small></div>
     {canManage&&lab&&<button type="button" className="button primary" disabled={busy} onClick={()=>{
      setSelectedTemplate(undefined)
@@ -189,7 +217,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   </>}
   {tab===0&&<>
   <p className="setup-note">Cadastre e verifique procedimentos analíticos. Métodos aprovados podem ser reutilizados nas fichas do laboratório.</p>
-  <button className="button" onClick={()=>setTab(2)}>Voltar a Minhas fichas</button>
+  <button className="button" onClick={()=>openTab(2)}>Voltar a Minhas fichas</button>
   {canManage&&templates.length>0&&<details>
    <summary>Cadastrar método a partir de um procedimento de referência</summary>
    {templates.map(({definition:d})=><div className="order-row-actions" key={d.name}>
@@ -222,6 +250,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   {definition&&<Modal title={(target?.stage==='DRAFT'?'Editar configuração':target?'Configurar nova versão':'Configurar método')+' · '+benchMatrixLabels[benchMatrix(definition)]} onClose={closeEditor}>
    <form className="form-grid method-setup" onSubmit={async event=>{
     event.preventDefault()
+    if(invalidLimits)return
     const command=target?.stage==='DRAFT'?{action:'configure',id:target.id,revision:target.revision}:{action:'create',previousId:target?.id}
     const saved=await send({...command,definition,reason}) as Method|undefined
     if(saved) {
@@ -236,6 +265,14 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
      onChange={event=>setDefinition({...definition,[key]:event.target.value})}/></label>)}
    <label className="field">Casas decimais<input type="number" min={0} max={8} required value={definition.decimals}
     onChange={event=>setDefinition({...definition,decimals:Number(event.target.value)})}/></label>
+   <details className="full-width setup-history">
+    <summary>Fórmulas e controle de qualidade</summary>
+    <p>Documente a versão do procedimento. Os cálculos automáticos continuam usando as fórmulas implementadas na bancada.</p>
+    {(['formulaNote','qualityControl'] as const).map(key=><label className="field" key={key}>
+     {key==='formulaNote'?'Fórmula e variáveis':'Controle de qualidade'}
+     <textarea maxLength={500} value={definition[key]??''} onChange={e=>setDefinition({...definition,[key]:e.target.value.trim()?e.target.value:undefined})}/>
+    </label>)}
+   </details>
    <label className="field">Motivo<input required value={reason} onChange={event=>setReason(event.target.value)}/></label>
    {definition.reportPanel&&!!definition.parameters?.length&&<div className="full-width setup-table">
     <h3>Parâmetros da ficha · {definition.parameters.length}</h3>
@@ -263,7 +300,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
       const expression=e.target.value as BenchField['expression']
       const micro=['PRESENCE','NMP','UFC'].includes(expression!)
       const volume=micro?parameter.volume||'100 mL':undefined
-      editField(index,{expression,volume,group:micro?'BACTERIOLOGICAL':'PHYSICOCHEMICAL',
+      editField(index,{expression,volume,...(['VISUAL','PRESENCE'].includes(expression!)&&{detectionLimit:undefined,quantificationLimit:undefined}),group:micro?'BACTERIOLOGICAL':'PHYSICOCHEMICAL',
        unit:volume?(expression==='PRESENCE'?'':expression+'/')+volume:parameter.volume?'':parameter.unit})
      }}><option value="">Selecione</option><option value="NUMERIC">Numérico</option><option value="LIMIT">Numérico ou limite</option>
       <option value="VISUAL">Avaliação visual</option><option value="PRESENCE">Presença ou ausência</option><option>NMP</option><option>UFC</option></select></label>
@@ -272,6 +309,14 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     </>}
     <label className="field">Nome<input required value={parameter.label} onChange={e=>editField(index,{label:e.target.value})}/></label>
     <label className="field">Unidade<input readOnly={parameter.volume!==undefined} value={parameter.unit} onChange={e=>editField(index,{unit:e.target.value})}/></label>
+    {parameter.expression!=='VISUAL'&&parameter.expression!=='PRESENCE'&&<>
+     {(['detectionLimit','quantificationLimit'] as const).map(key=><label className="field" key={key}>
+      {key==='detectionLimit'?'Limite de detecção (LD)':'Limite de quantificação (LQ)'} {parameter.unit}
+      <input inputMode="decimal" pattern="[0-9]{1,9}([.,][0-9]{1,12})?" title="Informe um número não negativo"
+       value={parameter[key]??''} onChange={e=>editField(index,{[key]:e.target.value.replace(',','.')||undefined})}/>
+     </label>)}
+     {Number(parameter.detectionLimit)>Number(parameter.quantificationLimit)&&<p role="alert">O LD deve ser menor ou igual ao LQ.</p>}
+    </>}
     <label><input type="checkbox" checked={parameter.required} onChange={e=>editField(index,{required:e.target.checked})}/> Obrigatório</label>
     {definition.reportPanel==='SOIL_PRIMARY'&&parameter.alternativeUnit&&<>
      <label><input type="checkbox" checked={parameter.dualUnit??false} onChange={e=>editField(index,{dualUnit:e.target.checked})}/>
@@ -291,7 +336,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
      </>}
     </>}
     {definition.reportPanel&&<button type="button" className="button small" onClick={()=>setDefinition({...definition,
-     parameters:[...definition.parameters??[],{...parameter,key:'p'+crypto.randomUUID().replaceAll('-',''),label:parameter.label+' · outra técnica',method:'',reference:'',dualUnit:false,alternativeUnit:undefined}]})}>
+     parameters:[...definition.parameters??[],{...parameter,key:'p'+crypto.randomUUID().replaceAll('-',''),label:parameter.label+' · outra técnica',detectionLimit:undefined,quantificationLimit:undefined,method:'',reference:'',dualUnit:false,alternativeUnit:undefined}]})}>
      Adicionar como técnica distinta</button>}
     <button className="button small" type="button" onClick={()=>setDefinition({...definition,parameters:definition.parameters?.filter((_,i)=>i!==index)})}>Remover parâmetro</button>
    </fieldset>)}
@@ -312,8 +357,8 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    {error&&<p className="error full-width" role="alert">{error}</p>}
    <div className="modal-actions full-width">
     <button className="button" type="button" disabled={busy} onClick={closeEditor}>Cancelar</button>
-    <button className="button" type="submit" disabled={busy}>Salvar rascunho</button>
-    <button className="button primary" type="submit" value="test" disabled={busy}>Salvar e testar</button>
+    <button className="button" type="submit" disabled={busy||invalidLimits}>Salvar rascunho</button>
+    <button className="button primary" type="submit" value="test" disabled={busy||invalidLimits}>Salvar e testar</button>
    </div>
   </form></Modal>}
   {testMethod&&<Modal title={'Testar '+testMethod.definition.name+' · v'+testMethod.version} onClose={closeEditor}>
@@ -393,6 +438,10 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   </Modal>}
   {review?.evidence&&<Modal title={'Caso conhecido · '+review.definition.name+' · v'+review.version} onClose={closeEditor}>
    <p>{review.definition.reference} · {review.definition.criteria}</p>
+   {review.definition.formulaNote&&<p>Fórmula — {review.definition.formulaNote}</p>}
+   {review.definition.qualityControl&&<p>Controle de qualidade — {review.definition.qualityControl}</p>}
+   {review.definition.parameters?.filter(f=>f.detectionLimit||f.quantificationLimit).map(f=>
+    <p key={f.key}>{f.label} · LD {f.detectionLimit||'—'} · LQ {f.quantificationLimit||'—'} {f.unit}</p>)}
    <BenchMemory data={review.evidence.calculation}/>
    {review.approvedAt&&<p>Aprovado em {new Date(review.approvedAt).toLocaleDateString('pt-BR')}.</p>}
    {error&&<p className="error" role="alert">{error}</p>}

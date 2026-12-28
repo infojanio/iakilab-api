@@ -108,10 +108,20 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
    await expect(send({...command,choices:[primary.choice]})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
    expect(await db.benchAssay.count({where:{sampleId}})).toBe(0)
    const pack=await send({action:'publish-package',previousId:old.id,definition}) as BenchPackage
+   const manual={...base,orderSource:undefined,identification:'Manual '+i,
+    sheet:{name:definition.name,id:old.id,version:1},waterResults:[{
+     id:'manual-test',parameter:'Nitrato',method:'POP teste',quantificationLimit:'0,1',result:'< LQ',
+     reference:'Teste',assayDate:date,unit:'mg/L',group:'PHYSICOCHEMICAL',
+    }]}
+   const manualReport=await reports.createDraft(lab,actor.user.id,draftData(manual))
+   expect(manualReport.draftData).toMatchObject({sheet:manual.sheet,waterResults:manual.waterResults})
+   expect(manualReport.serviceOrderId).toBeNull()
    command.packageId=pack.id
    await expect(send({...command,sampleId:soil.id})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
    if(i){
     const other=await db.benchPackage.findFirstOrThrow({where:{laboratoryId:labs[0]}})
+    await expect(reports.createDraft(lab,actor.user.id,draftData({...manual,
+     sheet:{id:other.id,name:(other.definition as {name:string}).name,version:other.version}}))).rejects.toMatchObject({code:'REPORT_SOURCE_CONFLICT'})
     await expect(send({...command,packageId:other.id})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
     const foreign=await db.benchMethod.findFirstOrThrow({where:{laboratoryId:labs[0]}})
     await expect(send({...command,choices:[{...well.choice,methodId:foreign.id}]})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
@@ -150,12 +160,17 @@ it.skipIf(process.env.RUN_POSTGRES_TESTS!=='true')('isola pacotes, planeja OS mi
    expect(waterResults.map(r=>r.result)).toEqual(expect.arrayContaining(i?['0','< 0,01']:['0','< 0,01','Ausente']))
    expect(waterResults[0].reference).toBe('Critério '+i+' · Fonte '+i)
    const assaysById=Object.fromEntries(groups.map(g=>[g.assayId,{sampleId,methodId:g.methodId,methodVersion:1,revision:g.revision}]))
-   const draft={...base,waterResults,orderSource:{...base.orderSource,assays:assaysById}}
+   const sheet={id:pack.id,version:pack.version,name:definition.name}
+   expect(groups.every(g=>g.packageVersion===2&&g.packageId===pack.id)).toBe(true)
+   expect(await repo.packages(lab,'all')).toEqual(expect.arrayContaining([expect.objectContaining({id:old.id}),expect.objectContaining({id:pack.id})]))
+   const draft={...base,sheet,waterResults,orderSource:{...base.orderSource,assays:assaysById}}
    await expect(reports.transition(lab,previous.id,{action:'EDITED',revision:1,actorId:actor.user.id,
     from:'DRAFT',to:'DRAFT',draft:draftData({...base,waterResults})})).rejects.toMatchObject({code:'REPORT_BENCH_CHANGED'})
    const updated=await reports.transition(lab,previous.id,{action:'EDITED',revision:1,actorId:actor.user.id,
     from:'DRAFT',to:'DRAFT',draft:draftData(draft)})
    expect(updated?.revision).toBe(2)
+   expect(updated?.draftData).toMatchObject({sheet})
+   await expect(reports.createDraft(lab,actor.user.id,draftData({...draft,sheet:{...sheet,version:1}}))).rejects.toMatchObject({code:'REPORT_SOURCE_CONFLICT'})
    await reports.transition(lab,previous.id,{action:'SUBMITTED',revision:2,actorId:actor.user.id,
     from:'DRAFT',to:'AWAITING_VALIDATION'})
    const check=()=>db.$transaction(tx=>requireCurrentBench(tx,lab,'WATER',draft,true))

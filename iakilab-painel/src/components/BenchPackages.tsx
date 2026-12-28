@@ -9,8 +9,8 @@ type Props={methods:Method[];packages:BenchPackage[];busy:boolean}
 const describe=(m:Method)=>m.definition.name+' · v'+m.version+' · '+m.definition.reference
 const pending='Pendente de configuração ou aprovação'
 
-export function PackageCatalog({methods,packages,busy,matrix,send,canManage,error}:Props&{
- matrix:PackageDefinition['matrix'];send:(body:object)=>Promise<unknown>;canManage:boolean;error:string
+export function PackageCatalog({revise,methods,packages,busy,matrix,send,canManage,error}:Props&{
+ revise:(pack:BenchPackage)=>void;matrix:PackageDefinition['matrix'];send:(body:object)=>Promise<unknown>;canManage:boolean;error:string
 }){
  const [editor,edit]=useState<{draft:PackageDefinition;previousId?:string}>()
  const draft=editor?.draft
@@ -33,10 +33,10 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
  })
  return <>
   <div className="setup-metrics">
-    <div>Pacotes e versões<strong>{packages.length}</strong></div>
-    <div>Fichas aprovadas<strong>{available.length}</strong></div>
-    <div>Em configuração ou revisão<strong>{methods.filter(m=>['DRAFT','REVIEW'].includes(m.stage)).length}</strong></div>
+    <div>Fichas publicadas<strong>{packages.length}</strong></div>
+    {['DRAFT','REVIEW'].map(stage=><div key={stage}>{stage==='DRAFT'?'Métodos em configuração':'Métodos em revisão'}<strong>{methods.filter(m=>m.stage===stage).length}</strong></div>)}
   </div>
+  {methods.filter(m=>['DRAFT','REVIEW'].includes(m.stage)).map(m=><p key={m.id}>{m.definition.name} · v{m.version} · {m.stage==='REVIEW'?'Em revisão':'Em configuração'} · Consulte Métodos e versões</p>)}
   {!packages.length&&<p>Nenhum serviço cadastrado para esta matriz.</p>}
   {packages.map(pack=>{
     const {id,definition:d,version}=pack
@@ -51,7 +51,7 @@ export function PackageCatalog({methods,packages,busy,matrix,send,canManage,erro
    {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
    {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
    </div>)}</details></div>
-   {canManage&&<button className="button" disabled={busy} onClick={()=>edit({draft:d,previousId:id})}>Nova versão</button>}
+   {canManage&&<button className="button" disabled={busy} onClick={()=>d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary))?revise(pack):edit({draft:d,previousId:id})}>Nova versão</button>}
   </article>})}
   <details className="setup-import"><summary>Configuração avançada · conjuntos de partida</summary>
   {starters(matrix,methods).map(d=><article className="bench-method-card" key={d.name}>

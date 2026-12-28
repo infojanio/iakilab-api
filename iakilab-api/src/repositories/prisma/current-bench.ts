@@ -28,7 +28,9 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
     return {
       assayId:assay.id,sampleId:assay.sampleId,sampleIdentification:assay.sample.identification,methodId:assay.methodId,methodVersion:assay.method.version,
       revision:assay.revision,approved,resultKeys,methodName:definition.name,
-      packageName:pack?.name,position:pack?.items.findIndex(row=>row.familyId===assay.familyId)??0,
+      parameters:item?.parameters.map(p=>({key:p.key,position:p.position,source:p.criterion?.basis?.source||(p.criterion?pack?.source:undefined)})),
+      packageId:assay.packageId??undefined, packageVersion:assay.package?.version, packageSource:pack?.source,
+      potability:pack?.potability,packageName:pack?.name,position:pack?.items.findIndex(row=>row.familyId===assay.familyId)??0,
       pendingParameters:approved?[]:missing.length?missing.map(key=>benchFields(definition).find(f=>f.key===key)?.label??key):available.filter(field=>
         !assay.parameterKeys.length||assay.parameterKeys.includes(field.key)).map(field=>field.label),
       rows:calculation?.results.flatMap(row=>{
@@ -59,6 +61,7 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
           id,parameter:row.label,unit:row.unit,result:row.display,method,assayDate:row.assayDate??calculation.original.date,
           group:row.group??(definition.kind==='SOIL'?'SOIL' as const:'PHYSICOCHEMICAL' as const),
           ...(row.group&&row.group!=='SOIL'&&{parameterKey:row.key,origin:row.origin,sourceId:row.sourceId,disposition:row.disposition}),
+          ...(field?.quantificationLimit && !calculation.original.details?.[input]?.executedMethodId && row.unit===field.unit && {quantificationLimit:field.quantificationLimit}),
           reference:criteria??'',
         }]
       })??[],
@@ -66,11 +69,11 @@ export async function benchProjection(db:Prisma.TransactionClient,laboratoryId:s
   }).sort((a,b)=>a.position-b.position)
 }
 
-type DraftRow = { id:string; parameter:string; unit:string; method:string; group:string; result?:string; assayDate?:string; parameterKey?:string; origin?:string; sourceId?:string; disposition?:string; reference?:string }
+type DraftRow = { quantificationLimit?:string; id:string; parameter:string; unit:string; method:string; group:string; result?:string; assayDate?:string; parameterKey?:string; origin?:string; sourceId?:string; disposition?:string; reference?:string }
 export async function requireCurrentBench(db:Prisma.TransactionClient,lab:string,kind:string,draft:unknown,required:boolean) {
   const source=orderDraftSource(draft)
   if (!source || (kind!=='SOIL'&&kind!=='WATER')) return new Set<string>()
-  const snapshot=draft as {sampleCode?:string;waterResults?:DraftRow[];soilParameters?:DraftRow[];
+  const snapshot=draft as {sheet?:unknown;sampleCode?:string;waterResults?:DraftRow[];soilParameters?:DraftRow[];
     soilSamples?:{id:string;analyticalCode?:string;results:Record<string,string>}[]}
   const rows=kind==='SOIL'?snapshot.soilParameters:snapshot.waterResults
   if (!source.assays) {
@@ -118,7 +121,7 @@ export async function requireCurrentBench(db:Prisma.TransactionClient,lab:string
       const matches=rows?.filter(item=>item.id===row.id)??[]
       const [actual]=matches
       if (matches.length!==1 || actual.parameter!==row.parameter || actual.unit!==row.unit || actual.method!==row.method ||
-        actual.group!==row.group || (actual.reference??'')!==row.reference ||
+        actual.group!==row.group || ((actual.quantificationLimit!==undefined||snapshot.sheet)&&actual.quantificationLimit!==row.quantificationLimit) || (actual.reference??'')!==row.reference ||
         (row.parameterKey&&(actual.parameterKey!==row.parameterKey||actual.origin!==row.origin||
          actual.sourceId!==row.sourceId||actual.disposition!==row.disposition||actual.reference!==row.reference)) ||
         (kind==='SOIL'?sample?.results[row.id]!==row.result:

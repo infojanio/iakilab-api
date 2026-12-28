@@ -511,3 +511,56 @@ test('Report draft rejects an unapproved correction and pins the approved revisi
   assert.deepEqual(updated.soilSamples.map(sample=>sample.results[row.id]),['5,1','6,2'])
   assert.equal(updated.orderSource.assays['ensaio-a'].revision,5)
 })
+
+test('catálogo inicial separa as matrizes e mantém os modelos técnicos', async () => {
+  const { starterPackages, pilots } = await moduleOf('src/services/pilots.ts')
+  assert.equal(starterPackages.length, 8)
+  assert.equal(starterPackages.filter(p => p.matrix === 'SOIL').length, 2)
+  assert.equal(new Set([...pilots, ...starterPackages].map(p => p.name)).size, pilots.length + 8)
+  for (const p of starterPackages) {
+    assert.ok(p.rows.length)
+    assert.equal(new Set(p.rows.map(row => row.key)).size, p.rows.length)
+    assert.equal(p.source, '')
+    assert.ok(p.rows.every(row => row.key.startsWith('soil-') === (p.matrix === 'SOIL')))
+  }
+})
+
+test('Ficha publicada mantém a versão e os critérios no laudo manual e na OS por amostra',async()=>{
+ const {applySheet}=await moduleOf('src/services/sheet-report.ts')
+ const {reportModels}=await moduleOf('src/services/report-composition.ts')
+ const {prepareMethodDraft}=await moduleOf('src/services/order-report-draft.ts')
+ for(const [name,potability,points] of [['Água tratada',true,['Rede A','Rede B']],['Água subterrânea',false,['Entrega']],['Efluentes',false,['Saída']]]){
+  const effluent=name==='Efluentes'
+  const source=effluent?'Licença fictícia 17':potability?'Portaria GM/MS 888/2021 · Anexo XX':'CONAMA 396/2008'
+  const fields=[
+   {key:'ph',label:'pH',unit:'',method:'SMWW 4500-H⁺ B',expression:'NUMERIC'},
+   effluent?{key:'waterTemperature',label:'Temperatura',unit:'°C',method:'POP T',expression:'NUMERIC'}:
+   {key:'ecoli',label:'E. coli',group:'BACTERIOLOGICAL',unit:'100 mL',method:'SMEWW 9221 F',expression:'PRESENCE'},
+   {key:'nitrate',label:'Nitrato',unit:'mg/L',method:'EPA 300.0',expression:'LIMIT',quantificationLimit:'0,1'}
+  ]
+  const method={id:'m',familyId:'f',stage:'APPROVED',definition:{reportPanel:'WATER'},fields}
+  const parameters=fields.map((f,i)=>({...f,required:true,position:i,reference:'Condicionado Art. '+i,
+   criterion:{operator:'Condicionado',item:'Art. '+i,basis:{source,edition:'Teste',condition:name,expression:f.label,unit:f.unit}}}))
+  const pack={id:'p',version:2,definition:{name,matrix:'WATER',potability,source,items:[{methodId:'m',familyId:'f',parameters}]}}
+  const model=reportModels(false,{templates:[],methods:[method],packages:[pack]})[1]
+  const manual=applySheet(templates.createStructuredDraft('WATER'),model)
+  assert.equal(manual.sheet.version,2)
+  assert.equal(manual.notes.includes('potabilidade'),potability)
+  assert.match(manual.notes,/United States Environmental Protection Agency/)
+  assert.equal(manual.waterResults[0].method,'SMWW 4500-H⁺ B')
+  assert.ok(manual.waterResults[0].reference.includes(source))
+  assert.equal(manual.waterResults[2].quantificationLimit,'0,1')
+  for(const [index,sampleId] of points.entries()){
+   const original={...templates.createStructuredDraft('WATER'),waterResults:[],sampleOrigin:sampleId,orderSource:{sampleIds:[sampleId]}}
+   const rows=manual.waterResults.map((row,i)=>({...row,id:'os-ensaio-'+i,parameterKey:fields[i].key,assayDate:'2026-12-1'+i,result:['7',effluent?'22':index?'Presente':'Ausente','< LQ'][i]}))
+   const group={sampleId,assayId:'a',approved:true,packageName:name,packageId:'p',packageVersion:2,packageSource:source,potability,rows}
+   const {draft}=prepareMethodDraft(original,[group])
+   assert.deepEqual(draft.sheet,manual.sheet)
+   assert.equal(draft.notes,manual.notes)
+   assert.equal(draft.normativeReference,manual.normativeReference)
+   assert.equal(draft.orderSource.assays.a.sampleId,sampleId)
+   assert.deepEqual(draft.waterResults,rows)
+   assert.throws(()=>prepareMethodDraft(original,[{...group,approved:false}]),/aprovação/)
+  }
+ }
+})

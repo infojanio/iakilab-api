@@ -21,7 +21,10 @@ const Decimal = Prisma.Decimal.clone({
 const label = z.string().trim().min(1).max(120)
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
 const decimal = z.string().regex(/^-?\d{1,9}(\.\d{1,12})?$/)
+const analyticalLimit = decimal.refine(value => !value.startsWith('-'))
 const common = {
+  formulaNote: z.string().trim().min(1).max(500).optional(),
+  qualityControl: z.string().trim().min(1).max(500).optional(),
   templateId: key.optional(),
   name: label,
   reference: label,
@@ -33,6 +36,8 @@ const field = z
     key,
     label,
     unit: z.string().max(40),
+    detectionLimit: analyticalLimit.optional(),
+    quantificationLimit: analyticalLimit.optional(),
     required: z.boolean(),
     expression: z
       .enum(['NUMERIC', 'LIMIT', 'VISUAL', 'PRESENCE', 'NMP', 'UFC'])
@@ -50,6 +55,11 @@ const field = z
   })
   .strict()
   .refine((row) => {
+    if (row.detectionLimit || row.quantificationLimit) {
+      if (row.expression === 'VISUAL' || row.expression === 'PRESENCE') return false
+      if (row.detectionLimit && row.quantificationLimit &&
+          new Decimal(row.detectionLimit).gt(row.quantificationLimit)) return false
+    }
     if (row.expression === 'PRESENCE')
       return (
         row.group === 'BACTERIOLOGICAL' &&
@@ -522,10 +532,11 @@ export function calculateBench(
         continue
       }
       const notPerformed = /^não realizado$/iu.test(entered)
+      const belowLQ = field.expression === 'LIMIT' && /^<\s*LQ$/i.test(entered)
       const visual = field.expression === 'VISUAL' && /^visualmente (ausente|presente)$/iu.test(entered)
       const qualitative = /^(ausente|presente)$/iu.test(entered)
       const numeric = /^([<>≤≥])?\s*(-?\d{1,9}(?:[.,]\d{1,12})?)$/.exec(entered)
-      if (field.expression && !notPerformed) {
+      if (field.expression && !notPerformed && !belowLQ) {
         const valid =
           field.expression === 'VISUAL' ? visual : field.expression === 'PRESENCE'
             ? qualitative
@@ -545,7 +556,7 @@ export function calculateBench(
       )
         errors[field.key] = 'Unidade incompatível com a versão deste parâmetro'
       if (
-        !numeric && !visual &&
+        !numeric && !visual && !belowLQ &&
         !notPerformed &&
         !(qualitative && field.group === 'BACTERIOLOGICAL')
       )
@@ -575,7 +586,7 @@ export function calculateBench(
         ? null
         : notPerformed
           ? 'Não realizado'
-          : visual ? entered : qualitative
+          : belowLQ ? '< LQ' : visual ? entered : qualitative
             ? entered.toLowerCase() === 'ausente'
               ? 'Ausente'
               : 'Presente'

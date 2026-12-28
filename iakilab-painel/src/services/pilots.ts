@@ -30,7 +30,7 @@ export const pilots = [
     'Redação aplicável',
     { [physical]: 'turbidity apparentColor fluoride nitrate nitrite freeChlorine', [micro]: 'totalColiforms ecoli' },
   ),
-  pilot('Qualidade da água de piscina', 'ABNT NBR 10818:2016', /piscina|recrea/, 'Edição adotada', {
+  pilot('Qualidade da água de piscina', 'ABNT NBR 10818:2026', /piscina|recrea/, 'Edição adotada', {
     [physical]:
       'chlorine fluoride turbidity apparentColor ph waterTemperature alkalinity totalIron aluminium hardness oxygenConsumed chloride carbonDioxide nitrate nitrite ammonia calcium magnesium manganese sulfate',
     [micro]: bacteria,
@@ -95,7 +95,7 @@ export const pilots = [
     'Efluentes de rotina — lançamento',
     'CONAMA 520/2026 · conferir vigência, transição e licença',
     /descarga|saída|lancamento|lançamento|efluente tratado/,
-    'Ponto de descarga e licença',
+    'Tipo, porte se aplicável, descarga, licença e transição',
     { [physical]: 'ph waterTemperature bod cod tss settleable oilGrease' },
   ),
   pilot(
@@ -112,4 +112,22 @@ export const pilots = [
     'Identifique a fonte, a etapa de controle e a categoria do produto',
     { [micro]: 'ecoli' },
   ),
+]
+
+// Sugestões de composição. O laboratório confirma os métodos e critérios antes de ativar.
+export const starterPackages = [
+  pilot('Água para consumo humano', '', /consumo|potabil/, 'Ponto e finalidade do controle',
+    { [physical]: 'ph turbidity apparentColor freeChlorine', [micro]: 'totalColiforms ecoli' }),
+  { ...pilots[1], name: 'Água de piscina', source: '' },
+  pilot('Água de poço', '', /poço|subterr/, 'Uso previsto para a água',
+    { [physical]: 'ph turbidity nitrate totalIron', [micro]: 'totalColiforms ecoli' }),
+  pilot('Água para irrigação', '', /irriga/, 'Cultura e uso da água',
+    { [physical]: 'ph tds chloride calcium magnesium' }),
+  pilot('Efluentes', '', /efluente/, 'Etapa do tratamento e destino',
+    { [physical]: 'ph waterTemperature bod cod tss settleable oilGrease' }),
+  pilot('Análise básica de solo', '', /solo/, 'Finalidade da análise',
+    { 'Resultados primários': soil(0, 6) }, 'SOIL'),
+  { ...pilots[6], name: 'Fertilidade completa de solo', source: '' },
+  pilot('Análise microbiológica', '', /microbiol/, 'Uso da água e plano de amostragem',
+    { [micro]: bacteria }),
 ]

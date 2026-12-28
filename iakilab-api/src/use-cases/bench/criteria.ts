@@ -7,6 +7,13 @@ export const criterionSchema = z
   .strictObject({
     operator: z.enum(['Máximo', 'Mínimo', 'Faixa', 'Ausência exigida', 'Condicionado']),
     item: z.string().trim().min(1).max(60),
+    basis: z.strictObject({
+      source: z.string().trim().min(1).max(160),
+      edition: z.string().trim().min(1).max(120),
+      condition: z.string().trim().min(1).max(500),
+      expression: z.string().trim().min(1).max(100),
+      unit: z.string().max(40),
+    }).optional(),
     lower: limit.optional(),
     upper: limit.optional(),
   })

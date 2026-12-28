@@ -1,3 +1,4 @@
+import {packageSchema} from '../../use-cases/bench/packages.js'
 import { requireCurrentBench } from './current-bench.js'
 import { createHash } from 'node:crypto'
 import { collectedForServiceOrder } from '../../use-cases/service-orders/service-order-next-step.js'
@@ -40,6 +41,7 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository, Pdf
 
   createDraft(laboratoryId: string, actorId: string, data: DraftData, original?: OriginalPdf) {
     return this.db.$transaction(async (db) => {
+      await checkSheet(db,laboratoryId,data.kind,data.draftData)
       const source = orderDraftSource(data.draftData)
       const draftData = source && data.kind === 'SOIL' && laboratoryId === this.soilPilot
         ? { ...data.draftData, orderSource: { ...source, soilAnalysisRequired: true } }
@@ -176,6 +178,7 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository, Pdf
       if (change.draft || change.action === 'SUBMITTED' || change.action === 'VALIDATED' || change.from === 'VALIDATED') {
         const current = await db.report.findUnique({ where: { laboratoryId_id: { laboratoryId, id } } })
         const source = orderDraftSource(current?.draftData)
+        if(change.draft&&current)await checkSheet(db,laboratoryId,current.kind,change.draft.draftData)
         const next = orderDraftSource(change.draft?.draftData)
         if (change.draft && (source || next)) {
           if (!source || !next || source.orderId !== next.orderId || source.requestId !== next.requestId ||
@@ -234,5 +237,21 @@ export class PrismaReportDraftsRepository implements ReportDraftsRepository, Pdf
       })
       return report
     })
+  }
+}
+
+async function checkSheet(db:Prisma.TransactionClient,laboratoryId:string,kind:string,data:unknown) {
+  const draft=data as {sheet?:{id:string;name:string;version:number};orderSource?:unknown}
+  const sheet=draft?.sheet
+  if(!sheet)return
+  const stored=await db.benchPackage.findFirst({where:{laboratoryId,id:sheet.id,version:sheet.version}})
+  const definition=stored&&packageSchema.parse(stored.definition)
+  if(!definition||definition.matrix!==kind||definition.name!==sheet.name)
+    throw new AppError(409,'REPORT_SOURCE_CONFLICT')
+  if(draft.orderSource){
+    const source=orderDraftSource(data)
+    const ids=Object.keys(source?.assays??{})
+    if(!ids.length||await db.benchAssay.count({where:{laboratoryId,packageId:sheet.id,id:{in:ids}}})!==ids.length)
+      throw new AppError(409,'REPORT_SOURCE_CONFLICT')
   }
 }

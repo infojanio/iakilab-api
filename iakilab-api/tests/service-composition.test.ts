@@ -9,7 +9,7 @@ import { serviceFields } from '../src/use-cases/bench/packages.js'
 import { benchCommand, ManageBenchUseCase } from '../src/use-cases/bench/manage-bench.js'
 import { PrismaBenchRepository } from '../src/repositories/prisma/prisma-bench-repository.js'
 import { benchProjection, requireCurrentBench } from '../src/repositories/prisma/current-bench.js'
-import { renderReportPreview } from '../src/lib/render-report-pdf.js'
+import { renderReportPdf, renderReportPreview } from '../src/lib/render-report-pdf.js'
 import { AuthService } from '../src/use-cases/auth/auth-service.js'
 import type { AuthRepository } from '../src/repositories/prisma/Iprisma/auth-repository.js'
 import type { Actor } from '../src/domain.js'
@@ -68,9 +68,9 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   return {packageId:pack.id,choices:items.map(i=>({methodId:i.methodId,parameterKeys:i.parameters.map(p=>p.key)}))}
  }
  async function order(number:string,type:string,codes:string[]){
-  const {id:orderId}=await db.serviceOrder.create({data:{...where,number,operationalClosedAt:new Date()}})
+  const {id:orderId}=await db.serviceOrder.create({data:{...where,number,sampleOrigin:number==='piloto-2'?'EXTERNAL_DELIVERY':'OWN_COLLECTION',operationalClosedAt:new Date()}})
   const samples=await Promise.all(codes.map(identification=>db.sample.create({data:{...where,
-   serviceOrderId:orderId,type,identification,status:'Recebida',origin:'Teste',inspectionDecision:'ACCEPTED',
+   serviceOrderId:orderId,type,collectionPoint:identification,identification,status:'Recebida',origin:'Teste',inspectionDecision:'ACCEPTED',
    receivedById:actor.user.id,receivedByName:'Teste',arrivalCondition:'Íntegra',collectedAt:new Date(),receivedAt:new Date(),
   }})))
   return {orderId,samples}
@@ -79,7 +79,7 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   const assay=await db.benchAssay.findFirstOrThrow({where:{...where,methodId,sampleId},include:{method:true}})
   const definition=definitionSchema.parse(assay.method.definition)
   const details=definition.kind==='DIRECT'?Object.fromEntries(definition.parameters.filter(f=>f.key in cells)
-   .map(f=>[f.key,{method:f.method,unit:f.unit,origin:'BENCH',date,reason:cells[f.key]==='Não realizado'?'Fora do contrato':undefined}])):undefined
+   .map(f=>[f.key,{method:f.method,unit:f.unit,origin:'BENCH',date:f.key==='ecoli'?'2026-12-17':date,reason:cells[f.key]==='Não realizado'?'Fora do contrato':undefined}])):undefined
   const readings={cells,date,notes:'',details,soilSource}
   const result=await send({action:'save',orderId,rows:[{assayId:assay.id,sampleId,revision:0,readings}]})
   expect(result).toMatchObject({saved:true})
@@ -110,21 +110,27 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   const packages=[await publish('Básico',basic),await publish('Ampliado',extended)]
   const primary=await approved('soilComplete')
   const environment=await approved('environment')
-  for(const [index,pilot] of pilots.slice(0,7).entries()){
+  for(const [index,pilot] of pilots.slice(0,8).entries()){
    const kind=pilot.matrix
    const method=index===5?environment:index===6?primary:water
    const keys=pilot.rows.map(r=>r.key==='chlorine'?'freeChlorine':r.key)
    const scope=item(method,keys)
    scope.parameters.sort((a,b)=>keys.indexOf(a.key)-keys.indexOf(b.key))
    expect(scope.parameters).toHaveLength(keys.length)
+   if(index===7)for(const param of scope.parameters.filter(f=>['ph','waterTemperature'].includes(f.key))){
+    const basis={source:'Licença fictícia 17',edition:'2026',condition:'Saída autorizada para teste',expression:param.key,unit:param.unit}
+    const criterion=param.key==='ph'?{operator:'Faixa',lower:'5',upper:'8',item:'Art. 1',basis}:{operator:'Máximo',upper:'30',item:'Art. 2',basis}
+    Object.assign(param,{criterion,reference:param.key==='ph'?'Faixa 5 8 Art. 1':'Máximo 30 Art. 2'})
+   }
    const plan=await publish(pilot.name,[scope],kind)
    const name='piloto-'+index
-   const {orderId,samples}=await order(name,kind==='SOIL'?'Solo':'Água',index===6?['S1','S2']:['P-'+index])
+   const {orderId,samples}=await order(name,kind==='SOIL'?'Solo':'Água',index===0?['Rede A','Rede B']:index===6?['S1','S2']:['P-'+index])
    for(const sample of samples){
     const command={action:'assign-package',orderId,sampleId:sample.id,...plan}
     await Promise.all([send(command),send(command)])
     const values:Record<string,string>={ph:'4,95',freeChlorine:'0,53',alkalinity:'76',fluoride:index===1?'Não realizado':'0,00',nitrate:'3,0',soilOil:'< 3,34',benzene:'< 1,0'}
     const cells=Object.fromEntries(scope.parameters.map(p=>[p.key,p.expression==='PRESENCE'?'Ausente':p.expression==='VISUAL'?'Visualmente ausente':values[p.key]??'1']))
+    if(sample.identification==='Rede B')cells.ecoli='Presente'
     await fill(orderId,sample.id,method.method.id,cells)
    }
    const sampleIds=samples.map(s=>s.id)
@@ -133,16 +139,44 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
    for(const group of groups){
     expect(group.approved).toBe(true)
     expect(group.rows).toHaveLength(keys.length)
+    if(index===7){
+     for(const row of group.rows.slice(0,2)){
+      expect(row.reference).toContain('Licença fictícia 17')
+      expect(row.method).toBe('POP fictício '+row.parameterKey)
+     }
+    }
     if(index===2){
      expect(group.rows.map(r=>r.method)).toEqual(['SMEWW 4500 NO₃⁻ D','SMEWW 9221 F'])
      expect(group.rows[0].reference).toContain('CONAMA 396')
     }
-    if(index===0)expect(new Set(group.rows.map(r=>r.method)).size).toBe(4)
+    if(index===0&&water.definition.kind==='DIRECT'){
+     const params=water.definition.parameters
+     expect(group.rows.map(r=>r.method)).toEqual(keys.map(k=>params.find(f=>f.key===k)?.method))
+     expect(new Set(group.rows.map(r=>r.assayDate)).size).toBe(2)
+    }
     if(kind==='WATER')expect(group.rows.map(r=>r.parameterKey)).toEqual(keys)
+   }
+   if(kind==='WATER'){
+    for(const sample of samples){
+     const g=groups.find(g=>g.sampleId===sample.id)!
+     const sheet={id:g.packageId,name:g.packageName,version:g.packageVersion}
+     const orderSource={sampleIds:[sample.id],orderId,assays:{[g.assayId]:{sampleId:g.sampleId,methodId:g.methodId,methodVersion:g.methodVersion,revision:g.revision}},requestId:randomUUID(),bench:{[sample.id]:''}}
+     const draft={orderSource,sheet,sampleOrigin:sample.collectionPoint,sampleCode:sample.identification,waterResults:g.rows}
+     await db.$transaction(tx=>requireCurrentBench(tx,laboratoryId,kind,draft,true))
+     const report={kind,identification:name,draftData:draft}
+     const preview=await renderReportPreview(report,'Teste fictício')
+     const final=await renderReportPdf(report,'Teste fictício',new URL('https://example.org/test?code=DEMO'))
+     expect(final.length).toBeGreaterThan(1000)
+     if(directory){
+      await writeFile(directory+'/'+sample.identification+'-preview.pdf',preview)
+      await writeFile(directory+'/'+sample.identification+'-final.pdf',final)
+     }
+    }
+    continue
    }
    const assays=Object.fromEntries(groups.map(g=>[g.assayId,{sampleId:g.sampleId,methodId:g.methodId,methodVersion:g.methodVersion,revision:g.revision}]))
    const orderSource={sampleIds,orderId,assays,requestId:randomUUID(),bench:Object.fromEntries(sampleIds.map(id=>[id,'']))}
-   const draft=kind==='WATER'?{orderSource,sampleCode:samples[0].identification,waterResults:groups[0].rows}:
+   const draft=
     {orderSource,soilParameters:groups[0].rows,soilSamples:samples.map((s,i)=>({
      id:s.id,analyticalCode:s.identification,identification:'Solo '+i,depth:i?'20–40 cm':'0–20 cm',
      results:Object.fromEntries(groups.find(g=>g.sampleId===s.id)!.rows.map(row=>[row.id,row.result])),

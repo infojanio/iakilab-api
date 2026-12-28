@@ -1,10 +1,10 @@
-import { ParameterSelection } from './ParameterSelection'
+import { Fragment } from 'react'
 import { groupOf } from '../services/analysis-setup'
 import { ProcedurePicker } from './ProcedurePicker'
 import { analyticalLabel, compatibleProcedure, form } from '../services/analytical'
 import type { BenchField } from '../services/bench'
 import { useEffect, useState } from 'react'
-import { pilots } from '../services/pilots'
+import { pilots, starterPackages } from '../services/pilots'
 import {
   compose,
   outputs,
@@ -16,6 +16,10 @@ import {
 import { Modal } from './common'
 
 type Row = {
+  edition?: string
+  condition?: string
+  expression?: string
+  source?: string
   group: string
   key: string
   method?: string
@@ -28,6 +32,11 @@ type Row = {
   upper?: string
 }
 type Draft = {
+  potability?: boolean
+  stage?: string
+  previousId?: string
+  validFrom?: string
+  validUntil?: string
   schema?: number
   step: number
   origin: string
@@ -60,12 +69,13 @@ export function GuidedPackage({
   busy,
   error,
   send,
-  packages,
   configure,
   batch,
+  revision,
   initialTemplate,
   initialPilot,
 }: {
+  revision?: BenchView['packages'][number]
   initialPilot?: (typeof pilots)[number]
   initialTemplate?: BenchView['templates'][number]
   batch: (template: Method['definition'], fields: BenchField[]) => void
@@ -111,6 +121,14 @@ export function GuidedPackage({
     options(r).filter(
       (m) =>
         m.stage === 'APPROVED' &&
+        !(
+          r.key === 'ph' &&
+          /^(?:SME?WW\s*)?4500\s*[-–]?\s*B\b/i.test(
+            outputs(m)
+              .find((f) => f.key === r.key)
+              ?.method?.trim() || '',
+          )
+        ) &&
         (m.definition.kind === 'SOIL' ||
           !!outputs(m)
             .find((f) => f.key === r.key)
@@ -127,7 +145,7 @@ export function GuidedPackage({
     set({
       ...loaded,
       schema: 2,
-      step: loaded.schema===2 ? loaded.step : loaded.step===1 ? 1 : loaded.step+1,
+      step: loaded.schema === 2 ? loaded.step : loaded.step === 1 ? 1 : loaded.step + 1,
       rows: loaded.rows.map((r) => {
         const list = available(r)
         return !r.method && list.length === 1 ? { ...r, method: list[0].id } : r
@@ -136,20 +154,23 @@ export function GuidedPackage({
   }
   const selected = d.rows.filter((r) => !r.excluded)
   const covered = selected.filter(method).length
-  const model = pilots.find((p) => p.name === d.model)
+  const model = [...starterPackages, ...pilots].find((p) => p.name === d.model)
   const match = (p: (typeof pilots)[number]) => {
     const text = (d.origin + ' ' + d.purpose).toLowerCase()
     const hit = p.match.exec(text)
     return hit ? text.slice(hit.index).split(/[,.;]/)[0].trim() : undefined
   }
-  const models = pilots
+  const models = [...starterPackages, ...pilots]
     .filter((p) => p.matrix === matrix)
     .sort((a, b) => Number(!!match(b)) - Number(!!match(a)))
   function choose(p?: (typeof pilots)[number]) {
     const rows = p?.rows ?? []
     patch({
       step: 2,
-      name: p?.name || d.name,
+      name: p?.name || '',
+      purpose: p?.name || '',
+      potability: !!p && /tratada|consumo humano/i.test(p.name),
+      stage: '',
       model: p?.name ?? '',
       source: p?.source ?? '',
       context: '',
@@ -159,20 +180,69 @@ export function GuidedPackage({
       }),
     })
   }
-  const panels=templates.filter(t=>t.definition.reportPanel && t.definition.parameters?.length)
-  function loadPanel(template:BenchView['templates'][number]){
-    const params=template.definition.parameters!
-    patch({step:2, model:'', context:'', source:'',name:d.name||template.definition.name,
-      rows:params.map(f=>{
-        const row={key:f.key,group:groupOf(f),format:signature(f)}
-        const list=available(row)
-        return {...row,method:list.length===1?list[0].id:undefined}
-      })})
+  const panels = templates.filter((t) => t.definition.reportPanel && t.definition.parameters?.length)
+  function loadPanel(template: BenchView['templates'][number]) {
+    const params = template.definition.parameters!
+    patch({
+      step: 2,
+      purpose: template.definition.name,
+      potability: false,
+      stage: '',
+      model: '',
+      context: '',
+      source: '',
+      name: d.name || template.definition.name,
+      rows: params.map((f) => {
+        const row = { key: f.key, group: groupOf(f), format: signature(f) }
+        const list = available(row)
+        return { ...row, method: list.length === 1 ? list[0].id : undefined }
+      }),
+    })
   }
-  useEffect(()=>{
-    if(initialPilot)choose(initialPilot)
-    else if(initialTemplate)loadPanel(initialTemplate)
-  },[initialPilot,initialTemplate])
+  useEffect(() => {
+    if (revision) {
+      const def = revision.definition
+      const rows = def.items
+        .flatMap((item) =>
+          item.parameters.map((param) => {
+            const f = formats(param.key).find(
+              (v) => v.unit === param.unit && (v.expression || '') === param.expression,
+            )
+            const c = param.criterion
+            return {
+              key: param.key,
+              method: item.methodId,
+              format: f ? signature(f) : 'unavailable',
+              group: param.reportGroup || 'Adicionais',
+              optional: !param.required,
+              position: param.position,
+              operator: c?.operator || (param.reference === none ? none : undefined),
+              lower: c?.lower,
+              upper: c?.upper,
+              criterion: c?.item,
+              ...c?.basis,
+            }
+          }),
+        )
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      set({
+        ...blank,
+        step: 2,
+        name: def.name,
+        purpose: def.purpose,
+        source: def.source,
+        context: def.context || '',
+        stage: def.origin,
+        potability: def.potability,
+        model: def.model || '',
+        previousId: revision.id,
+        validFrom: def.validFrom,
+        validUntil: def.validUntil,
+        rows,
+      })
+    } else if (initialPilot) choose(initialPilot)
+    else if (initialTemplate) loadPanel(initialTemplate)
+  }, [initialPilot, initialTemplate, revision])
   function add(key: string) {
     if (key) {
       const row = { group: 'Adicionais', key }
@@ -194,7 +264,20 @@ export function GuidedPackage({
     const upper = ['Máximo', 'Faixa'].includes(operator) ? r.upper || '' : undefined
     if ([lower, upper].some((v) => v !== undefined && !/^-?\d{1,9}([.,]\d{1,12})?$/.test(v))) return
     if (lower && upper && Number(lower.replace(',', '.')) > Number(upper.replace(',', '.'))) return
-    return { operator, lower, upper, item: r.criterion.trim() }
+    if (!r.edition?.trim() || !r.expression?.trim() || !r.condition?.trim()) return
+    return {
+      operator,
+      lower,
+      upper,
+      item: r.criterion.trim(),
+      basis: {
+        source: r.source?.trim() || d.source.trim(),
+        edition: r.edition,
+        condition: r.condition,
+        expression: r.expression,
+        unit: field(r)?.unit || '',
+      },
+    }
   }
   function criterion(r: Row) {
     const c = rule(r)
@@ -203,31 +286,6 @@ export function GuidedPackage({
       : r.operator === none
         ? none
         : pending
-  }
-  const profiles = packages.filter(
-    (p) =>
-      (p.definition.model || '') === d.model &&
-      p.definition.context &&
-      p.definition.source &&
-      p.definition.items.some((i) => i.parameters.some((f) => f.criterion)),
-  )
-  function applyProfile(id: string) {
-    const profile = profiles.find((p) => p.id === id)?.definition
-    if (!profile) return
-    const context = profile.context ?? ''
-    patch({
-      source: profile.source.replace(' · ' + context, ''),
-      context,
-      rows: d.rows.map((r) => {
-        const f = field(r)
-        const c = profile.items
-          .flatMap((i) => i.parameters)
-          .find(
-            (p) => p.key === r.key && p.unit === f?.unit && p.expression === (f?.expression ?? ''),
-          )?.criterion
-        return { ...r, operator: c?.operator, criterion: c?.item, lower: c?.lower, upper: c?.upper }
-      }),
-    })
   }
   const items: PackageDefinition['items'] = []
   for (const r of selected) {
@@ -242,6 +300,7 @@ export function GuidedPackage({
     item.parameters.push({
       ...compose([f])[0],
       analyticalMethod: f.method?.trim() || undefined,
+      position: selected.indexOf(r),
       required: !r.optional,
       reportGroup: r.group,
       reference: criterion(r),
@@ -250,15 +309,17 @@ export function GuidedPackage({
     item.required = item.parameters.some((p) => p.required)
   }
   const conflict = new Set(items.map((i) => i.familyId)).size !== items.length
-  const source = [d.source.trim(), d.context.trim()].filter(Boolean).join(' · ')
+  const source = d.source.trim()
   const blocked =
     selected.some((r) => r.operator && ![pending, none].includes(r.operator) && !rule(r)) ||
     !selected.length ||
     covered !== selected.length ||
     conflict ||
+    selected.some((r) => !r.group.trim()) ||
+    (!!d.potability && (!d.stage || !d.context.trim())) ||
     !d.name.trim() ||
     !d.purpose.trim() ||
-    !d.origin.trim() ||
+    (!!model && !d.context.trim()) ||
     source.length > 160 ||
     items.length > 24 ||
     !items.some((i) => i.required)
@@ -266,439 +327,608 @@ export function GuidedPackage({
     if (!busy) set(undefined)
   }
   function persist() {
+    if (
+      saved &&
+      JSON.parse(saved).name !== d.name &&
+      !window.confirm('Substituir o rascunho local salvo para esta matriz?')
+    )
+      return false
     const value = JSON.stringify(d)
     localStorage.setItem(storage, value)
     save(value)
     close()
+    return true
   }
-  const steps=['Modelo de ficha','Configuração','Revisão']
-  const step=d.step===5?3:d.step===1?1:2
-  const pendingCount=selected.filter(r=>criterion(r)===pending).length
-  const rowFields=d.rows.map(r=>field(r)??{key:r.key,label:r.key==='chlorine'?'Cloro residual · confirmar fração':r.key,unit:'',required:true})
-  const missingDetails=!d.name.trim()||!d.origin.trim()||!d.purpose.trim()
-  function advance(step:number){
-    patch({step})
-    document.querySelector('.modal:has(.guided-package)')?.scrollTo(0,0)
+  const [query, search] = useState('')
+  const [lists, filter] = useState(false)
+  const [only, show] = useState(false)
+  const [open, toggle] = useState('')
+  const step = d.step === 1 ? 1 : d.step >= 5 ? 3 : 2
+  const labels = ['Escolher modelo', 'Ajustar ficha', 'Conferir e publicar']
+  const matches = (v: string) => v.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  const issues = (r: Row) =>
+    !method(r) ? 'Vincular método' : criterion(r) === pending ? 'Conferir referência' : ''
+  const pendingCount = selected.filter(issues).length
+  function context(changes: Partial<Draft>) {
+    patch({
+      ...changes,
+      rows: d.rows.map((r) => ({ ...r, ...reset, source: '', condition: '', edition: '', expression: '' })),
+    })
+  }
+  function move(i: number, by: number) {
+    const rows = d.rows.slice()
+    rows.splice(i + by, 0, ...rows.splice(i, 1))
+    patch({ rows })
+  }
+  async function publish() {
+    if (blocked || pendingCount) return
+    if (
+      await send({
+        action: 'publish-package',
+        previousId: d.previousId,
+        definition: {
+          validFrom: d.validFrom,
+          validUntil: d.validUntil,
+          name: d.name,
+          model: d.model || undefined,
+          context: d.context.trim() || undefined,
+          potability: d.potability,
+          matrix,
+          origin: d.stage || d.origin,
+          purpose: d.purpose,
+          source,
+          items,
+        },
+      })
+    ) {
+      if (saved && JSON.parse(saved).name === d.name) {
+        localStorage.removeItem(storage)
+        save(null)
+      }
+      close()
+    }
   }
   return (
     <>
       <div className="setup-banner">
-        <div><h3>Minhas fichas</h3><p>Consulte as fichas do laboratório ou crie uma a partir de um modelo.</p></div>
+        <h3>Minhas fichas</h3>
         <div className="setup-tools">
-          <button className="button primary" onClick={()=>set(blank)}>Nova ficha</button>
-          {saved&&<button className="button" onClick={resume}>Continuar rascunho local</button>}
+          {saved && (
+            <>
+              Rascunho neste navegador · {JSON.parse(saved).name || 'Nova ficha'}
+              <button className="button" onClick={resume}>
+                Continuar
+              </button>
+            </>
+          )}
+          <button
+            className="button primary"
+            onClick={() => {
+              show(false)
+              toggle('')
+              set(blank)
+            }}
+          >
+            Nova ficha
+          </button>
         </div>
       </div>
       {draft && (
-        <Modal title={step+' de 3 · '+steps[step-1]} onClose={close}>
+        <Modal title={step + ' de 3 · ' + labels[step - 1]} onClose={close}>
           <div className="service-package guided-package">
-            <ol className="setup-steps">{steps.map((label,index)=><li key={label} aria-current={index+1===step?'step':undefined}>{index+1} · {label}</li>)}</ol>
-            <div className="guided-summary">
-              <strong>
-                {matrix === 'SOIL' ? 'Solo' : 'Água e efluentes'} · {d.name} · {d.origin} · {d.purpose}
-              </strong>
-              <p>
-                {selected.length} parâmetros selecionados · {covered} com método aprovado ·{' '}
-                {selected.filter((r) => criterion(r) === pending).length} critérios pendentes
-              </p>
-            </div>
-            {d.step===1&&<div className="form-grid">
-              {(['origin', 'purpose', 'name'] as const).map((k) => (
-                <label className="field" key={k}>
-                  {{ origin: 'Origem ou ponto', purpose: 'Finalidade', name: 'Nome da ficha' }[k]}
-                  <input maxLength={120} value={d[k]} onChange={(e) => patch({ [k]: e.target.value })} />
-                </label>
-              ))}
-            </div>}
-            {d.step === 1 ? (<>
-              <h3>Relatório com lista completa</h3>
-              <p>Carregue todos os parâmetros da ficha. Na próxima etapa, mantenha a lista ou ajuste apenas este serviço.</p>
-              {panels.map(t=><article className="bench-method-card" key={t.definition.name}>
-                <div><strong>{t.definition.name}</strong><p>{t.definition.parameters!.length} parâmetros · Modelo completo</p></div>
-                <button className="button" onClick={()=>loadPanel(t)}>Carregar lista completa</button>
-              </article>)}
-              <h3>Serviços sugeridos</h3>
-              {models.map((p) => (
-                <article key={p.name} className="bench-method-card">
-                  <div>
-                    <strong>{p.name}</strong>
-                    <p>
-                      {match(p)
-                        ? 'Sugestão pela indicação de “' + match(p) + '” na origem ou finalidade.'
-                        : p.source}{' '}
-                      {p.rows.length} parâmetros · {p.context}
-                    </p>
-                  </div>
-                  <button
-                    className="button"
-                    onClick={() => (d.model === p.name ? advance(2) : choose(p))}
-                  >
-                    {d.model === p.name ? 'Continuar' : 'Escolher serviço'}
-                  </button>
-                </article>
-              ))}
-              <button className="button" onClick={()=>choose()}>Montar do zero</button>
-              {d.rows.length>0&&<button className="button primary" onClick={()=>advance(2)}>Manter minha seleção</button>}
-            </>) : (
+            {step === 1 ? (
               <>
-                {step===2&&missingDetails&&<p role="alert">Preencha a origem, a finalidade e o nome da ficha.</p>}
-                {step===2&&<div className="form-grid">{(['origin','purpose','name'] as const).map(k=>
-                  <label key={k} className="field">{{origin:'Origem ou ponto',purpose:'Finalidade',name:'Nome da ficha'}[k]}
-                  <input maxLength={120} value={d[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>}
-                {step===2&&<>
-                  <p>Escolha o que compõe o serviço. Desmarcar um parâmetro só altera este rascunho. Para incluí-lo no relatório, mantenha-o selecionado.</p>
-                  {!!d.rows.length&&<ParameterSelection fields={rowFields} groups={new Map(d.rows.map(r=>[r.key,r.group]))}
-                    selected={new Set(selected.map(r=>r.key))}
-                    change={keys=>patch({rows:d.rows.map(r=>({...r,excluded:!keys.has(r.key)}))})}/>}
-                </>}
-                {step===2&&<>
-                  <p>Confira as versões sugeridas. Uma única versão aprovada compatível é vinculada automaticamente. Abra a busca da linha para escolher outra técnica ou retomar uma ficha.</p>
-                  {panels.map(t=>{
-                    const entries=selected.filter(r=>!method(r)&&!available(r).length).map(target)
-                      .filter((f):f is BenchField=>!!f&&!!t.definition.parameters?.some(v=>compatibleProcedure(f,v)))
-                    if(entries.length<2)return null
-                    return <button className="button" key={t.definition.name} onClick={()=>{persist();batch(t.definition,entries)}}>
-                      Configurar {entries.length} parâmetros juntos · {t.definition.name}
+                <div className="setup-tools">
+                  <input
+                    type="search"
+                    placeholder="Pesquisar modelos"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  {['Por serviço', 'Listas de parâmetros'].map((v, i) => (
+                    <button
+                      className={lists === !!i ? 'button primary' : 'button'}
+                      key={v}
+                      onClick={() => filter(!!i)}
+                    >
+                      {v}
                     </button>
-                  })}
-                </>}
-                {d.step===5&&<>
-                  <h3>Composição do relatório</h3>
-                  <p>{d.source||'Fonte não informada'} · {d.context||'Contexto não informado'}</p>
-                  <p>Confira os parâmetros e critérios antes de publicar a ficha.</p>
-                  {source&&<p><strong>Fonte dos critérios</strong> {source}</p>}
-                  <div className="setup-table"><table><thead><tr><th>Parâmetro</th><th>Unidade</th><th>Método e versão</th><th>Critério</th><th>Exigência</th></tr></thead>
-                  <tbody>{selected.map(r=>{
-                    const f=field(r),m=method(r)
-                    return <tr key={r.key}><td>{f?.label||r.key}</td><td>{f?.unit||'—'}</td><td>{m?analyticalLabel(m,r.key):'Pendente'}</td><td>{criterion(r)}</td><td>{r.optional?'Opcional':'Obrigatório'}</td></tr>
-                  })}</tbody></table></div>
-                  {!!pendingCount&&<p role="status">{pendingCount} critérios ainda pendentes. Volte para conferir as regras ou indicar explicitamente quando a comparação não se aplica.</p>}
-                </>}
-                {step === 2 && (
-                  <>
-                    <p>
-                      O método descreve a técnica. A referência define como comparar o resultado para este serviço. Fonte citada · {model?.source || 'Serviço próprio'}. Confira a redação, a unidade e
-                      o item antes de confirmar. Condições e séries exigem revisão técnica.
-                    </p>
-                    {model && model !== pilots[6] && (
-                      <button
-                        className="button small"
-                        onClick={() =>
-                          patch({ source: model.source, rows: d.rows.map((r) => ({ ...r, ...reset })) })
-                        }
-                      >
-                        Usar fonte citada e revisar critérios
+                  ))}
+                  <button className="button" onClick={() => choose()}>
+                    Começar do zero
+                  </button>
+                </div>
+                {(lists
+                  ? panels.map((t) => ({
+                      name: t.definition.name,
+                      count: t.definition.parameters!.length,
+                      use: () => loadPanel(t),
+                    }))
+                  : models.map((p) => ({ name: p.name, count: p.rows.length, use: () => choose(p) }))
+                )
+                  .filter((o) => matches(o.name))
+                  .map((o) => (
+                    <div className="setup-banner" key={o.name}>
+                      <span>
+                        {o.name} · {o.count} parâmetros
+                      </span>
+                      <button className="button" onClick={o.use}>
+                        Usar modelo
                       </button>
-                    )}
-                    <div className="form-grid">
-                      {!!profiles.length && (
-                        <label className="field">
-                          Copiar critérios compatíveis e revisar o contexto
-                          <select value="" onChange={(e) => applyProfile(e.target.value)}>
-                            <option value="">Escolha um perfil local</option>
-                            {profiles.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.definition.name} · v{p.version} · {p.definition.source}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                      <label className="field">
-                        Fonte e edição conferidas
-                        <input
-                          maxLength={100}
-                          value={d.source}
-                          onChange={(e) => patch({ source: e.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        {model?.context || 'Contexto de aplicação'}
-                        <input
-                          maxLength={57}
-                          value={d.context}
-                          onChange={(e) => patch({ context: e.target.value })}
-                        />
-                      </label>
                     </div>
-                    {!d.context.trim() && (
-                      <p>Falta informar {model?.context || 'o contexto'} para confirmar critérios.</p>
-                    )}
-                  </>
-                )}
-                {step===2&&[...new Set(d.rows.map((r) => r.group))].map((group) => {
-                  const rows = d.rows.filter((r) => r.group === group && !r.excluded)
-                  if (!rows.length) return null
-                  return (
-                    <fieldset key={group}>
-                      <legend>{group}</legend>
-                      {step === 2 && (
+                  ))}
+              </>
+            ) : (
+              <>
+                {step === 2 ? (
+                  <>
+                    <div className="sheet-fields">
+                      {d.previousId && (
                         <>
-                          <label className="field">Método para parâmetros compatíveis</label>
-                          <select
-                            aria-label={'Vincular grupo ' + group}
-                            value=""
-                            onChange={(e) =>
-                              patch({
-                                rows: d.rows.map((r) =>
-                                  r.group === group && available(r).some((m) => m.id === e.target.value)
-                                    ? {
-                                        ...r,
-                                        method: e.target.value,
-                                        operator: undefined,
-                                        criterion: undefined,
-                                        lower: undefined,
-                                        upper: undefined,
-                                      }
-                                    : r,
-                                ),
-                              })
-                            }
-                          >
-                            <option value="">Aplicar aos compatíveis</option>
-                            {methods
-                              .filter((m) => rows.some((r) => available(r).includes(m)))
-                              .map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {describe(m)}
-                                </option>
-                              ))}
-                          </select>
+                          <label>
+                            Vigente desde
+                            <input
+                              type="date"
+                              value={d.validFrom || ''}
+                              onChange={(e) => patch({ validFrom: e.target.value || undefined })}
+                            />
+                          </label>
+                          <label>
+                            Até
+                            <input
+                              type="date"
+                              value={d.validUntil || ''}
+                              onChange={(e) => patch({ validUntil: e.target.value || undefined })}
+                            />
+                          </label>
                         </>
                       )}
-                      {rows.map((r, i) => {
-                        const m = method(r),
-                          f = field(r),
-                          list = options(r)
+                      <label>
+                        Nome da ficha
+                        <input
+                          maxLength={120}
+                          value={d.name}
+                          onChange={(e) => patch({ name: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Finalidade
+                        <input
+                          maxLength={120}
+                          value={d.purpose}
+                          onChange={(e) => patch({ purpose: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!d.potability}
+                          onChange={(e) => context({ potability: e.target.checked, stage: '' })}
+                        />{' '}
+                        Avaliação de potabilidade
+                      </label>
+                    </div>
+                    <fieldset>
+                      <legend>Referência geral</legend>
+                      <div className="sheet-fields">
+                        <label>
+                          Fonte
+                          <input
+                            maxLength={160}
+                            value={d.source}
+                            onChange={(e) => context({ source: e.target.value })}
+                          />
+                        </label>
+                        {d.potability && (
+                          <label>
+                            Etapa
+                            <select
+                              value={d.stage || ''}
+                              onChange={(e) => context({ stage: e.target.value })}
+                            >
+                              <option value="">Conferir etapa</option>
+                              <option>Distribuição SAA/SAC</option>
+                              <option>Saída do tratamento</option>
+                              <option>Outro contexto</option>
+                            </select>
+                          </label>
+                        )}
+                        <label>
+                          {d.potability
+                            ? 'Plano de amostragem e população atendida'
+                            : model?.context || 'Contexto aplicável'}
+                          <input
+                            maxLength={120}
+                            value={d.context}
+                            onChange={(e) => context({ context: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <small>
+                        Alterar fonte ou contexto exige reconferir os critérios. Os locais de coleta vêm da
+                        OS. Para piscinas, consulte o texto autorizado da ABNT NBR 10818:2026.
+                      </small>
+                    </fieldset>
+                    <div className="setup-tools">
+                      <label>
+                        <input type="checkbox" checked={only} onChange={(e) => show(e.target.checked)} /> Só
+                        pendências
+                      </label>
+                      <select aria-label="Adicionar parâmetro" value="" onChange={(e) => add(e.target.value)}>
+                        <option value="">Adicionar parâmetro</option>
+                        {fields
+                          .filter(
+                            (f, i) =>
+                              fields.findIndex((v) => v.key === f.key) === i &&
+                              !d.rows.some((r) => r.key === f.key),
+                          )
+                          .map((f) => (
+                            <option key={f.key} value={f.key}>
+                              {f.label}
+                            </option>
+                          ))}
+                      </select>
+                      <details>
+                        <summary>Ações em lote</summary>
+                        {['Selecionar todos', 'Limpar seleção'].map((label, i) => (
+                          <button
+                            key={label}
+                            className="button"
+                            onClick={() => patch({ rows: d.rows.map((r) => ({ ...r, excluded: !!i })) })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                        <button
+                          className="button"
+                          onClick={() =>
+                            patch({
+                              rows: d.rows.map((r) =>
+                                available(r).length === 1 && !method(r)
+                                  ? { ...r, method: available(r)[0].id }
+                                  : r,
+                              ),
+                            })
+                          }
+                        >
+                          Vincular versões únicas aprovadas
+                        </button>
+                        {panels.map((t) => {
+                          const entries = selected
+                            .filter((r) => !method(r) && !available(r).length)
+                            .map(target)
+                            .filter(
+                              (f): f is BenchField =>
+                                !!f && !!t.definition.parameters?.some((v) => compatibleProcedure(f, v)),
+                            )
+                          if (entries.length < 2) return null
+                          return (
+                            <button
+                              className="button"
+                              key={t.definition.name}
+                              onClick={() => {
+                                if (persist()) batch(t.definition, entries)
+                              }}
+                            >
+                              Configurar {entries.length} parâmetros juntos · {t.definition.name}
+                            </button>
+                          )
+                        })}
+                      </details>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h3>
+                      {d.name} · {d.purpose}
+                    </h3>
+                    <p>{[d.stage, d.context, d.source].filter(Boolean).join(' · ')}</p>
+                  </>
+                )}
+                <p>
+                  {selected.length} parâmetros · {covered} métodos vinculados · {pendingCount} pendências
+                  {selected.some((r) => !r.group.trim()) && ' · Informar grupo'}
+                  {d.potability && !d.stage && ' · Informar etapa'}
+                  {(model || d.potability) && !d.context.trim() && ' · Informar contexto'}
+                  {!d.name.trim() && ' · Informar nome'}
+                  {!d.purpose.trim() && ' · Informar finalidade'}
+                  {conflict && ' · Use uma versão por família'}
+                  {!items.some((i) => i.required) && ' · Vincule um parâmetro obrigatório'}
+                  {items.length > 24 && ' · Máximo de 24 métodos'}
+                </p>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="sheet-lines">
+                    <thead>
+                      <tr>
+                        {[
+                          'Parâmetro',
+                          'Unidade',
+                          'Método analítico',
+                          'Critério de comparação',
+                          'Situação',
+                        ].map((h) => (
+                          <th key={h}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.rows.map((r, i) => {
+                        if (step === 3 ? r.excluded : only && (r.excluded || (!issues(r) && open !== r.key)))
+                          return null
+                        const f = field(r),
+                          m = method(r)
+                        const state = r.excluded
+                          ? 'Excluído'
+                          : issues(r) || (r.operator === none ? 'Sem critério aplicável' : 'Confirmado')
+                        const suggest =
+                          d.potability &&
+                          d.stage === 'Distribuição SAA/SAC' &&
+                          /888\/2021/.test(source) &&
+                          d.context.trim() &&
+                          f?.volume === '100 mL' &&
+                          f.expression === 'PRESENCE' &&
+                          ['ecoli', 'totalColiforms'].includes(r.key)
                         return (
-                          <div className="guided-row" key={r.key}>
-                            <header className="guided-row-header">
-                              <div>
-                                <h4>{f?.label ?? (r.key === 'chlorine' ? 'Cloro residual' : r.key)}</h4>
-                                {f && <small>{form(f)}</small>}
-                              </div>
-                              {r.key !== 'chlorine' && <div className="guided-row-actions">
-                                <label>
+                          <Fragment key={r.key}>
+                            <tr>
+                              <td>
+                                {step === 2 && (
                                   <input
                                     type="checkbox"
-                                    checked={!r.optional}
-                                    onChange={() => change(r, { optional: !r.optional })}
-                                  />{' '}
-                                  Obrigatório
-                                </label>
-                                <button
-                                  className="button small"
-                                  disabled={!i}
-                                  onClick={() => {
-                                    const next = [...d.rows],
-                                      j = next.indexOf(r),
-                                      k = next.indexOf(rows[i - 1])
-                                    next[j] = next[k]
-                                    next[k] = r
-                                    patch({ rows: next })
-                                  }}
-                                >
-                                  Mover acima
-                                </button>
-                              </div>}
-                            </header>
-                            {r.key === 'chlorine' ? (
-                              <select
-                                aria-label="Fração de cloro"
-                                value=""
-                                onChange={(e) => {
-                                  const key = e.target.value
-                                  const list = available({ ...r, key })
-                                  change(r, {
-                                    key,
-                                    ...reset,
-                                    method: list.length === 1 ? list[0].id : undefined,
-                                  })
-                                }}
-                              >
-                                <option disabled value="">
-                                  Confirmar fração
-                                </option>
-                                <option value="freeChlorine">Livre</option>
-                                <option value="totalChlorine">Total</option>
-                              </select>
-                            ) : (
-                              <>
-                              <section className="guided-method" aria-label="Método analítico">
-                                <h4>Método analítico</h4>
-                                {formats(r.key).length > 1 && (
-                                  <select
-                                    aria-label={'Forma de resultado ' + r.key}
-                                    value={r.format ?? ''}
-                                    onChange={(e) =>
-                                      change(r, { ...reset, format: e.target.value, method: undefined })
-                                    }
+                                    aria-label={'Incluir ' + r.key}
+                                    checked={!r.excluded}
+                                    onChange={() => change(r, { excluded: !r.excluded })}
+                                  />
+                                )}{' '}
+                                {f?.label || (r.key === 'chlorine' ? 'Escolher fração de cloro' : r.key)}
+                                <br />
+                                <small>{r.group}</small>
+                              </td>
+                              <td>{f && form(f)}</td>
+                              <td>{m ? analyticalLabel(m, r.key) + ' · ' + describe(m) : '—'}</td>
+                              <td>
+                                {criterion(r) === pending
+                                  ? 'A confirmar'
+                                  : criterion(r) === none
+                                    ? 'Sem critério aplicável'
+                                    : criterion(r)}
+                                {step === 3 && rule(r) && (
+                                  <small>
+                                    {' '}
+                                    ·{' '}
+                                    {[rule(r)?.basis.source, r.edition, r.condition, r.expression].join(
+                                      ' · ',
+                                    )}
+                                  </small>
+                                )}
+                              </td>
+                              <td>
+                                {step === 2 ? (
+                                  <button
+                                    className="button"
+                                    aria-expanded={open === r.key}
+                                    onClick={() => toggle(open === r.key ? '' : r.key)}
                                   >
-                                    {formats(r.key).map((v, i) => (
-                                      <option key={signature(v)} value={i ? signature(v) : ''}>
-                                        {form(v)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                )}
-                                {f ? (
-                                  <ProcedurePicker
-                                    field={f}
-                                    approved={available(r)}
-                                    selected={m}
-                                    others={list}
-                                    pick={(id) => change(r, { ...reset, method: id })}
-                                    configure={(code, existing) => {
-                                      persist()
-                                      configure(f, code, existing)
-                                    }}
-                                  />
+                                    {state}
+                                  </button>
                                 ) : (
-                                  <span>Forma indisponível · selecione novamente</span>
+                                  state
                                 )}
-                              </section>
-                              <section className="guided-criterion" aria-label="Critério de comparação">
-                                <h4>Critério de comparação</h4>
-                                <select
-                                  aria-label={'Critério ' + r.key}
-                                  value={r.operator ?? pending}
-                                  onChange={(e) =>
-                                    change(r, {
-                                      operator: e.target.value,
-                                      criterion: '',
-                                      lower: '',
-                                      upper: '',
-                                    })
-                                  }
-                                >
-                                  {[
-                                    pending,
-                                    none,
-                                    'Máximo',
-                                    'Mínimo',
-                                    'Faixa',
-                                    'Ausência exigida',
-                                    'Condicionado',
-                                  ].map((v) => (
-                                    <option key={v}>{v}</option>
-                                  ))}
-                                </select>
-                                {['Faixa', 'Mínimo'].includes(r.operator ?? '') && (
-                                  <input
-                                    aria-label={'Mínimo ' + r.key}
-                                    placeholder="Mínimo inclusivo"
-                                    value={r.lower ?? ''}
-                                    onChange={(e) => change(r, { lower: e.target.value })}
-                                  />
-                                )}
-                                {['Faixa', 'Máximo'].includes(r.operator ?? '') && (
-                                  <input
-                                    aria-label={'Máximo ' + r.key}
-                                    placeholder="Máximo inclusivo"
-                                    value={r.upper ?? ''}
-                                    onChange={(e) => change(r, { upper: e.target.value })}
-                                  />
-                                )}
-                                {r.operator && ![pending, none].includes(r.operator) && (
-                                  <input
-                                    aria-label={'Valor e fonte ' + r.key}
-                                    placeholder="Base, item e condição"
-                                    maxLength={60}
-                                    value={r.criterion ?? ''}
-                                    onChange={(e) => change(r, { criterion: e.target.value })}
-                                  />
-                                )}
-                                <small>{criterion(r)}</small>
-                              </section>
-                              </>
+                              </td>
+                            </tr>
+                            {step === 2 && open === r.key && (
+                              <tr>
+                                <td colSpan={5}>
+                                  <div className="setup-tools">
+                                    <button disabled={!i} onClick={() => move(i, -1)}>
+                                      Subir
+                                    </button>
+                                    <button disabled={i === d.rows.length - 1} onClick={() => move(i, 1)}>
+                                      Descer
+                                    </button>
+                                    <label>
+                                      Grupo
+                                      <input
+                                        maxLength={120}
+                                        value={r.group}
+                                        onChange={(e) => change(r, { group: e.target.value })}
+                                      />
+                                    </label>
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        checked={!!r.optional}
+                                        onChange={() => change(r, { optional: !r.optional })}
+                                      />{' '}
+                                      Opcional
+                                    </label>
+                                    {r.key === 'chlorine' ? (
+                                      <select
+                                        value=""
+                                        onChange={(e) => {
+                                          change(r, { key: e.target.value })
+                                          toggle(e.target.value)
+                                        }}
+                                      >
+                                        <option value="">Fração</option>
+                                        {['freeChlorine', 'totalChlorine']
+                                          .filter((k) => !d.rows.some((v) => v.key === k))
+                                          .map((k) => (
+                                            <option key={k} value={k}>
+                                              {k === 'freeChlorine' ? 'Livre' : 'Total'}
+                                            </option>
+                                          ))}
+                                      </select>
+                                    ) : (
+                                      <select
+                                        aria-label="Formato"
+                                        value={r.format || ''}
+                                        onChange={(e) => {
+                                          const next = {
+                                            ...r,
+                                            ...reset,
+                                            format: e.target.value,
+                                            expression: '',
+                                          }
+                                          const list = available(next)
+                                          change(r, {
+                                            ...next,
+                                            method: list.length === 1 ? list[0].id : undefined,
+                                          })
+                                        }}
+                                      >
+                                        {formats(r.key).map((v) => (
+                                          <option key={signature(v)} value={signature(v)}>
+                                            {form(v)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                  </div>
+                                  {f && (
+                                    <ProcedurePicker
+                                      field={f}
+                                      approved={available(r)}
+                                      selected={m}
+                                      others={options(r)}
+                                      pick={(id) => change(r, { method: id, ...reset })}
+                                      configure={(code, existing) => {
+                                        if (persist()) configure(f, code, existing)
+                                      }}
+                                    />
+                                  )}
+                                  {suggest && (
+                                    <button
+                                      className="button"
+                                      onClick={() =>
+                                        change(r, {
+                                          ...reset,
+                                          operator: r.key === 'ecoli' ? 'Ausência exigida' : 'Condicionado',
+                                          criterion: 'Anexo 1 · padrão bacteriológico',
+                                          edition: '888/2021 e alterações aplicáveis',
+                                          source: d.source,
+                                          expression: '100 mL',
+                                          condition:
+                                            d.stage +
+                                            ' · ' +
+                                            d.context +
+                                            (r.key === 'ecoli'
+                                              ? ''
+                                              : ' · avaliar série mensal conforme população e plano'),
+                                        })
+                                      }
+                                    >
+                                      Confirmar Anexo 1 ·{' '}
+                                      {r.key === 'ecoli'
+                                        ? 'Ausência em 100 mL'
+                                        : 'Avaliar série mensal por população e plano'}
+                                    </button>
+                                  )}
+                                  <div className="sheet-fields">
+                                    <label>
+                                      Comparação
+                                      <select
+                                        value={r.operator || pending}
+                                        onChange={(e) => change(r, { ...reset, operator: e.target.value })}
+                                      >
+                                        {[
+                                          pending,
+                                          none,
+                                          'Máximo',
+                                          'Mínimo',
+                                          'Faixa',
+                                          'Ausência exigida',
+                                          'Condicionado',
+                                        ].map((v) => (
+                                          <option key={v} value={v}>
+                                            {v === pending
+                                              ? 'A confirmar'
+                                              : v === none
+                                                ? 'Sem critério aplicável'
+                                                : v}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    {r.operator && ![pending, none].includes(r.operator) && (
+                                      <>
+                                        {(
+                                          [
+                                            'lower',
+                                            'upper',
+                                            'source',
+                                            'edition',
+                                            'criterion',
+                                            'condition',
+                                            'expression',
+                                          ] as const
+                                        ).map((key, j) => {
+                                          if (
+                                            (key === 'lower' && !['Faixa', 'Mínimo'].includes(r.operator!)) ||
+                                            (key === 'upper' && !['Faixa', 'Máximo'].includes(r.operator!))
+                                          )
+                                            return null
+                                          return (
+                                            <label key={key}>
+                                              {
+                                                [
+                                                  'Mínimo',
+                                                  'Máximo',
+                                                  'Fonte específica',
+                                                  'Edição ou redação',
+                                                  'Artigo ou tabela',
+                                                  'Condição de aplicação',
+                                                  'Base de expressão',
+                                                ][j]
+                                              }
+                                              <input
+                                                maxLength={[23, 23, 160, 120, 60, 500, 100][j]}
+                                                placeholder={key === 'source' ? source : ''}
+                                                value={r[key] || ''}
+                                                onChange={(e) => change(r, { [key]: e.target.value })}
+                                              />
+                                            </label>
+                                          )
+                                        })}
+                                        {!rule(r) && (
+                                          <p>
+                                            Informe a fonte geral, o contexto e os detalhes da regra. Confira
+                                            a faixa e os valores.
+                                          </p>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
                             )}
-                          </div>
+                          </Fragment>
                         )
                       })}
-                    </fieldset>
-                  )
-                })}
-                {step === 2 && (
-                  <label className="field">
-                    Incluir parâmetro
-                    <select value="" onChange={(e) => add(e.target.value)}>
-                      <option value="">Selecione</option>
-                      {[
-                        ...new Map(
-                          [...fields, ...methods.flatMap(outputs)].map((f) => [f.key, f]),
-                        ).values(),
-                      ]
-                        .filter(
-                          (f) =>
-                            !d.rows.some((r) => r.key === f.key) &&
-                            !(model === pilots[1] && ['freeChlorine', 'totalChlorine'].includes(f.key)),
-                        )
-                        .map((f) => (
-                          <option key={f.key} value={f.key}>
-                            {f.label} · {f.unit}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                )}
-                {items.length > 24 && (
-                  <p role="alert">
-                    O pacote aceita até 24 fichas. Agrupe procedimentos em versões multiparâmetro.
-                  </p>
-                )}
-                {conflict && <p>Escolha uma única versão de cada família.</p>}
-                {step===2 && covered !== selected.length && (
-                  <p>
-                    Pendentes ·{' '}
-                    {selected
-                      .filter((r) => !method(r))
-                      .map((r) => field(r)?.label ?? r.key)
-                      .join(', ')}
-                    . Abra a busca para configurar ou aprovar uma versão.
-                  </p>
-                )}
-                {step===2&&!items.some((i) => i.required) && <p>Inclua pelo menos um parâmetro obrigatório.</p>}
-                {step === 2 && blocked && (
-                  <p role="alert">
-                    Confira nome, origem, finalidade, métodos e critérios. Informe o item da fonte e os
-                    limites em ordem crescente ou deixe o critério pendente.
-                  </p>
-                )}
-                <button className="button" onClick={()=>advance(step===3?2:1)}>Voltar</button>
-                {step===2 ? (
-                  <button className="button primary" disabled={busy||missingDetails||blocked}
-                    onClick={()=>advance(5)}>Revisar ficha</button>
-                ) : (
+                    </tbody>
+                  </table>
+                </div>
+                <div className="setup-tools">
                   <button
-                    className="button primary"
-                    disabled={busy || blocked}
-                    onClick={async () => {
-                      if (
-                        await send({
-                          action: 'publish-package',
-                          definition: {
-                            name: d.name,
-                            model: d.model || undefined,
-                            context: d.context.trim() || undefined,
-                            matrix,
-                            origin: d.origin,
-                            purpose: d.purpose,
-                            source,
-                            items,
-                          },
-                        })
-                      ) {
-                        if (saved && JSON.parse(saved).name === d.name) {
-                          localStorage.removeItem(storage)
-                          save(null)
-                        }
-                        close()
-                      }
-                    }}
+                    className="button"
+                    onClick={() => (step === 2 && d.previousId ? close() : patch({ step: step - 1 }))}
                   >
-                    Publicar ficha para uso na OS
+                    Voltar
                   </button>
-                )}
+                  {step === 2 ? (
+                    <button className="button primary" onClick={() => patch({ step: 5 })}>
+                      Conferir e publicar
+                    </button>
+                  ) : (
+                    <button
+                      className="button primary"
+                      disabled={blocked || !!pendingCount || busy}
+                      onClick={publish}
+                    >
+                      Publicar ficha
+                    </button>
+                  )}
+                </div>
               </>
             )}
             {error && <p role="alert">{error}</p>}

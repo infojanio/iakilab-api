@@ -9,6 +9,7 @@ const result = z
     unit: z.string().max(60),
     method: text,
     reference: text,
+    quantificationLimit: z.string().max(40).optional(),
     group: z.enum(['PHYSICOCHEMICAL', 'BACTERIOLOGICAL', 'SOIL']),
   })
   .strict()
@@ -16,6 +17,7 @@ export const draft = z
   .object({
     reportKind: z.enum(['WATER', 'SOIL']),
     templateVersion: z.literal('1'),
+    sheet: z.strictObject({id:z.uuid(),version:z.number().int().positive(),name:required}).optional(),
     identification: required,
     orderReference: text.optional(),
     sampleCode: text.optional(),

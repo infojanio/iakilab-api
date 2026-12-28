@@ -283,6 +283,7 @@ export function methodConflicts(groups:Projection[]){
  return [...sources].filter(([,options])=>options.length>1)
 }
 
+import {withSheet} from './sheet-report'
 export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Projection[],resultChoices:Record<string,string>={}) {
  const source=current.orderSource
  if(!source||!groups.length)throw new Error('Atribua pelo menos um ensaio e aprove a ficha na bancada.')
@@ -360,9 +361,20 @@ export function prepareMethodDraft(current:StructuredReportDraftDTO,groups:Proje
     id:row.id,parameter:row.parameter,unit:row.unit,method:row.method,reference:row.reference??'',group:'SOIL' as const,
    }))]
  } else {
-  draft.waterResults=[...current.waterResults.filter(row=>keep(row.id)&&!isLegacyBenchSummary(row)),...[...official.values()].sort((a,b)=>Number(Boolean(b.parameterKey))-Number(Boolean(a.parameterKey))).map(row=>({
+  const ranks=new Map(groups.flatMap(g=>g.rows.map(row=>[row.id,g.parameters?.find(p=>p.key===row.parameterKey)?.position??999] as const)))
+  draft.waterResults=[...current.waterResults.filter(row=>keep(row.id)&&!isLegacyBenchSummary(row)),...[...official.values()].sort((a,b)=>ranks.get(a.id)!-ranks.get(b.id)!||Number(Boolean(b.parameterKey))-Number(Boolean(a.parameterKey))).map(row=>({
    ...row,reference:row.reference??'',group:row.group==='BACTERIOLOGICAL'?'BACTERIOLOGICAL' as const:'PHYSICOCHEMICAL' as const,
   }))]
+ }
+ const first=groups[0]
+ if(groups.some(g=>g.packageId)){
+   const sheet=first.packageId&&first.packageVersion&&first.packageName&&groups.every(g=>g.packageId===first.packageId)?
+     {id:first.packageId,version:first.packageVersion,name:first.packageName}:undefined
+   const sources=groups.flatMap(g=>g.rows.flatMap(row=>{
+     const source=g.parameters?.find(p=>p.key===row.parameterKey)?.source
+     return source?[source]:row.reference&&g.packageSource&&row.reference.includes(g.packageSource)?[g.packageSource]:[]
+   }))
+   return {draft:withSheet(draft,sheet,groups.some(g=>g.potability&&g.rows.length),sources),differences}
  }
  return {draft,differences}
 }

@@ -1,7 +1,8 @@
 import { request } from './api'
 
-export type BenchField = {inputs?:{key:string;primary:string}[];expression?:'NUMERIC'|'VISUAL'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
+export type BenchField = {detectionLimit?:string;quantificationLimit?:string;inputs?:{key:string;primary:string}[];expression?:'NUMERIC'|'VISUAL'|'LIMIT'|'PRESENCE'|'NMP'|'UFC';precision?:number;volume?:string;key:string;label:string;unit:string;required:boolean;alternativeUnit?:string;dualUnit?:boolean;decimals?:number;group?:'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';reference?:string;referenceA?:string;referenceB?:string;method?:string}
 export type MethodDefinition = {
+ formulaNote?:string;qualityControl?:string
  kind:'DIRECT'|'SOIL'|'PIGMENTS';name:string;reference:string;criteria:string;decimals:number
  templateId?:string;reportPanel?:'WATER'|'TREATED_WATER'|'SOIL_PRIMARY';parameters?:BenchField[];sodium?:boolean;massUnits?:boolean;ratios?:boolean
  minimum?:string;maximum?:string;acceptOutOfRange?:boolean
@@ -26,8 +27,8 @@ export type BenchSample={
  id:string;identification:string;type:string;depth?:string;inspectionDecision?:string;inspectionReason?:string;fieldReadings?:{id:string;key:string;parameter:string;value:string;date:string;unit:string}[];benchAssays:Assay[]
 }
 export type Projection={
-methodName?:string;packageName?:string;resultKeys?:Record<string,string>;assayId:string;sampleId:string;methodId:string;methodVersion:number;revision:number;approved:boolean;sampleIdentification?:string;pendingParameters?:string[]
- rows:{id:string;parameter:string;unit:string;result:string;method:string;assayDate:string;group:'SOIL'|'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';parameterKey?:string;reference?:string;origin?:BenchResultDetail['origin'];sourceId?:string;disposition?:string}[]
+parameters?:{key:string;position?:number;source?:string}[];packageId?:string;packageVersion?:number;packageSource?:string;potability?:boolean;methodName?:string;packageName?:string;resultKeys?:Record<string,string>;assayId:string;sampleId:string;methodId:string;methodVersion:number;revision:number;approved:boolean;sampleIdentification?:string;pendingParameters?:string[]
+ rows:{quantificationLimit?:string;id:string;parameter:string;unit:string;result:string;method:string;assayDate:string;group:'SOIL'|'PHYSICOCHEMICAL'|'BACTERIOLOGICAL';parameterKey?:string;reference?:string;origin?:BenchResultDetail['origin'];sourceId?:string;disposition?:string}[]
 }
 export type BenchView={
  packages:BenchPackage[];canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[]}[]
@@ -41,6 +42,7 @@ export function benchService(lab?:string) {
  const query=new URLSearchParams(lab?{laboratoryId:lab}:{})
  const path='/bench?'+query
  return {
+  versions(){return request<BenchView>(path+(lab?'&':'')+'versions=all')},
   get(orderId?:string) {return request<BenchView>(path+(orderId?(lab?'&':'')+'orderId='+encodeURIComponent(orderId):''))},
   send<T=unknown>(body:object) {return request<T>(path,{method:'POST',body:JSON.stringify(body)})},
   projection(orderId:string,sampleIds:string[]) {return this.send<Projection[]>({action:'projection',orderId,sampleIds})},
@@ -48,10 +50,10 @@ export function benchService(lab?:string) {
 }
 
 export type PackageItem={name:string;methodId?:string;familyId?:string;required:boolean;parameters:{
- analyticalMethod?:string;reportGroup?:string;criterion?:{operator:string;item:string;lower?:string;upper?:string}
+ position?:number;analyticalMethod?:string;reportGroup?:string;criterion?:{basis?:{source:string;edition:string;condition:string;expression:string;unit:string};operator:string;item:string;lower?:string;upper?:string}
  key:string;unit:string;expression:string;required:boolean;reference:string;auxiliary?:boolean
 }[]}
-export type PackageDefinition={name:string;model?:string;context?:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
+export type PackageDefinition={potability?:boolean;name:string;model?:string;context?:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
  validFrom?:string;validUntil?:string;items:PackageItem[]}
 export type BenchPackage={id:string;version:number;definition:PackageDefinition}
 export const outputs=(method:Method)=>method.serviceFields??(method.definition.reportPanel?method.fields:[])
