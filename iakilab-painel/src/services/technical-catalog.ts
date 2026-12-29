@@ -166,6 +166,19 @@ const surface: Record<string, Spec> = {
 }
 export const distribution = 'Distribuição SAA/SAC'
 export const freshwater = 'Água doce · classe 2'
+export const environments = [
+  'lêntico',
+  'intermediário (2 a 40 dias) ou tributário direto de lêntico',
+  'lótico ou tributário de intermediário',
+]
+const riverProfiles = [
+  'Água doce · classe especial',
+  ...[1, 2, 3].flatMap((n) => {
+    const label = 'Água doce · classe ' + n
+    return [label, ...environments.map((environment) => label + ' · ' + environment)]
+  }),
+  'Água doce · classe 4',
+]
 export const human = 'Uso preponderante · consumo humano'
 export function comparison(d: Context, f?: BenchField) {
   if (!f) return
@@ -273,9 +286,65 @@ export function comparison(d: Context, f?: BenchField) {
         item,
         'Conferir limite ou eficiência de remoção para o porte e a licença. Exige dados de entrada para avaliar eficiência',
       ]
-  } else if (!d.potability && stage === freshwater && d.source === sources.river) {
+  } else if (!d.potability && stage && riverProfiles.includes(stage) && d.source === sources.river) {
     edition = 'Resolução CONAMA 357/2005 e alterações'
-    spec = surface[key]
+    const grade = Number(stage.split(' · ')[1].split(' ')[1])
+    if (!grade) return
+    const ref =
+      grade === 1
+        ? 'Art. 14 e tabela I'
+        : grade === 2
+          ? 'Arts. 14 e 15 e tabela I'
+          : grade === 3
+            ? 'Art. 16 e tabela III'
+            : 'Art. 17'
+    if (key === 'ph') spec = ['', 'pH', '6', '9', ref]
+    else if (key === 'dissolvedOxygen') {
+      spec = ['mg/L O₂', 'OD', ['6', '5', '4', '2'][grade - 1], '', ref]
+      if (grade === 4) operator = 'Superior a'
+    } else if (grade === 4) return
+    else if (key === 'bod') spec = ['mg/L O₂', 'DBO₅ a 20 °C', '', ['3', '5', '10'][grade - 1], ref]
+    else if (key === 'turbidity') spec = ['uT', 'Turbidez em UNT', '', grade === 1 ? '40' : '100', ref]
+    else if (key === 'phosphorus') {
+      const environment = environments.indexOf(stage.split(' · ')[2])
+      if (environment < 0) {
+        operator = 'Máximo por ambiente'
+        spec = [
+          'mg/L',
+          'Fósforo total como P',
+          '',
+          '',
+          ref,
+          'Definir ambiente por amostra e confirmar resultado expresso em P',
+        ]
+      } else {
+        const maximum = [
+          ['0,020', '0,025', '0,100'],
+          ['0,030', '0,050', '0,100'],
+          ['0,050', '0,075', '0,150'],
+        ][grade - 1][environment]
+        spec = [
+          'mg/L',
+          'Fósforo total como P',
+          '',
+          maximum,
+          ref,
+          'Confirmar expressão em P e condição hidrológica',
+        ]
+      }
+    } else if (key === 'ammoniacal') {
+      operator = 'Máximo por pH'
+      spec = [
+        'mg/L N',
+        'Nitrogênio amoniacal total como N',
+        '',
+        '',
+        ref,
+        'Mesmo ensaio e amostra. pH ≤7,5 / ≤8 / ≤8,5 / >8,5 · máximos ' +
+          (grade === 3 ? '13,3 / 5,6 / 2,2 / 1' : '3,7 / 2 / 1 / 0,5'),
+      ]
+    } else if (surface[key]) spec = [...surface[key]]
+    if (spec) spec[4] = ref
   } else if (!d.potability && stage === human && d.source === sources.ground) {
     edition = 'Resolução CONAMA 396/2008'
     if (key === 'nitrate')
@@ -342,7 +411,7 @@ export function stages(source: string) {
   if (source.includes('717/2022')) return [bottled]
   if (source === 'CONAMA 420/2009') return soilUses
   if (source === sources.ground) return [human]
-  if (source === sources.river) return [freshwater]
+  if (source === sources.river) return riverProfiles
   if (source === sources.release) return releaseStages
   return []
 }
@@ -385,8 +454,10 @@ export function sourceUrl(source: string) {
     return 'https://www.ial.sp.gov.br/resources/editorinplace/ial/2025_10_6/manual_para_orientacao_de_coleta_de_agua_analise_de_agua_no_instituto_adolfo_lutz_revisao_03.pdf#page=11'
   return (
     {
-      [sources.drinking]: 'https://bvsms.saude.gov.br/bvs/saudelegis/gm/2021/prt0888_07_05_2021.html',
-      [sources.release]: 'https://www.legisweb.com.br/legislacao/?id=506374',
+      [sources.drinking]:
+        'https://www.gov.br/saude/pt-br/composicao/svsa/saude-ambiental/vigiagua/norma-de-qualidade/norma-de-qualidade',
+      [sources.release]:
+        'https://pesquisa.in.gov.br/imprensa/servlet/INPDFViewer?captchafield=firstAccess&data=17%2F12%2F2026&jornal=603&pagina=70',
       [sources.ground]: 'https://conama.mma.gov.br/?id=545&option=com_sisconama&task=arquivo.download',
       [sources.river]: 'https://conama.mma.gov.br/?id=450&option=com_sisconama&task=+arquivo.download',
       [sources.irrigation]: 'https://www.fao.org/4/t0234e/t0234e01.htm',

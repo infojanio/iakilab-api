@@ -570,7 +570,7 @@ test('Catálogo técnico cobre os modelos e restringe sugestões por contexto e 
  const {suggestions}=await moduleOf('src/services/analytical.ts')
  const {pilots,starterPackages}=await moduleOf('src/services/pilots.ts')
  const keys=new Set([...pilots,...starterPackages].flatMap(m=>m.rows.map(r=>r.key)))
- for(const key of keys)assert.ok(suggestions(key)[0]?.source,key)
+ for(const key of keys)assert.ok(suggestions(key,key==='trueColor'?'uH':undefined)[0]?.source,key)
  for(const key of ['freeChlorine','totalChlorine','conductivity','soil-7'])assert.ok(suggestions(key)[0]?.code,key)
  assert.match(suggestions('ph')[0].code,/4500-H/)
  assert.equal(permittedMethod('Efluentes 007 Demo','DEMO-EF-01',true),false)
@@ -630,4 +630,26 @@ test('Métodos e fichas abre com etapas, um cadastro e uma entrada por família'
  assert.equal(html.match(/class="method-family"/g)?.length,1)
  assert.equal(html.match(/Editar método/g)?.length,1)
  assert.doesNotMatch(module.exports.render(false),/Editar método|Cadastrar método|Publicar ficha/)
+})
+
+test('água superficial exige enquadramento e ambiente para fósforo total',async()=>{
+ const {comparison,sources,environments}=await moduleOf('src/services/technical-catalog.ts')
+ const rule=(stage,key,unit)=>comparison({source:sources.river,stage,context:'Rio'}, {key,unit})
+ for(const [i,limits] of [['0,020','0,025','0,100'],['0,030','0,050','0,100'],['0,050','0,075','0,150']].entries()){
+   const grade='Água doce · classe '+(i+1)
+   assert.equal(rule(grade,'phosphorus','mg/L').operator,'Máximo por ambiente')
+   environments.forEach((e,j)=>assert.equal(rule(grade+' · '+e,'phosphorus','mg/L').upper,limits[j]))
+   assert.equal(rule(grade,'ammoniacal','mg/L N').operator,'Máximo por pH')
+   assert.equal(rule(grade,'ammoniacal','mg/L'),undefined)
+ }
+ assert.equal(rule('Água doce · classe 4','dissolvedOxygen','mg/L O₂').operator,'Superior a')
+ assert.equal(rule('','ph',''),undefined)
+})
+
+test('colagem concilia amostras e parâmetros em ordem diferente e recusa duplicatas e unidades erradas',async()=>{
+ const {mapWorksheet}=await moduleOf('src/services/worksheet.ts')
+ const parse=text=>mapWorksheet(text,[{label:'pH',key:'ph',unit:''},{label:'OD',key:'od',unit:'mg/L'}],['A','B'])
+ const sheet='Parâmetro\tUnidade\tB\tA\nOD\tmg/L\t3\t<2\npH\t\t7\t8'
+ assert.deepEqual(parse(sheet),[['8','7'],['<2','3']])
+ for(const [a,b] of [['mg/L','g/L'],['B','A'],['pH','OD'],['Parâmetro','']])assert.throws(()=>parse(sheet.replace(a,b)))
 })

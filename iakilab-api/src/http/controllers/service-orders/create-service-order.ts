@@ -9,6 +9,7 @@ const intake = legacy.extend({
   number: required.optional(),
   clientId: z.string().uuid().optional(),
   internalUnit: required.optional(),
+  contractedPackageId:z.uuid().optional(),
   requestedService: required,
   sampleOrigin: z.enum(['OWN_COLLECTION', 'EXTERNAL_DELIVERY']),
   deliveryDueDate: z.iso.date().transform((value) => new Date(value)).optional(),

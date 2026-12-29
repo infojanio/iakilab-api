@@ -15,3 +15,7 @@ O pacote traz a API e uma cópia local do painel. O fluxo em homologação inclu
 A API preserva o contrato v0.2.0 e recebe a correção de importação do bcryptjs para executar o build em Node. O painel elimina a URL padrão da API legada e requer endereço explícito para habilitar a integração. O download usa o token da sessão. A renovação de sessão compartilha a mesma requisição durante as montagens duplicadas do React StrictMode.
 
 Os testes usam ambiente local, dois laboratórios fictícios e um PDF sintético. O estado de assinatura do PDF de teste é uma fixture de leitura no banco. O teste comprova autorização e entrega do arquivo, sem executar assinatura A1. A etapa de emissão, QR público, compatibilidade com o histórico e publicação do novo painel fica para os próximos ciclos.
+
+## Métodos e fichas e bancada
+
+Consulte a [continuidade de 29/12/2026](CONTINUIDADE-BANCADA.md) para migrações, roteiro, testes e limitações.

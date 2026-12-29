@@ -156,6 +156,7 @@ async function readResponse<T>(
         REPORT_SOIL_APPROVAL_REQUIRED: 'Aplique as fichas de solo aprovadas de todas as amostras antes de enviar o laudo à revisão.',
         OFFICIAL_ORDER_NOT_CLOSED:'Encerre o recebimento da OS antes de gerar a via oficial.',
         OFFICIAL_ORDER_VERSION_CHANGED:'A versão mudou. Atualize a situação antes de gerar outra via.',
+        BENCH_ALREADY_CONSUMED:'Já existe uma baixa deste lote para o ensaio. Confira o histórico de estoque.',
         BENCH_BATCH_METHOD:'Selecione ensaios da mesma versão de método.',
         BENCH_REVISION_CONFLICT:'Uma revisão mudou. Recarregue os registros antes de salvar.',
         BENCH_INSPECTION:'O preenchimento depende do aceite na inspeção.',

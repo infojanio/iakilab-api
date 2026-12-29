@@ -1,3 +1,4 @@
+import { useSheetDraft } from './useSheetDraft'
 import {
   comparison,
   bottled,
@@ -28,6 +29,7 @@ import {
 import { ArrowRight, CheckCircle2, FileText, Save } from 'lucide-react'
 
 type Row = {
+  noCriterionReason?: string
   review?: boolean
   edition?: string
   condition?: string
@@ -44,7 +46,7 @@ type Row = {
   lower?: string
   upper?: string
 }
-type Draft = {
+export type Draft = {
   potability?: boolean
   stage?: string
   previousId?: string
@@ -106,7 +108,17 @@ export function GuidedPackage({
 }) {
   const storage = 'bench-service:' + lab + ':' + matrix
   const [draft, set] = useState<Draft>()
-  const [saved, save] = useState<string | null>(() => localStorage.getItem(storage))
+  const [saved] = useState<Draft | false | null>(() => {
+    try {
+      const raw = localStorage.getItem(storage)
+      if (!raw) return null
+      const data = JSON.parse(raw) as Draft
+      return Array.isArray(data.rows) && typeof data.name === 'string' ? data : false
+    } catch {
+      return false
+    }
+  })
+  const sync = useSheetDraft(lab, matrix, draft)
   const d = draft ?? blank
   const patch = (changes: Partial<Draft>) => set({ ...d, ...changes })
   const change = (row: Row, changes: Partial<Row>) =>
@@ -178,11 +190,14 @@ export function GuidedPackage({
     upper: undefined,
   }
   function resume() {
-    const loaded = JSON.parse(saved!) as Draft
+    sync.start()
+    if (!saved) return
+    const loaded = saved
     go(loaded.step === 1 ? 1 : 2)
     show(false)
     toggle('')
     set({
+      ...blank,
       ...loaded,
       schema: 2,
       step: loaded.schema === 2 ? loaded.step : loaded.step === 1 ? 1 : loaded.step + 1,
@@ -250,6 +265,8 @@ export function GuidedPackage({
   }
   useEffect(() => {
     if (revision) {
+      if (sync.dirty) return
+      sync.start()
       const def = revision.definition
       const rows = def.items
         .flatMap((item) =>
@@ -265,6 +282,7 @@ export function GuidedPackage({
               group: param.reportGroup || 'Adicionais',
               optional: !param.required,
               position: param.position,
+              noCriterionReason: param.noCriterionReason,
               operator: c?.operator || (param.reference === none ? none : undefined),
               lower: c?.lower,
               upper: c?.upper,
@@ -284,7 +302,7 @@ export function GuidedPackage({
         stage: def.origin,
         potability: def.potability,
         model: def.model || '',
-        previousId: revision.id,
+        previousId: revision.id || undefined,
         validFrom: def.validFrom,
         validUntil: def.validUntil,
         rows,
@@ -314,8 +332,8 @@ export function GuidedPackage({
       !r.criterion?.trim()
     )
       return
-    const lower = ['Mínimo', 'Faixa'].includes(operator) ? r.lower || '' : undefined
-    const upper = ['Máximo', 'Faixa'].includes(operator) ? r.upper || '' : undefined
+    const lower = ['Mínimo', 'Superior a', 'Faixa'].includes(operator) ? r.lower || '' : undefined
+    const upper = ['Máximo', 'Inferior a', 'Faixa'].includes(operator) ? r.upper || '' : undefined
     if ([lower, upper].some((v) => v !== undefined && !/^-?\d{1,9}([.,]\d{1,12})?$/.test(v))) return
     if (lower && upper && Number(lower.replace(',', '.')) > Number(upper.replace(',', '.'))) return
     if (!r.edition?.trim() || !r.expression?.trim() || !r.condition?.trim()) return
@@ -337,7 +355,7 @@ export function GuidedPackage({
     const c = rule(r)
     return c
       ? [c.operator, c.lower, c.upper, c.item].filter(Boolean).join(' ')
-      : r.operator === none
+      : r.operator === none && r.noCriterionReason?.trim()
         ? none
         : pending
   }
@@ -357,6 +375,7 @@ export function GuidedPackage({
       position: selected.indexOf(r),
       required: !r.optional,
       reportGroup: r.group,
+      noCriterionReason: r.operator === none ? r.noCriterionReason : undefined,
       reference: criterion(r),
       criterion: rule(r),
     })
@@ -366,6 +385,7 @@ export function GuidedPackage({
   const source = d.source.trim()
   const blocked =
     selected.some((r) => r.operator && ![pending, none].includes(r.operator) && !rule(r)) ||
+    (d.source === sources.river && !stages(d.source).includes(d.stage || '')) ||
     !selected.length ||
     covered !== selected.length ||
     conflict ||
@@ -374,6 +394,7 @@ export function GuidedPackage({
     !d.name.trim() ||
     !d.purpose.trim() ||
     (!!model && !d.context.trim()) ||
+    (!!d.validFrom && !!d.validUntil && d.validUntil < d.validFrom) ||
     source.length > 160 ||
     items.length > 24 ||
     !items.some((i) => i.required)
@@ -381,15 +402,10 @@ export function GuidedPackage({
     if (!busy) set(undefined)
   }
   function persist() {
-    if (
-      saved &&
-      JSON.parse(saved).name !== d.name &&
-      !window.confirm('Substituir o rascunho local salvo para esta matriz?')
-    )
+    if (sync.dirty) {
+      window.alert('Aguarde a sincronização do rascunho para continuar.')
       return false
-    const value = JSON.stringify(d)
-    localStorage.setItem(storage, value)
-    save(value)
+    }
     close()
     return true
   }
@@ -399,7 +415,11 @@ export function GuidedPackage({
   const [open, toggle] = useState('')
   const step = d.step === 1 ? 1 : d.step >= 5 ? 3 : 2
   function start() {
-    if (draft && !window.confirm('Substituir a ficha aberta por este modelo?')) return false
+    if (sync.dirty) {
+      window.alert('Aguarde a sincronização da ficha atual.')
+      return false
+    }
+    sync.start()
     show(false)
     toggle('')
     go(2)
@@ -410,11 +430,13 @@ export function GuidedPackage({
   const choices = lists
     ? panels.map((t) => ({
         name: t.definition.name,
+        source: serviceSource(t.definition.name),
         summary: t.definition.parameters!.map((f) => f.label),
         use: () => loadPanel(t),
       }))
     : models.map((p) => ({
         name: p.name,
+        source: serviceSource(p.name) || p.source,
         summary: p.rows.map((r) => fields.find((f) => f.key === r.key)?.label || 'Cloro residual'),
         use: () => choose(p),
       }))
@@ -424,6 +446,17 @@ export function GuidedPackage({
   const pendingCount = selected.filter(issues).length
   function context(changes: Partial<Draft>) {
     const next = { ...d, ...changes }
+    if (Object.entries(changes).every(([k, v]) => v === d[k as keyof Draft])) return
+    const affected = d.rows.filter((r) => r.operator && !r.excluded)
+    if (
+      affected.length &&
+      !window.confirm(
+        'Revisar critérios de ' +
+          affected.map((r) => field(r)?.label || r.key).join(', ') +
+          '? Critérios próprios serão mantidos para conferência.',
+      )
+    )
+      return
     patch({
       ...changes,
       rows: d.rows.map((original) => {
@@ -436,6 +469,16 @@ export function GuidedPackage({
         const r = format ? { ...original, format: signature(format) } : original
         const list = available(r, next.potability)
         const method = list.find((m) => m.id === r.method)?.id ?? (list.length === 1 ? list[0].id : undefined)
+        if (!format && r.operator && ((r.source && r.source !== d.source) || changes.context !== undefined))
+          return {
+            ...r,
+            method,
+            review: true,
+            condition:
+              changes.context !== undefined && r.condition === comparison(d, target(r))?.condition
+                ? comparison(next, target(r))?.condition
+                : r.condition,
+          }
         return {
           ...r,
           method,
@@ -456,10 +499,11 @@ export function GuidedPackage({
     patch({ rows })
   }
   async function publish() {
-    if (blocked || pendingCount) return
+    if (sync.dirty || !sync.base || blocked || pendingCount) return
     if (
       await send({
         action: 'publish-package',
+        draft: sync.base,
         previousId: d.previousId,
         definition: {
           validFrom: d.validFrom,
@@ -476,22 +520,117 @@ export function GuidedPackage({
         },
       })
     ) {
-      if (saved && JSON.parse(saved).name === d.name) {
-        localStorage.removeItem(storage)
-        save(null)
-      }
+      sync.start()
       close()
       published(d.name)
     }
   }
   return (
     <>
+      {draft && (
+        <div className="resume-sheet" role="status">
+          <span>
+            {sync.failed ||
+              (sync.saving
+                ? 'Salvando…'
+                : sync.dirty
+                  ? 'Alterações pendentes'
+                  : 'Salvo no laboratório · revisão ' + sync.base?.revision)}
+          </span>
+          {sync.storageError && <strong>Cópia local indisponível. Aguarde a sincronização.</strong>}
+          {sync.failed && (
+            <>
+              <button className="button" onClick={sync.retry}>
+                Tentar novamente
+              </button>
+              <button className="button" onClick={() => sync.start()}>
+                Salvar como cópia
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {tab === 0 && !draft && sync.list.length > 0 && (
+        <div className="resume-sheet">
+          {sync.list.length} em elaboração · {sync.list[0].content.name}
+          <button className="button" onClick={() => go(4)}>
+            Continuar configuração
+          </button>
+        </div>
+      )}
+      {tab === 4 && (
+        <section>
+          {sync.loadError && (
+            <button className="button" onClick={sync.refresh}>
+              Falha ao listar rascunhos · tentar novamente
+            </button>
+          )}
+          {!!(sync.list.length + sync.copies.length) && <h3>Rascunhos do laboratório</h3>}
+          {sync.copies.map((copy) => (
+            <div className="resume-sheet" key={copy.key}>
+              Cópia local · {copy.content.name}
+              <button
+                className="button"
+                disabled={sync.dirty}
+                onClick={() => {
+                  sync.start()
+                  set(copy.content)
+                  go(2)
+                }}
+              >
+                Recuperar como nova ficha
+              </button>
+            </div>
+          ))}
+          {sync.list.map((row) => (
+            <div className="resume-sheet" key={row.id}>
+              <span>
+                <b>{row.content.name || 'Sem título'}</b> · {row.content.rows.length} parâmetros · rev.{' '}
+                {row.revision} · {new Date(row.savedAt).toLocaleString('pt-BR')}
+                <small className="cell-sub">
+                  {row.content.step === 5 ? 'Conferência' : 'Montagem'} ·{' '}
+                  {row.content.source || 'Sem referência'}
+                </small>
+              </span>
+              <button
+                className="button"
+                disabled={sync.dirty || busy}
+                onClick={() => {
+                  sync.start(row)
+                  set(row.content)
+                  go(2)
+                }}
+              >
+                Continuar
+              </button>
+              <button
+                className="button"
+                disabled={sync.dirty || busy}
+                onClick={() => {
+                  sync.start()
+                  set({
+                    ...row.content,
+                    previousId: undefined,
+                    name: row.content.name.slice(0, 110) + ' (cópia)',
+                  })
+                  go(2)
+                }}
+              >
+                Duplicar
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+      {saved === false && (
+        <p role="alert">Não foi possível abrir o rascunho local. Os dados originais foram preservados.</p>
+      )}
       {(saved || draft) && !(tab === 2 && draft) && (
         <div className="resume-sheet">
           <FileText size={18} />
           <span>
             {draft ? 'Ficha em andamento' : 'Rascunho neste navegador'} ·{' '}
-            <b>{draft?.name || JSON.parse(saved || '{}').name || 'Nova ficha'}</b>
+            <b>{draft?.name || (saved && saved.name) || 'Nova ficha'}</b>
           </span>
           <button className="button" onClick={() => (draft ? go(2) : resume())}>
             Continuar
@@ -556,6 +695,11 @@ export function GuidedPackage({
                       <FileText size={18} /> {o.summary.length} parâmetros
                     </div>
                     <h3>{o.name}</h3>
+                    <small>{o.source || 'Referência a definir'}</small>
+                    <details>
+                      <summary>Ver todos os parâmetros</summary>
+                      {o.summary.join(' · ')}
+                    </details>
                     <p>
                       {o.summary.slice(0, 4).join(' · ')}
                       {o.summary.length > 4 ? ' + ' + (o.summary.length - 4) : ''}
@@ -580,7 +724,7 @@ export function GuidedPackage({
                 </div>
                 <button
                   className="button"
-                  disabled={busy}
+                  disabled={busy || sync.dirty}
                   onClick={() => {
                     if (persist()) go(4)
                   }}
@@ -591,26 +735,6 @@ export function GuidedPackage({
               {step === 2 ? (
                 <>
                   <div className="sheet-fields">
-                    {d.previousId && (
-                      <>
-                        <label>
-                          Vigente desde
-                          <input
-                            type="date"
-                            value={d.validFrom || ''}
-                            onChange={(e) => patch({ validFrom: e.target.value || undefined })}
-                          />
-                        </label>
-                        <label>
-                          Até
-                          <input
-                            type="date"
-                            value={d.validUntil || ''}
-                            onChange={(e) => patch({ validUntil: e.target.value || undefined })}
-                          />
-                        </label>
-                      </>
-                    )}
                     <label>
                       Nome da ficha
                       <input
@@ -642,6 +766,33 @@ export function GuidedPackage({
                       Avaliação de potabilidade
                     </label>
                   </div>
+                  <details className="sheet-validity">
+                    <summary>
+                      Vigência da ficha · {d.validFrom || 'sem data inicial'} até{' '}
+                      {d.validUntil || 'sem data final'}
+                    </summary>
+                    <div className="sheet-fields">
+                      <label>
+                        Vigente desde
+                        <input
+                          type="date"
+                          value={d.validFrom || ''}
+                          onChange={(e) => patch({ validFrom: e.target.value || undefined })}
+                        />
+                      </label>
+                      <label>
+                        Até
+                        <input
+                          type="date"
+                          value={d.validUntil || ''}
+                          onChange={(e) => patch({ validUntil: e.target.value || undefined })}
+                        />
+                      </label>
+                    </div>
+                  </details>
+                  {d.validUntil && d.validFrom && d.validUntil < d.validFrom && (
+                    <p role="alert">A data final deve ser igual ou posterior à inicial.</p>
+                  )}
                   <fieldset>
                     <legend>Critérios do serviço</legend>
                     {!d.stage && (d.potability || stages(d.source).length > 0) && (
@@ -655,9 +806,20 @@ export function GuidedPackage({
                         Fonte
                         <input
                           maxLength={160}
-                          value={d.source}
-                          onChange={(e) => context({ source: e.target.value, stage: '' })}
+                          key={d.source}
+                          defaultValue={d.source}
+                          list="sheet-sources"
+                          onBlur={(e) => {
+                            const value = e.target.value.trim()
+                            e.target.value = d.source
+                            if (value !== d.source) context({ source: value, stage: '' })
+                          }}
                         />
+                        <datalist id="sheet-sources">
+                          {Object.values(sources).map((v) => (
+                            <option key={v} value={v} />
+                          ))}
+                        </datalist>
                       </label>
                       {!d.potability && !!stages(d.source).length && (
                         <label>
@@ -689,8 +851,13 @@ export function GuidedPackage({
                             : model?.context || 'Contexto aplicável'}
                         <input
                           maxLength={120}
-                          value={d.context}
-                          onChange={(e) => context({ context: e.target.value })}
+                          key={d.context}
+                          defaultValue={d.context}
+                          onBlur={(e) => {
+                            const value = e.target.value.trim()
+                            e.target.value = d.context
+                            context({ context: value })
+                          }}
                         />
                       </label>
                     </div>
@@ -725,6 +892,27 @@ export function GuidedPackage({
                     </select>
                     <details>
                       <summary>Ações em lote</summary>
+                      <select
+                        aria-label="Selecionar por grupo"
+                        value=""
+                        onChange={(e) => {
+                          const group = e.target.value
+                          patch({ rows: d.rows.map((r) => ({ ...r, excluded: r.group !== group })) })
+                        }}
+                      >
+                        <option value="" disabled>
+                          Selecionar por grupo
+                        </option>
+                        {[...new Set(d.rows.map((r) => r.group))].filter(Boolean).map((g) => (
+                          <option key={g}>{g}</option>
+                        ))}
+                      </select>
+                      <button
+                        className="button"
+                        onClick={() => patch({ rows: d.rows.map((r) => ({ ...r, excluded: !issues(r) })) })}
+                      >
+                        Selecionar apenas pendências
+                      </button>
                       <button
                         className="button"
                         disabled={!d.rows.some((r) => !r.operator && comparison(d, field(r)))}
@@ -747,10 +935,18 @@ export function GuidedPackage({
                       ))}
                       <button
                         className="button"
+                        disabled={!selected.some((r) => available(r).length === 1 && !method(r))}
                         onClick={() =>
+                          window.confirm(
+                            'Vincular as versões aprovadas?\n' +
+                              selected
+                                .filter((r) => available(r).length === 1 && !method(r))
+                                .map((r) => (field(r)?.label || r.key) + ' → ' + describe(available(r)[0]))
+                                .join('\n'),
+                          ) &&
                           patch({
                             rows: d.rows.map((r) =>
-                              available(r).length === 1 && !method(r)
+                              !r.excluded && available(r).length === 1 && !method(r)
                                 ? { ...r, method: available(r)[0].id }
                                 : r,
                             ),
@@ -1026,7 +1222,25 @@ export function GuidedPackage({
                                     )}
                                     {criterion(r) === pending && <small>{guidance(d.source)}</small>}
                                     {comparison(d, f) && !r.review && (
-                                      <button className="button" onClick={() => change(r, comparison(d, f)!)}>
+                                      <button
+                                        className="button"
+                                        onClick={() => {
+                                          const next = comparison(d, f)!
+                                          if (
+                                            !r.operator ||
+                                            window.confirm(
+                                              'Substituir ' +
+                                                criterion(r) +
+                                                ' por ' +
+                                                [next.operator, next.lower, next.upper, next.criterion]
+                                                  .filter(Boolean)
+                                                  .join(' ') +
+                                                '?',
+                                            )
+                                          )
+                                            change(r, next)
+                                        }}
+                                      >
                                         Recarregar sugestão do serviço
                                       </button>
                                     )}
@@ -1038,6 +1252,7 @@ export function GuidedPackage({
                                           onChange={(e) =>
                                             change(r, {
                                               ...reset,
+                                              review: ![none, pending].includes(e.target.value),
                                               operator: e.target.value,
                                               source: r.source || d.source,
                                               expression:
@@ -1056,6 +1271,16 @@ export function GuidedPackage({
                                             'Mínimo',
                                             'Faixa',
                                             'Ausência exigida',
+                                            'Superior a',
+                                            'Inferior a',
+                                            'Presença exigida',
+                                            'Série estatística',
+                                            ...(comparison(d, f)?.operator === 'Máximo por pH'
+                                              ? ['Máximo por pH']
+                                              : []),
+                                            ...(comparison(d, f)?.operator === 'Máximo por ambiente'
+                                              ? ['Máximo por ambiente']
+                                              : []),
                                             'Condicionado',
                                           ].map((v) => (
                                             <option key={v} value={v}>
@@ -1068,6 +1293,16 @@ export function GuidedPackage({
                                           ))}
                                         </select>
                                       </label>
+                                      {r.operator === none && (
+                                        <label>
+                                          Justificativa obrigatória
+                                          <textarea
+                                            maxLength={500}
+                                            value={r.noCriterionReason || ''}
+                                            onChange={(e) => change(r, { noCriterionReason: e.target.value })}
+                                          />
+                                        </label>
+                                      )}
                                       {r.operator && ![pending, none].includes(r.operator) && (
                                         <>
                                           {(
@@ -1083,8 +1318,9 @@ export function GuidedPackage({
                                           ).map((key, j) => {
                                             if (
                                               (key === 'lower' &&
-                                                !['Faixa', 'Mínimo'].includes(r.operator!)) ||
-                                              (key === 'upper' && !['Faixa', 'Máximo'].includes(r.operator!))
+                                                !['Faixa', 'Superior a', 'Mínimo'].includes(r.operator!)) ||
+                                              (key === 'upper' &&
+                                                !['Faixa', 'Inferior a', 'Máximo'].includes(r.operator!))
                                             )
                                               return null
                                             return (
@@ -1105,13 +1341,17 @@ export function GuidedPackage({
                                                     rows={key === 'condition' ? 3 : 2}
                                                     maxLength={key === 'condition' ? 500 : 160}
                                                     value={r[key] || ''}
-                                                    onChange={(e) => change(r, { [key]: e.target.value })}
+                                                    onChange={(e) =>
+                                                      change(r, { [key]: e.target.value, review: true })
+                                                    }
                                                   />
                                                 ) : (
                                                   <input
                                                     maxLength={[23, 23, 160, 120, 60, 500, 100][j]}
                                                     value={r[key] || ''}
-                                                    onChange={(e) => change(r, { [key]: e.target.value })}
+                                                    onChange={(e) =>
+                                                      change(r, { [key]: e.target.value, review: true })
+                                                    }
                                                   />
                                                 )}
                                               </label>
@@ -1176,7 +1416,7 @@ export function GuidedPackage({
                 ) : (
                   <button
                     className="button primary"
-                    disabled={blocked || !!pendingCount || busy}
+                    disabled={sync.dirty || !sync.base || blocked || !!pendingCount || busy}
                     onClick={publish}
                   >
                     Publicar ficha

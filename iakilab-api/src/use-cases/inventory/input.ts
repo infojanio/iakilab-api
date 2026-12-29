@@ -20,6 +20,7 @@ export const movementInput = z.object({
 }).strict().refine(row => row.kind !== 'LOSS' || row.quantity.startsWith('-'))
 export const settingsInput = z.object({ warningDays: z.number().int().min(1).max(365) }).strict()
 export const revision = z.number().int().positive()
+export const assayInput = z.strictObject({assayId:z.uuid(),revision,lotId:z.uuid(),quantity:positive})
 export const draftInput = z.object({
  expected: revision.nullable(), code: text, bottleType: text, quantity: z.number().int().min(0).max(100000),
  preparedAt: z.iso.datetime({ offset: true }), expiresAt: z.iso.datetime({ offset: true }).optional(),

@@ -1,3 +1,4 @@
+import { matchesSheet, type DraftRef } from '../../use-cases/bench/drafts.js'
 import {procedure,MissingProcedure} from '../../use-cases/bench/analytical.js'
 import { benchFields } from '../../use-cases/bench/calculation.js'
 import { requiredInputs, primaryKeys } from '../../use-cases/bench/soil-planning.js'
@@ -12,8 +13,16 @@ import { lockBenchSamples } from './lock-bench-samples.js'
 const invalid = () => new AppError(422, 'BENCH_PACKAGE_INVALID')
 const stale = () => new AppError(409, 'BENCH_REVISION_CONFLICT')
 
-export function publishPackage(db: PrismaClient, laboratoryId: string, approvedBy: string, definition: PackageDefinition, previousId?: string) {
+export function publishPackage(db: PrismaClient, laboratoryId: string, approvedBy: string, definition: PackageDefinition, previousId?: string,draft?:DraftRef) {
   return db.$transaction(async tx => {
+    if(draft){
+      const saved=await tx.sheetDraft.findFirst({where:{laboratoryId,...draft,current:true,matrix:definition.matrix}})
+      if(!saved)throw stale()
+      if(!matchesSheet(saved.content,definition,previousId))throw invalid()
+    }
+    if(draft && (!definition.items.some(i=>i.required)||!definition.purpose||
+      definition.items.some(i=>!i.parameters.length||i.parameters.some(p=>
+        p.criterion?(!p.criterion.basis||!definition.context):(!p.noCriterionReason||p.reference!=='Sem comparação aplicável')))))throw invalid()
     const previous = previousId && await tx.benchPackage.findFirst({ where: { laboratoryId, id:previousId } })
     if (previousId && !previous) throw invalid()
     if (previous && packageSchema.parse(previous.definition).matrix !== definition.matrix) throw invalid()
@@ -46,7 +55,15 @@ export function publishPackage(db: PrismaClient, laboratoryId: string, approvedB
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${familyId},0))`
     const latest = await tx.benchPackage.findFirst({where:{laboratoryId,familyId},orderBy:{version:'desc'}})
     if (latest?.id !== previousId) throw stale()
-    return tx.benchPackage.create({data:{laboratoryId,approvedBy,definition,familyId,version:(latest?.version??0)+1}})
+    const published=await tx.benchPackage.create({data:{laboratoryId,approvedBy,definition,familyId,version:(latest?.version??0)+1}})
+    if(draft){
+      const closed=await tx.sheetDraft.updateMany({
+        where:{laboratoryId,...draft,matrix:definition.matrix,current:true},
+        data:{current:false,publishedId:published.id}
+      })
+      if(!closed.count)throw stale()
+    }
+    return published
   })
 }
 
@@ -62,6 +79,7 @@ export function assignPackage(db: PrismaClient, laboratoryId:string, assignedBy:
     if (reportSampleKind(sample.type)!==definition.matrix) throw invalid()
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${pack.familyId},0))`
     const newer=await tx.benchPackage.findFirst({where:{laboratoryId,familyId:pack.familyId,version:{gt:pack.version}}})
+    const contracted=newer && await tx.serviceOrder.findFirst({where:{laboratoryId,id:orderId,contractedPackageId:packageId}})
     const ids=choices.map(choice=>choice.methodId)
     await tx.$queryRaw`SELECT id FROM "BenchMethod" WHERE "laboratoryId"=${laboratoryId}::uuid AND id=ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`
     const methods=await tx.benchMethod.findMany({where:{laboratoryId,id:{in:ids}}})
@@ -108,7 +126,7 @@ export function assignPackage(db: PrismaClient, laboratoryId:string, assignedBy:
         assignments.push(existing)
         continue
       }
-      if (newer || method.stage!=='APPROVED' || (definition.validFrom && today<definition.validFrom) ||
+      if ((newer && !contracted) || method.stage!=='APPROVED' || (definition.validFrom && today<definition.validFrom) ||
           (definition.validUntil && today>definition.validUntil)) throw invalid()
       assignments.push(await tx.benchAssay.create({data:{...key,assignedBy,methodId:method.id,parameterKeys:keys,packageId}}))
     }

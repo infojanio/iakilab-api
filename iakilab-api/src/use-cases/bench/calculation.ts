@@ -384,6 +384,7 @@ export const templates: Definition[] = [
 ]
 export const readingsSchema = z
   .object({
+    environment:z.enum(['lentic','intermediate','lotic']).optional(),
     cells: z.record(z.string().max(40), z.string().trim().max(55)),
     date: z.union([z.iso.date(), z.literal('')]),
     notes: z.string().max(2000),
@@ -403,6 +404,8 @@ export const readingsSchema = z
             date: z.union([z.iso.date(), z.literal('')]),
             origin: z.enum(['INSTRUMENT', 'FIELD', 'WORKSHEET', 'BENCH']),
             reason: z.string().trim().max(500).optional(),
+            deviceId:z.uuid().optional(),
+            batchCode:z.string().trim().max(80).optional(),
             sourceId: z.string().max(60).optional(),
           })
           .strict(),
@@ -427,6 +430,7 @@ export type BenchResult = {
   group?: 'PHYSICOCHEMICAL' | 'BACTERIOLOGICAL' | 'SOIL'
   method?: string
   assayDate?: string
+  evaluation?: string
   reference?: string
   origin?: string
   sourceId?: string
@@ -532,7 +536,7 @@ export function calculateBench(
         continue
       }
       const notPerformed = /^não realizado$/iu.test(entered)
-      const belowLQ = field.expression === 'LIMIT' && /^<\s*LQ$/i.test(entered)
+      const belowLQ = field.expression === 'LIMIT' && /^(?:<\s*L[QD]|ND|Não detectado)$/i.test(entered)
       const visual = field.expression === 'VISUAL' && /^visualmente (ausente|presente)$/iu.test(entered)
       const qualitative = /^(ausente|presente)$/iu.test(entered)
       const numeric = /^([<>≤≥])?\s*(-?\d{1,9}(?:[.,]\d{1,12})?)$/.exec(entered)
@@ -586,7 +590,7 @@ export function calculateBench(
         ? null
         : notPerformed
           ? 'Não realizado'
-          : belowLQ ? '< LQ' : visual ? entered : qualitative
+          : belowLQ ? entered.toUpperCase().replace(/^<\s*/, '< ') : visual ? entered : qualitative
             ? entered.toLowerCase() === 'ausente'
               ? 'Ausente'
               : 'Presente'

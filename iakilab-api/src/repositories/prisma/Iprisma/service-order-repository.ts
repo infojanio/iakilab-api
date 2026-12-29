@@ -3,7 +3,7 @@ import type { InspectionData } from './samples-repository.js'
 import type { Client, CollectionStop, Laboratory, Report, ReportVersion, Sample, ServiceOrder, SoilAnalysis } from '@prisma/client'
 
 export type ServiceOrderData = Partial<Pick<
-  ServiceOrder, 'number' | 'clientId' | 'internalUnit' | 'requestedService' | 'sampleOrigin' | 'deliveryDueDate'
+  ServiceOrder, 'number' | 'clientId' | 'internalUnit' | 'requestedService' | 'contractedPackageId' | 'sampleOrigin' | 'deliveryDueDate'
 >>
 
 export type LinkedOrderReport = Pick<Report, 'id' | 'identification' | 'stage'> & Partial<Pick<Report,'kind'>> & {

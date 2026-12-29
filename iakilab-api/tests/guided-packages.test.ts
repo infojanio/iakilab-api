@@ -52,3 +52,16 @@ it('sinaliza desvios de faixas fictícias e reserva condições e limites censur
   }
   expect(assess({ operator: 'Condicionado', item: 'pH da amostra' }, '0')).toContain('Revisar')
 })
+
+it('respeita fronteiras de pH e limites estritos sem converter leituras censuradas',()=>{
+ const c=criterionSchema.parse({operator:'Máximo por pH',item:'Art. 15'})
+ for(const [ph,max] of [['7,5','3,7'],['7.51','2'],['8','2'],['8.5','1'],['8.51','0,5']]){
+   const context={origin:'Água doce · classe 2',ph}
+   expect(assess(c,max,context)).toContain('Dentro')
+   expect(assess(c,'4',context)).toContain('Divergência')
+ }
+ expect(assess(c,'13,3',{origin:'Água doce · classe 3',ph:'7'})).toContain('Dentro')
+ for(const ph of ['','ND','>8','15'])expect(assess(c,'0',{origin:'Água doce · classe 2',ph})).toContain('Inconclusivo')
+ expect(assess({operator:'Superior a',lower:'2',item:'OD'},'2')).toContain('Divergência')
+ expect(assess({operator:'Máximo',upper:'0,1',item:'Teste'},'<0,2')).toContain('Inconclusivo')
+})

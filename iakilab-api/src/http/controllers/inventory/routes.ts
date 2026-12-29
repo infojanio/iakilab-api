@@ -15,6 +15,7 @@ export async function inventoryRoutes(app: FastifyInstance, auth: AuthService, s
  app.post('/inventory/items', secure, controller.createItem)
  app.put('/inventory/items/:id', secure, controller.updateItem)
  app.post('/inventory/lots', secure, controller.entry)
+ app.post('/inventory/assays', secure, controller.assay)
  app.post('/inventory/movements', secure, controller.movement)
  app.put('/inventory/settings', secure, controller.settings)
  app.put('/inventory/preparations/:id', secure, controller.draft)

@@ -1,3 +1,5 @@
+import {AssayConsumption} from './AssayConsumption'
+import {mapWorksheet} from '../services/worksheet'
 import { assessBenchResult } from '../services/bench-assessment'
 import {analyticalLabel,compatibleProcedure} from '../services/analytical'
 import { PackagePlanning } from './BenchPackages'
@@ -140,7 +142,31 @@ export function MethodBench({
   const [editors, setEditors] = useState<
     Partial<Record<1 | 2, { methodId: string; ids: string[] }>>
   >({})
+  const recoveryKey=JSON.stringify(['bench-pending',lab,orderId,matrix])
   const [local, setLocal] = useState<LocalReadings>({})
+  const [recovery,setRecovery]=useState<LocalReadings>()
+  const [storageIssue,setStorageIssue]=useState(false)
+  const [queueFilter,filterQueue]=useState('')
+  const [queueQuery,searchQueue]=useState('')
+  const [reviewFilter,filterReview]=useState('')
+  useEffect(()=>{
+    try{
+      const backup=sessionStorage.getItem(recoveryKey)
+      if(backup)setRecovery(JSON.parse(backup))
+    }catch{setStorageIssue(true)}
+  },[recoveryKey])
+  useEffect(()=>{
+    if(recovery)return
+    const pending=Object.keys(local).length
+    try{
+      if(pending)sessionStorage.setItem(recoveryKey,JSON.stringify(local))
+      else if(view)sessionStorage.removeItem(recoveryKey)
+    }catch{setStorageIssue(true)}
+    if(!pending)return
+    function leave(e:BeforeUnloadEvent){e.preventDefault();e.returnValue=true}
+    window.addEventListener('beforeunload',leave)
+    return ()=>window.removeEventListener('beforeunload',leave)
+  },[local,recovery,recoveryKey,view])
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [grades, setGrades] = useState<GradeDrafts>({})
   const [feedback, setFeedback] = useState('')
@@ -332,6 +358,10 @@ export function MethodBench({
           1: ids.length ? { ...fillingEditor, ids } : undefined,
         }
       })
+      if(editors[1]?.ids.some(id=>id!==assay.id)){
+        setHandoff({step:1,title:'Amostra '+code+' enviada para revisão.',help:'Continue preenchendo as demais amostras ou abra a revisão.'})
+        return
+      }
       if (view?.canReview) open(2, method, [item])
       else {
         setEditors((current) => ({ ...current, 2: undefined }))
@@ -406,6 +436,12 @@ export function MethodBench({
         )}
       </div>
       {navigation}
+      {storageIssue&&<p role="alert">Recuperação local indisponível. Aguarde a confirmação do servidor antes de sair.</p>}
+      {view&&recovery&&<div className="resume-sheet">
+        <span>Há leituras locais não sincronizadas nesta OS.</span>
+        <button className="button" onClick={()=>{setLocal(recovery);setRecovery(undefined)}}>Recuperar leituras</button>
+        <button className="button" onClick={()=>{if(window.confirm('Descartar as leituras não sincronizadas?'))setRecovery(undefined)}}>Descartar cópia local</button>
+      </div>}
       {!view && !error && <p role="status">Consultando a bancada…</p>}
       {error && (
         <p className="error" role="alert">
@@ -415,7 +451,7 @@ export function MethodBench({
           </button>
         </p>
       )}
-      {view && (
+      {view && !recovery && (
         <div>
           <nav className="bench-step-nav" aria-label="Etapas da análise">
             {steps.map(({ title }, index) => (
@@ -456,6 +492,11 @@ export function MethodBench({
                   </p>
                   <p>{handoff.help}</p>
                 </div>
+                {step===1&&editors[1]&&<div className="order-row-actions">
+                  <button className="button" onClick={()=>setHandoff(undefined)}>Continuar preenchendo</button>
+                  <button className="button" onClick={()=>{setHandoff(undefined);setChosenStep(2)}}>Abrir revisão</button>
+                  <button className="button" onClick={()=>{setHandoff(undefined);setEditors(old=>({...old,1:undefined}))}}>Voltar para a fila</button>
+                </div>}
                 {step === 2 && !view.canReview && filling.length > 0 && (
                   <button
                     className="button primary"
@@ -470,6 +511,7 @@ export function MethodBench({
             {step === 0 && (
               <>
                 <PackagePlanning
+                  contracted={view.order?.contractedPackage?.definition.matrix===matrix?view.order.contractedPackage:undefined}
                   packages={view.packages.filter(
                     (p) => p.definition.matrix === matrix,
                   )}
@@ -847,9 +889,16 @@ export function MethodBench({
                     )}
                   </div>
                 )}
+                {!!filling.length&&<div className="order-row-actions">
+                  <label className="field">Pesquisar na fila<input type="search" size={34} placeholder="Amostra, método ou parâmetro" value={queueQuery} onChange={e=>searchQueue(e.target.value)}/></label>
+                  <label className="field">Situação<select value={queueFilter} onChange={e=>filterQueue(e.target.value)}>
+                    <option value="">Todas as pendências</option><option value="waiting">Aguardando preenchimento</option><option value="DRAFT">Em preenchimento</option><option value="RETURNED">Devolvidas</option>
+                  </select></label>
+                </div>}
                 {methods.map((method) => {
                   const group = filling.filter(
-                    (item) => item.method.id === method.id,
+                    (item) => item.method.id === method.id&&(!queueFilter||queueFilter===(item.assay.records[0]?.stage??'waiting'))&&
+                      [item.sample.identification,method.definition.name,methodContext(method,item.assay)].join(' ').toLowerCase().includes(queueQuery.trim().toLowerCase()),
                   )
                   return (
                     group.length > 0 && (
@@ -939,13 +988,21 @@ export function MethodBench({
                     )}
                   </div>
                 )}
-                {reviewSummary.length>0&&<div className="table-wrap"><table>
-                  <thead><tr><th>Amostra</th><th>Parâmetro</th><th>Resultado</th><th>Unidade</th><th>Critério aplicável</th><th>Avaliação</th><th>Revisão</th><th>Ação</th></tr></thead>
+                {reviewSummary.length>0&&<div className="table-wrap">
+                  <p>{reviewSummary.length} ensaios · {reviewSummary.reduce((n,item)=>n+item.assay.records[0].snapshot.results.filter(r=>r.display!==null).length,0)} resultados registrados</p>
+                  <label>Filtrar resultados <select value={reviewFilter} onChange={e=>filterReview(e.target.value)}>
+                    <option value="">Todos</option><option>Fora do limite</option><option>Inconclusivo</option>
+                    <option>Critério a confirmar</option><option>Sem critério configurado</option><option>Dentro do limite</option>
+                  </select></label>
+                  <p>A aprovação técnica registra a revisão do ensaio. Um resultado fora do limite pode estar tecnicamente correto.</p>
+                  <table>
+                  <thead><tr><th>Amostra</th><th>Parâmetro</th><th>Original</th><th>Resultado</th><th>Unidade</th><th>Critério aplicável</th><th>Avaliação</th><th>Revisão</th><th>Ação</th></tr></thead>
                   <tbody>{reviewSummary.flatMap(item=>item.assay.records[0].snapshot.results
                     .filter(row=>row.display!==null).map(row=>{
                       const assessment=assessBenchResult(item.assay,row)
+                      if(reviewFilter&&assessment.status!==reviewFilter)return null
                       return <tr key={item.assay.id+':'+row.key}>
-                        <th scope="row">{item.sample.identification}</th><td>{row.label}</td><td>{row.display}</td>
+                        <th scope="row">{item.sample.identification}</th><td>{row.label}</td><td>{item.assay.records[0].snapshot.original.cells[row.key]||"—"}</td><td>{row.display}</td>
                         <td>{row.unit||'—'}</td><td>{assessment.reference||'—'}</td>
                         <td><strong>{assessment.status}</strong></td><td><AssayState assay={item.assay}/></td>
                         <td><button type="button" className="button small" disabled={busy}
@@ -1014,7 +1071,7 @@ export function MethodBench({
             {(step === 1 || step === 2) &&
               selectedMethod &&
               columns.length > 0 && (
-                <BenchSheet
+                <BenchSheet devices={view.order?.devices??[]} lab={lab} reload={reload}
                   key={JSON.stringify([
                     step,
                     selectedMethod.id,
@@ -1294,7 +1351,7 @@ function ParameterSelection({
 
 type Send = (body: object, refresh?: boolean) => Promise<unknown>
 
-function BenchSheet({
+function BenchSheet({devices,lab,reload,
   alternatives,method,
   orderNumber,
   columns,
@@ -1311,6 +1368,8 @@ function BenchSheet({
   onReview,
   sources,
 }: {
+  devices:NonNullable<NonNullable<BenchView['order']>['devices']>
+  lab?:string;reload:()=>void
   alternatives:Method[]
   method: Method
   orderNumber: string
@@ -1375,6 +1434,7 @@ function BenchSheet({
       }[]
     >()
   const [result, setResult] = useState<BatchResult>()
+  const [failedSave,failSave]=useState<LocalReadings>()
   const [notice, setNotice] = useState('')
   const current = (assay: Assay) =>
     local[assay.id] ?? {
@@ -1414,13 +1474,20 @@ function BenchSheet({
   }
   async function submit(action: 'preview' | 'save', event?: FormEvent) {
     event?.preventDefault()
-    const reply = (await send({ action, rows }, action === 'save')) as
+    const batch=action==='save'?rows.filter(row=>local[row.assayId]):rows
+    if(!batch.length||busy||mapping)return
+    const reply = (await send({ action, rows:batch }, action === 'save')) as
       | BatchResult
       | undefined
+    if(action==='save'&&!reply?.saved){
+      failSave(local)
+      setNotice('Falha na sincronização. Confira os erros ou a revisão. Leituras locais mantidas.')
+    }
     if (!reply) return
     setResult(reply)
     if (reply.saved) {
-      clearLocal()
+      setLocal(current=>Object.fromEntries(Object.entries(current).filter(([id,value])=>
+        !batch.some(row=>row.assayId===id&&local[id]===value))))
       setNotice(
         'Rascunho salvo. Confira os resultados abaixo e envie as fichas completas para revisão.',
       )
@@ -1429,6 +1496,39 @@ function BenchSheet({
         'Prévia calculada. Confira os resultados e salve o rascunho para liberar o envio para revisão.',
       )
   }
+  const [commonDate,setDate]=useState('')
+  const [commonBatch,setBatch]=useState('')
+  function applyCommon(){
+    const updates:LocalReadings={}
+    let affected=0
+    for(const {assay} of displayedColumns){
+      const {revision,readings}=current(assay)
+      const details={...readings.details}
+      let changed=false
+      for(const field of fields){
+        const f=field.key
+        if(!applicable(assay,f)||!readings.cells[f]?.trim()||details[f]?.origin==='FIELD'||readings.cells[f]==='Não realizado')continue
+        const detail=details[f]??{date:'',unit:field.unit,method:field.method??'',origin:'BENCH' as const}
+        if((!commonDate||detail.date)&&(!commonBatch||detail.batchCode))continue
+        details[f]={...detail,date:detail.date||commonDate,batchCode:detail.batchCode||commonBatch||undefined}
+        affected++
+        changed=true
+      }
+      if(changed)updates[assay.id]={revision,readings:{...readings,details}}
+    }
+    if(!affected){setNotice('Nenhuma leitura compatível com campos vazios.');return}
+    if(!window.confirm('Completar os dados de '+affected+' leituras em '+Object.keys(updates).length+' amostras? Dados individuais e medições de campo serão mantidos.'))return
+    setLocal(old=>({...old,...updates}))
+    setResult(undefined)
+    setNotice('Dados comuns aplicados. Confira as exceções individuais.')
+  }
+  const changed=rows.filter(row=>local[row.assayId])
+  const stale=changed.some(row=>columns.find(c=>c.assay.id===row.assayId)?.assay.revision!==row.revision)
+  useEffect(()=>{
+    if(!editable||columns.some(({assay})=>assay.records[0]?.stage==="APPROVED")||busy||stale||mapping||!changed.length||failedSave===local)return
+    const timer=setTimeout(()=>void submit('save'),1600)
+    return ()=>clearTimeout(timer)
+  },[editable,busy,stale,mapping,local,failedSave,pasteOrder])
   function preparePaste() {
     if (paste && grade.pasteOrder !== pasteOrder) {
       setNotice(
@@ -1436,17 +1536,11 @@ function BenchSheet({
       )
       return
     }
-    const values = paste
-      .replace(/\r?\n$/, '')
-      .split(/\r?\n/)
-      .map((line) => line.split('\t'))
-    if (
-      values.length !== fields.length ||
-      values.some((row) => row.length !== displayedColumns.length)
-    ) {
-      setNotice(
-        'Cole uma coluna por amostra e uma linha por campo, na ordem exibida.',
-      )
+    let values:string[][]
+    try{
+      values=mapWorksheet(paste,fields,displayedColumns.map(c=>c.sample.identification))
+    }catch(e){
+      setNotice((e as Error).message)
       return
     }
     setNotice('')
@@ -1491,6 +1585,7 @@ function BenchSheet({
         }),
       },
     }))
+    setResult(undefined)
     setMapping(mapped)
     void send({ action: 'preview', rows: mapped }, false).then((reply) =>
       setResult(reply as BatchResult | undefined),
@@ -1515,6 +1610,15 @@ function BenchSheet({
       {!reviewing && (
         <form onSubmit={(event) => void submit('save', event)}>
           <h4>Leituras de bancada</h4>
+          {panel&&editable&&<details className="flow-callout"><summary>Dados comuns às leituras visíveis</summary>
+            <div className="order-row-actions">
+              <label>Data do ensaio<input type="date" value={commonDate} onChange={e=>setDate(e.target.value)}/></label>
+              <label>Lote analítico<input maxLength={80} value={commonBatch} onChange={e=>setBatch(e.target.value.trimStart())}/></label>
+              <button type="button" className="button" disabled={busy||!!mapping||!(commonDate||commonBatch)} onClick={applyCommon}>Preencher campos vazios</button>
+            </div>
+            <small>Aplica-se apenas às leituras já preenchidas. Os dados de campo e as exceções individuais são preservados.</small>
+          </details>}
+          <p role="status">{stale?'Conflito de revisão. Copie os dados antes de usar as revisões salvas.':changed.length?(busy?'Sincronizando…':failedSave===local?'Falha ao salvar':'Alterações pendentes'):result?.saved?'Salvo no laboratório':''}</p>
           <p role="status">{columns.filter(({assay})=>{
             const saved=assay.records[0]?.snapshot
             return saved&&!saved.missing.length&&!Object.keys(saved.errors).length&&saved.results.some(row=>row.display!==null)
@@ -1685,6 +1789,12 @@ function BenchSheet({
                 </tr>
               </thead>
               <tbody>
+                {displayedColumns.some(({assay})=>assay.package?.definition.items.some(i=>i.parameters.some(p=>p.criterion?.operator==='Máximo por ambiente')))&&
+                  <tr><th>Ambiente do fósforo total</th>{displayedColumns.map(({assay})=><td key={assay.id}>
+                    {assay.package?.definition.items.some(i=>i.methodId===assay.methodId&&i.parameters.some(p=>p.criterion?.operator==='Máximo por ambiente'))&&
+                    <select disabled={busy||!editable} value={current(assay).readings.environment??''} onChange={e=>update(assay.id,{...current(assay).readings,environment:e.target.value as BenchReadings['environment']||undefined})}>
+                      <option value="">A confirmar</option><option value="lentic">Lêntico</option><option value="intermediate">Intermediário (2 a 40 dias) ou tributário direto de lêntico</option><option value="lotic">Lótico ou tributário de intermediário</option>
+                    </select>}</td>)}</tr>}
                 {fields.map((field) => (
                   <tr key={field.key}>
                     <th scope="row">
@@ -1803,6 +1913,14 @@ function BenchSheet({
                                   </button>
                                 </div>
                               ))}
+                              <label className="field">Lote analítico<input disabled={!editable||busy} maxLength={80} value={detail.batchCode??''} onChange={e=>changeDetail({batchCode:e.target.value})}/></label>
+                              <label className="field">Equipamento utilizado
+                                <select disabled={!editable||busy} value={detail.deviceId??''} onChange={e=>changeDetail({deviceId:e.target.value||undefined})}>
+                                  <option value="">Não informado</option>
+                                  {devices.filter(d=>!d.parameters.length||d.parameters.some(p=>[field.key,field.label].includes(p.parameter))).map(d=><option key={d.id} value={d.id}>{d.code} · {d.name}</option>)}
+                                </select>
+                              </label>
+                              {detail.deviceId&&<small>Confira a aptidão antes do uso. Eventos recentes · {devices.find(d=>d.id===detail.deviceId)?.events.map(e=>e.kind+' '+e.occurredAt.slice(0,10)).join(', ')||'sem registro disponível'}</small>}
                               <label className="field">
                                 Data do ensaio
                                 <input
@@ -2022,6 +2140,7 @@ function BenchSheet({
               className="button"
               disabled={busy || !Object.keys(local).length}
               onClick={() => {
+                if(!window.confirm('Descartar alterações locais e voltar às revisões salvas?'))return
                 clearLocal()
                 setResult(undefined)
                 setMapping(undefined)
@@ -2034,7 +2153,14 @@ function BenchSheet({
       )}
       {editable && !rows.some((row) => row.readings.soilSource)&&!displayedColumns.some(({assay})=>needsSource(assay)) && (
         <details>
-          <summary>Colar tabela de leituras</summary>
+          <summary>Importar leituras da planilha</summary>
+          <p>Inclua as colunas Parâmetro e Unidade, seguidas dos códigos das amostras. A ordem pode variar.</p>
+          <button className="button" onClick={async()=>{
+            const lines=[['Parâmetro','Unidade',...displayedColumns.map(c=>c.sample.identification)],
+              ...fields.map(f=>[f.label,f.unit,...rows.map(row=>row.readings.cells[f.key]||'')])]
+            try{await navigator.clipboard.writeText(lines.map(line=>line.join('\t')).join('\n'));setNotice('Tabela copiada. Cole na planilha para editar.')}
+            catch{setNotice('Não foi possível copiar. Verifique a permissão do navegador.')}
+          }}>Copiar modelo com leituras atuais</button>
           {panel && (
             <p>
               A colagem substitui os valores e define a origem como planilha.
@@ -2102,6 +2228,8 @@ function BenchSheet({
                   )
                 }
                 onClick={() => {
+                  if(!window.confirm('Substituir as leituras da grade pelos valores conferidos? Células vazias também substituirão os dados.'))return
+                  setResult(undefined)
                   setLocal({
                     ...local,
                     ...Object.fromEntries(
@@ -2132,6 +2260,9 @@ function BenchSheet({
               {sample.identification} · {method.definition.name} · v{method.version} ·{' '}
               {record ? stages[record.stage] : 'Aguardando preenchimento'}
             </h4>
+            {assay.stockMovements?.map((m,i)=><p key={i}>{m.lot.item.name} · lote {m.lot.code} · {m.quantity} {m.lot.item.unit} · {m.actorName} · revisão {m.assayRevision}</p>)}
+            {canReview&&editable&&record&&!local[assay.id]&&!busy&&['DRAFT','RETURNED'].includes(record.stage)&&
+              <AssayConsumption lab={lab} assay={assay} reload={reload}/>}
             {record?.snapshot.original.soilSource && (
               <p>
                 Origem dos indicadores · {sources.find(s=>s.assay.id===record.snapshot.original.soilSource?.assayId)?.method.definition.name} · amostra{' '}

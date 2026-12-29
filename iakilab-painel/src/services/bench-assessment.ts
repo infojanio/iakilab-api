@@ -14,6 +14,11 @@ export function assessBenchResult(assay: Assay, row: Result) {
   const parameter = parameters.length === 1 ? parameters[0] : undefined
   const reference = parameter?.reference || row.reference || ''
   const criterion = parameter?.criterion
+  if(row.evaluation){
+    const status=row.evaluation.startsWith('Divergência')?'Fora do limite':
+      /^(Dentro|Ausência registrada|Presença registrada)/.test(row.evaluation)?'Dentro do limite':'Inconclusivo'
+    return {reference:row.reference||reference,status}
+  }
   const pending = 'Critério a confirmar'
   if (!criterion) return { reference, status: parameters.length > 1 ||
     (reference && !/^sem compara(c|ç)(a|ã)o aplic(a|á)vel$/iu.test(reference))

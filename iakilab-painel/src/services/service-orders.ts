@@ -12,6 +12,7 @@ export type SampleOrigin = keyof typeof sampleOriginLabels
 export type ServiceOrderInput = {
  clientId?: string
  internalUnit?: string
+ contractedPackageId?:string
  requestedService: string
  sampleOrigin: SampleOrigin
  deliveryDueDate?: string

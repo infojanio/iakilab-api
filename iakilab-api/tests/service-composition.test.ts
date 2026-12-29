@@ -1,3 +1,5 @@
+import {PrismaServiceOrderRepository} from '../src/repositories/prisma/prisma-service-order-repository.js'
+import {PrismaInventoryRepository} from '../src/repositories/prisma/prisma-inventory-repository.js'
 import {pilots} from '../../iakilab-painel/src/services/pilots'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
@@ -88,7 +90,85 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
  }
  try{
   await db.laboratory.create({data:{id:laboratoryId,name:'Teste',slug:laboratoryId}})
+  const partial={action:'save-sheet',matrix:'WATER',content:{schema:2,step:2,name:'Piloto',model:'',context:'',purpose:'',source:'',origin:'',rows:[]}}
+  const first=await send(partial) as {id:string;revision:number}
+  const second=await send(partial) as {id:string}
+  expect(first.id).not.toBe(second.id)
+  const base={id:first.id,revision:first.revision}
+  const concurrent=await Promise.allSettled([send({...partial,base}),send({...partial,base})])
+  expect(concurrent.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+  expect(await send({action:'sheet-drafts',matrix:'WATER',id:first.id})).toHaveLength(2)
+  expect(await repo.sheetDrafts(randomUUID(),'WATER',first.id)).toHaveLength(0)
+  expect(await send({action:'sheet-drafts',matrix:'SOIL'})).toHaveLength(0)
+  await expect(send({...partial,base})).rejects.toMatchObject({code:'BENCH_REVISION_CONFLICT'})
   const water=await approved('well')
+  {
+  const keys=['ph','ammoniacal','phosphorus']
+  const plan=item(water,keys)
+  const source='CONAMA 357/2005',origin='Água doce · classe 2'
+  const parameters=plan.parameters.map((p,position)=>{
+    const operator=p.key==='ph'?'Faixa':p.key==='phosphorus'?'Máximo por ambiente':'Máximo por pH'
+    const bounds=p.key==='ph'?{lower:'6',upper:'9'}:{}
+    const basis={source,edition:'2005',condition:origin,expression:p.key==='phosphorus'?'P':p.key==='ph'?'pH':'N',unit:p.unit}
+    return {...p,position,reportGroup:"Físico-químicos",criterion:{operator,item:'Art. 15',...bounds,basis},reference:[operator,bounds.lower,bounds.upper,'Art. 15'].filter(Boolean).join(' ')}
+  })
+  expect(parameters).toHaveLength(3)
+  const definition={name:'Água superficial — Classe 2 — CONAMA 357/2005',origin,source,matrix:'WATER',
+    purpose:'Monitoramento',context:'Rio e represa',items:[{...plan,parameters}]}
+  const baseDraft={id:second.id,revision:1}
+  await expect(send({action:'publish-package',definition,draft:baseDraft})).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
+  await send({...partial,base:baseDraft,content:{...partial.content,step:5,name:definition.name,source,stage:origin,
+    context:definition.context,purpose:definition.purpose,rows:parameters.map(p=>({
+      group:p.reportGroup,key:p.key,method:water.method.id,operator:p.criterion.operator,criterion:p.criterion.item,
+      lower:p.criterion.lower,upper:p.criterion.upper,...p.criterion.basis
+    }))}})
+  const draft={id:second.id,revision:2}
+  const pilot=await send({action:'publish-package',definition,draft}) as BenchPackage
+  await expect(send({action:'publish-package',definition,draft})).rejects.toMatchObject({code:'BENCH_REVISION_CONFLICT'})
+  expect(await db.benchPackage.count({where})).toBe(1)
+  const orders=new PrismaServiceOrderRepository(db)
+  const intake={internalUnit:'Piloto',requestedService:definition.name,contractedPackageId:pilot.id}
+  await expect(orders.createOrder(randomUUID(),intake)).rejects.toMatchObject({code:'BENCH_PACKAGE_INVALID'})
+  const os=await orders.createOrder(laboratoryId,intake)
+  const orderId=os!.id
+  const batch=[]
+  for(const [index,point] of ['Rio, montante','Rio, jusante','Represa'].entries()){
+    const sample=await db.sample.create({data:{...where,serviceOrderId:orderId,type:'Água',collectionPoint:point,
+      identification:'AM-00'+(index+1),status:'Recebida',origin:'Teste',inspectionDecision:'ACCEPTED',
+      receivedById:actor.user.id,receivedByName:'Teste',arrivalCondition:'Íntegra',collectedAt:new Date(),receivedAt:new Date()}})
+    await send({action:'assign-package',orderId,sampleId:sample.id,packageId:pilot.id,choices:[{methodId:water.method.id,parameterKeys:keys}]})
+    const assay=await db.benchAssay.findFirstOrThrow({where:{...where,sampleId:sample.id}})
+    const details=Object.fromEntries(serviceFields(water.definition).filter(f=>keys.includes(f.key)).map(f=>[f.key,{unit:f.unit,method:'POP fictício '+f.key,date,origin:'BENCH'}]))
+    batch.push({assayId:assay.id,sampleId:sample.id,revision:0,readings:{environment:index===2?'lentic':'lotic',
+      cells:{ph:index===1?'8,6':'7',ammoniacal:'1',phosphorus:'0,06'},details,date,notes:''}})
+  }
+  expect(await send({action:'save',orderId,rows:batch})).toMatchObject({saved:true})
+  const inventory=new PrismaInventoryRepository(db)
+  const reagent=await db.stockItem.create({data:{...where,name:'Reagente piloto',unit:'mL',minimum:0}})
+  const lot=await db.stockLot.create({data:{...where,itemId:reagent.id,code:'TESTE',receivedOn:new Date('2020-01-01'),balance:10}})
+  const consume=(quantity:string)=>inventory.execute(laboratoryId,actor.user,{action:'assay',data:{lotId:lot.id,assayId:batch[0].assayId,revision:1,quantity}})
+  await Promise.all([consume('2'),consume('2')])
+  await expect(consume('3')).rejects.toMatchObject({code:'BENCH_ALREADY_CONSUMED'})
+  expect((await db.stockLot.findFirstOrThrow({where})).balance.toString()).toBe('8')
+  expect(await db.stockMovement.count({where})).toBe(1)
+  for(const [index,row] of batch.entries()){
+    const saved=await db.benchRecord.findFirstOrThrow({where:{...where,assayId:row.assayId}})
+    const snapshot=saved.snapshot as unknown as {results:{key:string;evaluation:string}[]}
+    expect(snapshot.results.find(r=>r.key==='phosphorus')?.evaluation).toContain(index===2?'Divergência':'Dentro')
+    expect(snapshot.results.find(r=>r.key==='ammoniacal')?.evaluation).toContain(index===1?'Divergência':'Dentro')
+    const review=(revision:number,decision:string)=>send({action:'review',orderId,assayId:row.assayId,revision,decision,note:'Conferência do piloto'})
+    await review(1,'submit')
+    if(index===1){
+      await review(2,'return')
+      await send({action:'save',orderId,rows:[{...row,revision:3,readings:{...row.readings,notes:'Resultado confirmado'}}]})
+      await review(4,'submit')
+    }
+    await review(index===1?5:2,'approve')
+  }
+  const projected=await benchProjection(db,laboratoryId,orderId,batch.map(r=>r.sampleId))
+  expect(projected).toHaveLength(3)
+  expect(JSON.stringify(projected)).toContain('Divergência')
+  }
   const micro=await approved('microbiology')
   // Replacing an analytical procedure requires an approved, compatible local version and reason.
   const changePlan=await publish('Revisão de procedimento',[item(water,['ecoli'])])
@@ -248,8 +328,13 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
    }
   }
  }finally{
+  await db.stockMovement.deleteMany({where})
+  await db.stockLot.deleteMany({where})
+  await db.stockItem.deleteMany({where})
+  await db.serviceOrder.updateMany({where,data:{contractedPackageId:null}})
   await db.benchRecord.deleteMany({where})
   await db.benchAssay.deleteMany({where})
+  await db.sheetDraft.deleteMany({where})
   await db.benchPackage.deleteMany({where})
   await db.benchMethod.deleteMany({where})
   await db.sample.deleteMany({where})

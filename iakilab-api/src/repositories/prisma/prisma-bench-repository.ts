@@ -11,7 +11,7 @@ import { benchProjection } from './current-bench.js'
 import { randomUUID } from 'node:crypto'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
-import { definitionSchema, matrix, requireComplete, type BenchCalculation } from '../../use-cases/bench/calculation.js'
+import { benchFields, definitionSchema, matrix, requireComplete, type BenchCalculation } from '../../use-cases/bench/calculation.js'
 import { reportSampleKind } from '../../use-cases/reports/order-draft-source.js'
 import type { BenchRepository } from './Iprisma/bench-repository.js'
 
@@ -28,6 +28,26 @@ export class PrismaBenchRepository implements BenchRepository {
   packages(laboratoryId:string,versions?:'all') {
     return this.db.benchPackage.findMany({where:{laboratoryId},orderBy:{version:'desc'}, distinct:versions==='all'?undefined:['familyId']})
   }
+  sheetDrafts(laboratoryId:string,matrix:string,id?:string) {
+    return this.db.sheetDraft.findMany({
+      where:{laboratoryId,matrix,...(id?{id}:{current:true})},
+      orderBy:[{savedAt:'desc'},{revision:'desc'}]
+    })
+  }
+
+  saveSheet: BenchRepository['saveSheet'] = (laboratoryId,editor,{base,matrix,content}) =>
+    this.db.$transaction(async tx=>{
+      const id=base?.id ?? randomUUID()
+      const where={laboratoryId,id,matrix,current:true,revision:base?.revision}
+      const prior=base && await tx.sheetDraft.findFirst({where})
+      if(base && (!prior || !(await tx.sheetDraft.updateMany({where,data:{current:false}})).count))
+        throw conflict()
+      return tx.sheetDraft.create({data:{
+        laboratoryId,id,matrix,content,editor,revision:(base?.revision??0)+1,
+        author:prior?.author??editor,createdAt:prior?.createdAt
+      }})
+    })
+
   publishPackage: BenchRepository['publishPackage'] = (...args) => publishPackage(this.db,...args)
   assignPackage: BenchRepository['assignPackage'] = (...args) => assignPackage(this.db,...args)
 
@@ -70,13 +90,16 @@ export class PrismaBenchRepository implements BenchRepository {
 
   async workspace(laboratoryId:string, orderId:string) {
     const order=await this.db.serviceOrder.findUnique({where:{laboratoryId_id:{laboratoryId,id:orderId}},select:{
-      id:true,number:true,samples:{where:{active:true},orderBy:{identification:'asc'},select:{
+      id:true,number:true,contractedPackage:true,samples:{where:{active:true},orderBy:{identification:'asc'},select:{
         id:true,identification:true,type:true,depth:true,inspectionDecision:true,inspectionReason:true,
-        collectionBottles:benchFieldSource,benchAssays:{orderBy:{assignedAt:'asc'},include:{method:true,package:{select:{definition:true,version:true}},records:{orderBy:{revision:'desc'}}}},
+        collectionBottles:benchFieldSource,benchAssays:{orderBy:{assignedAt:'asc'},include:{stockMovements:{select:{quantity:true,actorName:true,assayRevision:true,lot:{select:{code:true,item:{select:{unit:true,name:true}}}}}},method:true,package:{select:{definition:true,version:true}},records:{orderBy:{revision:'desc'}}}},
       }},
     }})
     if (!order) throw missing()
-    return {...order,samples:order.samples.map(({collectionBottles,...sample})=>({
+    const devices=await this.db.fieldDevice.findMany({where:{laboratoryId,active:true},select:{
+      id:true,code:true,name:true,parameters:{select:{parameter:true}},events:{orderBy:{occurredAt:'desc'},take:4,select:{kind:true,occurredAt:true}}
+    }})
+    return {...order,devices,samples:order.samples.map(({collectionBottles,...sample})=>({
       ...sample,fieldReadings:benchFieldReadings(sample.id,collectionBottles),
     }))}
   }
@@ -121,6 +144,8 @@ export class PrismaBenchRepository implements BenchRepository {
       include:{method:true,records:latest}}):[]
     const alternatives=rows.flatMap(r=>Object.values(r.readings.details??{}).flatMap(d=>d.executedMethodId?[d.executedMethodId]:[]))
     const executed=alternatives.length?await db.benchMethod.findMany({where:{laboratoryId,id:{in:alternatives},stage:'APPROVED'}}):[]
+    const deviceIds=rows.flatMap(r=>Object.values(r.readings.details??{}).flatMap(d=>d.deviceId?[d.deviceId]:[]))
+    const devices=deviceIds.length?await db.fieldDevice.findMany({where:{laboratoryId,active:true,id:{in:deviceIds}},include:{parameters:true}}):[]
     const outcomes=rows.map(row=>{
       const assay=assays.find(item=>item.id===row.assayId)!
       if (assay.sampleId!==row.sampleId) throw missing()
@@ -165,7 +190,12 @@ export class PrismaBenchRepository implements BenchRepository {
             row.method=code
           }
           const vmp=parameter?.reference
-          const evaluation=parameter?.criterion?assess(parameter.criterion,row.display):undefined
+          const evaluation=parameter?.criterion?assess(parameter.criterion,row.display && !/[<>≤≥]/.test(row.display)?row.raw??row.display:row.display,{
+            origin:pack.origin,environment:readings.environment,
+            ph:!calculation.errors.ph && calculation.results.some(result=>result.key==='ph'&&result.display!=null)
+              ? readings.cells.ph : undefined
+          }):undefined
+          if(evaluation)row.evaluation=evaluation
           if(evaluation)calculation.alerts.push(row.label+' · '+evaluation)
           const b=parameter?.criterion?.basis
           const refs=b?[b.source,b.edition,b.condition,b.expression]:parameter?.reference==='Sem comparação aplicável'?[]:[pack.source]
@@ -178,6 +208,14 @@ export class PrismaBenchRepository implements BenchRepository {
         calculation.alerts.push('A ficha primária vinculada precisa ser aprovada antes da revisão dos indicadores.')
       const fieldReadings=benchFieldReadings(row.sampleId,assay.sample.collectionBottles)
       for(const [key,detail] of Object.entries(row.readings.details??{})) {
+        if(detail.deviceId){
+          const device=devices.find(d=>d.id===detail.deviceId)
+          const field=benchFields(definition).find(f=>f.key===key)
+          if(!device||!field||device.parameters.length&&!device.parameters.some(p=>[key,field.label].includes(p.parameter)))
+            calculation.errors[key]='Confira o equipamento ativo e o parâmetro autorizado.'
+          else calculation.alerts.push(field.label+' · equipamento '+device.code+' · '+device.name)
+        }
+        if(detail.batchCode)calculation.alerts.push(key+' · lote analítico '+detail.batchCode)
         if(detail.origin!=='FIELD')continue
         const field=fieldReadings.find(source=>source.id===detail.sourceId&&source.key===key)
         if(!field||field.value!==row.readings.cells[key]||field.unit!==detail.unit||field.date!==detail.date)

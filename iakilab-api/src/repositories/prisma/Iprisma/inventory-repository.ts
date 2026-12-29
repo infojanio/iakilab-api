@@ -1,9 +1,10 @@
 import type { z } from 'zod'
-import type { catalogImportInput, draftInput, entryInput, itemInput, movementFilters, movementInput } from '../../../use-cases/inventory/input.js'
+import type { assayInput, catalogImportInput, draftInput, entryInput, itemInput, movementFilters, movementInput } from '../../../use-cases/inventory/input.js'
 import type { PreparationActor } from './collection-preparation-repository.js'
 
 export type InventoryDraft = z.infer<typeof draftInput>
 export type InventoryCommand =
+ | { action: 'assay'; data:z.infer<typeof assayInput> }
  | { action: 'overview' }
  | { action: 'catalog' }
  | { action: 'importCatalog'; data: z.infer<typeof catalogImportInput> }

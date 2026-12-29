@@ -89,8 +89,15 @@ function ReportPreparation({order,matrix,lab,samples,items,openSheet}:{
  const linked=new Set(order.reports.flatMap(report=>report.sampleIds??[]))
  const available=order.samples.filter(sample=>orderSampleKind(sample.type)===matrix&&!linked.has(sample.id)&&!orderSampleRestriction(sample))
  const manual=base+'/reports/new?'+new URLSearchParams({os:order.id})
+ const alerts=items.flatMap(({sample,assay})=>assay.records[0]?.stage==='APPROVED'?
+   assay.records[0].snapshot.results.flatMap(row=>row.evaluation&&/^(Divergência|Inconclusivo|Revisar)/.test(row.evaluation)?
+    [sample.identification+' · '+row.label+' · '+row.display+' '+row.unit+' · '+row.evaluation]:[]):[])
  const pending=items.filter(({sample,assay})=>available.some(row=>row.id===sample.id)&&(assay.records[0]?.stage!=='APPROVED'||staleSoilSource(assay,items)))
  return <>
+  {!!alerts.length&&<details open className="flow-callout"><summary>Conferir antes do laudo · {alerts.length} avaliações com ressalvas</summary>
+    <p>A aprovação técnica não indica conformidade normativa.</p>
+    <ul>{alerts.map((text,i)=><li key={i}>{text}</li>)}</ul>
+  </details>}
   {pending.length>0&&<div className="bench-plan-next"><div>
    <strong>Pendências antes de emitir</strong>
    <p>É possível preparar o rascunho. Aprove as fichas abaixo e aplique os resultados antes de enviar o laudo para revisão.</p>

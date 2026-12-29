@@ -1,3 +1,4 @@
+import { draftRef, listDrafts, saveDraft } from './drafts.js'
 import { library } from './library.js'
 import { packageSchema, assignPackage, serviceFields } from './packages.js'
 import { z } from 'zod'
@@ -12,7 +13,8 @@ const revision = z.number().int().min(1)
 const reason = z.string().trim().min(1).max(2000)
 const method = z.object({id,revision})
 export const benchCommand = z.discriminatedUnion('action', [
-  z.strictObject({action:z.literal('publish-package'),definition:packageSchema,previousId:id.optional()}),
+  listDrafts, saveDraft,
+  z.strictObject({action:z.literal('publish-package'),draft:draftRef.optional(),definition:packageSchema,previousId:id.optional()}),
   assignPackage,
   z.object({action:z.literal('create'), definition:definitionSchema, reason, previousId:id.optional()}),
   method.extend({action:z.literal('configure'),definition:definitionSchema,reason}),
@@ -49,9 +51,15 @@ export class ManageBenchUseCase {
           }),
           order,canReview:scope.actor.role!=='ANALISTA',canManage:scope.actor.role!=='ANALISTA'}
       }
+      case 'sheet-drafts':
+        requireLaboratoryAdmin(scope)
+        return this.repository.sheetDrafts(lab,command.matrix,command.id)
+      case 'save-sheet':
+        requireLaboratoryAdmin(scope)
+        return this.repository.saveSheet(lab,actor,command)
       case 'publish-package':
         requireLaboratoryAdmin(scope)
-        return this.repository.publishPackage(lab,actor,command.definition,command.previousId)
+        return this.repository.publishPackage(lab,actor,command.definition,command.previousId,command.draft)
       case 'assign-package': return this.repository.assignPackage(lab,actor,command)
       case 'simulate':
         requireLaboratoryAdmin(scope)

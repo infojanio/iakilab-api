@@ -37,7 +37,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const [caseText,setCaseText]=useState('')
  const [caseError,setCaseError]=useState('')
  const [imported,setImported]=useState<Record<string,string>>({})
- const [tab,setTab]=useState(canManage&&lab?0:4)
+ const [tab,setTab]=useState(canManage&&lab&&!packages.length?0:4)
  const [search,find]=useState('')
  const [filter,filterBy]=useState('')
  const [procedure,selectProcedure]=useState('')
@@ -191,7 +191,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </details>)}
   </section>}
   {admin&&<GuidedPackage tab={tab} go={openTab} published={name=>{openTab(4);notify('Ficha publicada · '+name+'. Confira a composição e a vigência abaixo.')}} revision={revision} key={lab+matrix} batch={(template,fields)=>{openTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
-  {tab===4&&<PackageCatalog revise={pack=>{openTab(2);revise({...pack})}} {...{methods,packages,matrix,busy,canManage,send,error}}/>}
+  {tab===4&&<PackageCatalog lab={lab} revise={pack=>{openTab(2);revise({...pack})}} {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&!admin&&<>
    <h3>Modelos de ficha</h3>
    {[...starterPackages,...pilots].filter(p=>p.matrix===matrix).map(p=><article className="bench-method-card library-card" key={p.name}>
@@ -247,7 +247,9 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   <div className="bench-method-list">
   {visible.map(m=>{
    const previous=families.get(m.familyId)!.slice(1)
+   const active=previous.find(v=>v.stage==='APPROVED')
    return <div key={m.familyId} className="method-family">{renderMethod(m)}
+   {active&&<p className="flow-callout">Versão aprovada disponível · {active.definition.name} v{active.version} · {active.definition.reference}</p>}
    {!!previous.length&&<details><summary>Versões anteriores ({previous.length}){previous.some(p=>p.stage==='APPROVED')?' · há versão aprovada em uso ou disponível':''}</summary>{previous.map(renderMethod)}</details>}</div>
   })}</div>
   </>}
@@ -412,7 +414,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </form>
    {simulation&&<section className="bench-test-output">
     <h3>Conferir o resultado do teste</h3>
-    <p className="bench-test-help">Informe o valor esperado de cada parâmetro para este caso conhecido.</p>
+    <p className="bench-test-help">Informe o valor esperado de cada parâmetro para este caso conhecido. Este teste verifica o cálculo. A validação analítica e suas evidências cabem ao responsável técnico.</p>
     {testMethod.definition.kind==='DIRECT'&&<p className="bench-test-help">
      Faixas de aceitação, como um intervalo de pH, são critérios do procedimento aplicável à amostra.
     </p>}

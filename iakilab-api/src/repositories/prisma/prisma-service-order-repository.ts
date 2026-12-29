@@ -1,3 +1,4 @@
+import { packageSchema } from '../../use-cases/bench/packages.js'
 import { lockBenchSamples } from './lock-bench-samples.js'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { AppError } from '../../domain.js'
@@ -89,6 +90,19 @@ export class PrismaServiceOrderRepository implements ServiceOrderRepository {
 
   createOrder(laboratoryId: string, data: ServiceOrderData) {
     return this.db.$transaction(async (tx) => {
+      if (data.contractedPackageId) {
+        const pack = await tx.benchPackage.findFirst({where:{laboratoryId,id:data.contractedPackageId}})
+        if(!pack)throw new AppError(422,'BENCH_PACKAGE_INVALID')
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${pack.familyId},0))`
+        const newer=await tx.benchPackage.findFirst({where:{laboratoryId,familyId:pack.familyId,version:{gt:pack.version}}})
+        const {validFrom,validUntil,items}=packageSchema.parse(pack.definition)
+        const today=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'})
+        const ids=items.flatMap(i=>i.methodId?[i.methodId]:[])
+        const approved=await tx.benchMethod.count({where:{laboratoryId,id:{in:ids},stage:'APPROVED'}})
+        if(newer||!items.some(i=>i.required)||ids.length!==items.length||approved!==ids.length||
+          (validFrom&&today<validFrom)||(validUntil&&today>validUntil))
+          throw new AppError(422,'BENCH_PACKAGE_INVALID')
+      }
       if (data.clientId) {
         const client = await tx.client.findUnique({
           where: { laboratoryId_id: { laboratoryId, id: data.clientId }, active: true },

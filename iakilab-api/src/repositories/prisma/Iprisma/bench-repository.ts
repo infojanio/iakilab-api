@@ -1,3 +1,4 @@
+import type { DraftRef, SaveDraft } from '../../../use-cases/bench/drafts.js'
 import type { PackageDefinition, PackageAssignment } from '../../../use-cases/bench/packages.js'
 import type { BenchMethod, BenchRecord } from '@prisma/client'
 import type { BenchCalculation, Definition, Readings } from '../../../use-cases/bench/calculation.js'
@@ -11,7 +12,9 @@ export type MethodChange =
 
 export interface BenchRepository {
   packages(lab:string,versions?:'all'): Promise<unknown[]>
-  publishPackage(lab:string,actor:string,definition:PackageDefinition,previousId?:string):Promise<unknown>
+  sheetDrafts(lab:string,matrix:string,id?:string):Promise<unknown[]>
+  saveSheet(lab:string,actor:string,command:SaveDraft):Promise<unknown>
+  publishPackage(lab:string,actor:string,definition:PackageDefinition,previousId?:string,draft?:DraftRef):Promise<unknown>
   assignPackage(lab:string,actor:string,command:PackageAssignment):Promise<unknown>
   methods(lab: string): Promise<BenchMethod[]>
   changeMethod(lab: string, actor: string, change: MethodChange,

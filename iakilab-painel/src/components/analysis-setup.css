@@ -170,3 +170,31 @@
  .flow-steps{position:static}
  .analysis-flow :is(button,select,textarea,input,summary){scroll-margin-top:12px}
 }
+
+.sheet-validity {
+  margin-block: 12px;
+  color: #3b5868;
+}
+.sheet-validity summary, .setup-service summary {
+  cursor: pointer;
+  padding-block: 6px;
+  font-weight: 600;
+}
+.sheet-search {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 2fr minmax(170px, 1fr);
+  margin-bottom: 16px;
+}
+.sheet-search :is(input, select) {
+  width: 100%;
+}
+.analysis-flow .resume-sheet .cell-sub {
+  display: block;
+  color: #475f6d;
+  margin-top: 4px;
+}
+@media (max-width: 680px) {
+  .sheet-search { grid-template-columns: 1fr; }
+  .analysis-flow .resume-sheet { align-items: stretch; }
+}

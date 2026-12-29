@@ -80,6 +80,28 @@ export class PrismaInventoryRepository implements InventoryRepository {
       } })
       return lot
      }
+     case 'assay': {
+      const {assayId,lotId,revision}=command.data
+      const quantity=new Decimal(command.data.quantity)
+      const prior=await tx.stockMovement.findFirst({where:{laboratoryId:lab,assayId,lotId}})
+      if(prior){
+       if(!prior.quantity.eq(quantity.negated()))throw new AppError(409,'BENCH_ALREADY_CONSUMED')
+       return prior
+      }
+      await tx.$queryRaw`SELECT id FROM "BenchAssay" WHERE "laboratoryId"=${lab}::uuid AND id=${assayId}::uuid FOR UPDATE`
+      const assay=required(await tx.benchAssay.findFirst({where:{laboratoryId:lab,id:assayId,
+       sample:{active:true,inspectionDecision:{in:['ACCEPTED','ACCEPTED_WITH_RESERVATION']}}},
+       include:{sample:{select:{identification:true}},records:{orderBy:{revision:'desc'},take:1}}}))
+      if(assay.revision!==revision||!['DRAFT','RETURNED'].includes(assay.records[0]?.stage))
+       throw new AppError(409,'BENCH_REVISION_CONFLICT')
+      const lot=required(await tx.stockLot.findFirst({where:{laboratoryId:lab,id:lotId},include:{item:true}}))
+      checkUnit(quantity,lot.item.unit)
+      if(lot.receivedOn>occurredOn||lot.expiresOn&&lot.expiresOn<occurredOn)throw new AppError(409,'STOCK_LOT_EXPIRED')
+      const changed=await tx.stockLot.updateMany({where:{laboratoryId:lab,id:lotId,balance:{gte:quantity}},data:{balance:{decrement:quantity}}})
+      if(!changed.count)throw new AppError(409,'STOCK_INSUFFICIENT')
+      return tx.stockMovement.create({data:{...audit,assayId,assayRevision:revision,lotId,kind:'CONSUMPTION',
+       quantity:quantity.negated(),unitCost:lot.unitCost,reason:'Bancada · '+assay.sample.identification+' · '+assayId+' · revisão '+revision}})
+     }
      case 'movement': {
       const { lotId, kind, quantity, reason } = command.data
       const key = { laboratoryId_id: { laboratoryId: lab, id: lotId } }

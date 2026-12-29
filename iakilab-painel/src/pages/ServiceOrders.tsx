@@ -2,6 +2,8 @@ import { PlanningOption, usePlanningOptions } from '../components/PlanningOption
 import { OperationalOrder } from '../components/OperationalOrder'
 import { useEffect, useState, type FormEvent } from 'react'
 import './service-orders.css'
+import {benchService,type BenchView} from '../services/bench'
+import {serviceStatus,isTrainingPackage} from '../services/analysis-setup'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Badge, Heading, Panel, SearchBox, usePaths } from '../components/common'
@@ -84,6 +86,15 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
  const [clientId,setClientId]=useState('')
  const [internalUnit,setInternalUnit]=useState('')
  const [requestedService,setRequestedService]=useState('')
+ const [catalog,setCatalog]=useState<BenchView>()
+ const [contractedPackageId,choosePackage]=useState('')
+ const [catalogError,setCatalogError]=useState(false)
+ useEffect(()=>{
+   let active=true
+   benchService(laboratoryId).get().then(value=>{if(active)setCatalog(value)}).catch(()=>{if(active)setCatalogError(true)})
+   return ()=>{active=false}
+ },[laboratoryId])
+ const contracted=catalog?.packages.find(p=>p.id===contractedPackageId)
  const {services}=usePlanningOptions(laboratoryId)
  const [sampleOrigin,setSampleOrigin]=useState<SampleOrigin|''>('')
  const [deliveryDueDate,setDeliveryDueDate]=useState('')
@@ -117,7 +128,7 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
   try {
    const order=await ordersService.create({
     ...(recipient==='client'?{clientId}:{internalUnit:internalUnit.trim()}),
-    requestedService:requestedService.trim(),sampleOrigin,deliveryDueDate:deliveryDueDate||undefined,
+    contractedPackageId:contractedPackageId||undefined,requestedService:requestedService.trim(),sampleOrigin,deliveryDueDate:deliveryDueDate||undefined,
    },laboratoryId)
    navigate(base+'/service-orders/'+order.id+'#proxima-acao',{replace:true})
   } catch(error) {
@@ -156,7 +167,28 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
       {fieldError('internalUnit')}
      </label>}
      <div>
-      <PlanningOption label="Serviço solicitado *" options={services} value={requestedService}
+      <label className="field">Ficha contratada (opcional)
+       <select value={contractedPackageId} onChange={e=>{
+         choosePackage(e.target.value)
+         const pack=catalog?.packages.find(p=>p.id===e.target.value)
+         if(!requestedService||requestedService===contracted?.definition.name)setRequestedService(pack?.definition.name||'')
+       }}>
+        <option value="">Planejar na bancada</option>
+        {catalog?.packages.filter(p=>!isTrainingPackage(p)).map(p=>{
+          const status=serviceStatus(p,catalog.methods,new Date().toLocaleDateString('sv-SE'))
+          const ready=status.status==='Configurado'&&p.definition.items.every(i=>i.methodId)
+          return <option key={p.id} value={p.id} disabled={!ready}>{p.definition.name} · v{p.version} · {status.total} parâmetros{!ready?' · conferir configuração':''}</option>
+        })}
+       </select>
+      </label>
+      {catalogError&&<small>Catálogo indisponível. Você pode planejar após a abertura da OS.</small>}
+      {contracted&&<details open><summary>{contracted.definition.source} · v{contracted.version}</summary>
+        {contracted.definition.items.map(item=><p key={item.methodId}>{item.name} · {item.parameters.map(p=>
+          (catalog?.methods.find(m=>m.id===item.methodId)?.fields.find(field=>field.key===p.key)?.label||p.key)+(p.required?' (obrigatório)':' (opcional)')).join(', ')}</p>)}
+      </details>}
+     </div>
+     <div>
+      <PlanningOption label="Serviço solicitado *"  options={services} value={requestedService}
        onChange={setRequestedService} invalid={validity('requestedService')['aria-invalid']}
        describedBy={validity('requestedService')['aria-describedby']}/>
       {fieldError('requestedService')}

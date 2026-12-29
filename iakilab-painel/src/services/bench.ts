@@ -12,14 +12,15 @@ export type Method = {
  _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
  evidence?:{calculation:Calculation;expected:Record<string,string>}
 }
-export type BenchResultDetail={method:string;executedMethodId?:string;changeReason?:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
-export type BenchReadings={cells:Record<string,string>;date:string;notes:string;details?:Record<string,BenchResultDetail>;soilSource?:{assayId:string;revision:number}}
+export type BenchResultDetail={deviceId?:string;batchCode?:string;method:string;executedMethodId?:string;changeReason?:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
+export type BenchReadings={environment?:'lentic'|'intermediate'|'lotic';cells:Record<string,string>;date:string;notes:string;details?:Record<string,BenchResultDetail>;soilSource?:{assayId:string;revision:number}}
 export type Calculation={
- original:BenchReadings;results:{key:string;label:string;unit:string;raw:string|null;display:string|null;reason?:string;method?:string;reference?:string;assayDate?:string;origin?:string;disposition?:string}[]
+ original:BenchReadings;results:{key:string;label:string;unit:string;evaluation?:string;raw:string|null;display:string|null;reason?:string;method?:string;reference?:string;assayDate?:string;origin?:string;disposition?:string}[]
  missing:string[];errors:Record<string,string>;alerts:string[];blocked:boolean;memory:unknown;cells:unknown
 }
 export type BatchResult={saved:boolean;rows:{assayId:string;sampleId:string;calculation:Calculation}[]}
 export type Assay={
+ stockMovements?:{actorName:string;quantity:string;assayRevision:number;lot:{code:string;item:{unit:string;name:string}}}[]
  packageId?:string;package?:BenchPackage;id:string;sampleId:string;methodId:string;revision:number;parameterKeys?:string[]
  records:{revision:number;stage:'DRAFT'|'IN_REVIEW'|'RETURNED'|'APPROVED';snapshot:Calculation;actorId:string;recordedAt:string;note?:string}[]
 }
@@ -32,7 +33,7 @@ parameters?:{key:string;position?:number;source?:string}[];packageId?:string;pac
 }
 export type BenchView={
  packages:BenchPackage[];canReview:boolean;canManage:boolean;methods:Method[];templates:{definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[]}[]
- order?:{id:string;number:string;samples:BenchSample[]}
+ order?:{devices?:{id:string;code:string;name:string;parameters:{parameter:string}[];events:{kind:string;occurredAt:string}[]}[];contractedPackage?:BenchPackage|null;id:string;number:string;samples:BenchSample[]}
 }
 export const benchMatrix=(definition:MethodDefinition)=>definition.kind==='SOIL'||definition.reportPanel==='SOIL_PRIMARY'?'SOIL':'WATER'
 export const benchMatrixLabels={WATER:'Água e efluentes',SOIL:'Solo'}
@@ -50,12 +51,12 @@ export function benchService(lab?:string) {
 }
 
 export type PackageItem={name:string;methodId?:string;familyId?:string;required:boolean;parameters:{
- position?:number;analyticalMethod?:string;reportGroup?:string;criterion?:{basis?:{source:string;edition:string;condition:string;expression:string;unit:string};operator:string;item:string;lower?:string;upper?:string}
+ noCriterionReason?:string;position?:number;analyticalMethod?:string;reportGroup?:string;criterion?:{basis?:{source:string;edition:string;condition:string;expression:string;unit:string};operator:string;item:string;lower?:string;upper?:string}
  key:string;unit:string;expression:string;required:boolean;reference:string;auxiliary?:boolean
 }[]}
 export type PackageDefinition={potability?:boolean;name:string;model?:string;context?:string;matrix:keyof typeof benchMatrixLabels;origin:string;purpose:string;source:string;
  validFrom?:string;validUntil?:string;items:PackageItem[]}
-export type BenchPackage={id:string;version:number;definition:PackageDefinition}
+export type BenchPackage={id:string;familyId?:string;approvedAt?:string;version:number;definition:PackageDefinition}
 export const outputs=(method:Method)=>method.serviceFields??(method.definition.reportPanel?method.fields:[])
 export type Parameter=PackageItem['parameters'][number]
 export const compatibleField=(p:Parameter,f:BenchField)=>f.key===p.key&&f.unit===p.unit&&(f.expression??'')===p.expression

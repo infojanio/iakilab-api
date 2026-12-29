@@ -50,6 +50,7 @@ export function inventoryService(lab?: string) {
   movements: (filters: Record<string, string>) => send<{ rows: Movement[]; hasNext: boolean }>('/movements', 'GET', undefined, filters),
   item: (body: object, id?: string) => send('/items' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
   entry: (body: object) => send('/lots', 'POST', body),
+  consumeAssay:(body:object)=>send('/assays','POST',body),
   movement: (body: object) => send('/movements', 'POST', body),
   settings: (warningDays: number) => send('/settings', 'PUT', { warningDays }),
   draft: (id: string, body: object) => send('/preparations/' + id, 'PUT', body),

@@ -2,16 +2,21 @@ import {serviceStatus} from '../services/analysis-setup'
 import {ServiceParameters} from './ServiceParameters'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {compatibleField,compose,inputsFor,outputs,overlapLabels,eligibleVersions,packageItem,starters,type BenchPackage,type PackageDefinition,type PackageItem,type Method,type BenchSample} from '../services/bench'
+import {benchService,benchMatrixLabels,compatibleField,compose,inputsFor,outputs,overlapLabels,eligibleVersions,packageItem,starters,type BenchPackage,type PackageDefinition,type PackageItem,type Method,type BenchSample} from '../services/bench'
 import {Modal} from './common'
 
 type Props={methods:Method[];packages:BenchPackage[];busy:boolean}
 const describe=(m:Method)=>m.definition.name+' · v'+m.version+' · '+m.definition.reference
 const pending='Pendente de configuração ou aprovação'
 
-export function PackageCatalog({revise,methods,packages,busy,matrix,send,canManage,error}:Props&{
- revise:(pack:BenchPackage)=>void;matrix:PackageDefinition['matrix'];send:(body:object)=>Promise<unknown>;canManage:boolean;error:string
+export function PackageCatalog({lab,revise,methods,packages,busy,matrix,send,canManage,error}:Props&{
+ lab?:string;revise:(pack:BenchPackage)=>void;matrix:PackageDefinition['matrix'];send:(body:object)=>Promise<unknown>;canManage:boolean;error:string
 }){
+ const [search,find]=useState('')
+ const [filter,filterBy]=useState('')
+ const [history,setHistory]=useState<BenchPackage[]>([])
+ const [failure,fail]=useState(false)
+ const visible=packages.filter(p=>(!filter||serviceStatus(p,methods,new Date().toLocaleDateString('sv-SE')).status===filter)&&[p.definition.name,p.definition.source,p.definition.origin,p.definition.purpose,...p.definition.items.map(i=>i.name)].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
  const [editor,edit]=useState<{draft:PackageDefinition;previousId?:string}>()
  const draft=editor?.draft
  const update=(patch:Partial<PackageDefinition>)=>editor&&edit({...editor,draft:{...editor.draft,...patch}})
@@ -34,19 +39,38 @@ export function PackageCatalog({revise,methods,packages,busy,matrix,send,canMana
  return <>
   <h2>Fichas publicadas ({packages.length})</h2>
   {!packages.length&&<p>Ainda não há fichas publicadas nesta matriz.</p>}
-  {packages.map(pack=>{
+  <div className="sheet-search">
+  {!!packages.length&&<label className="field">Buscar nas fichas publicadas<input type="search" placeholder="Nome, método, finalidade ou referência" value={search} onChange={e=>find(e.target.value)}/></label>}
+  {!!packages.length&&<label className="field">Situação<select value={filter} onChange={e=>filterBy(e.target.value)}>
+    <option value="">Todas</option>{['Configurado','Revisar métodos','Revisar referências','Fora da vigência'].map(v=><option key={v}>{v}</option>)}
+  </select></label>}
+  </div>
+  {failure&&<p role="alert">Não foi possível consultar as versões. Reabra o histórico.</p>}
+  {!!packages.length&&!visible.length&&<p>Nenhuma ficha encontrada.</p>}
+  {visible.map(pack=>{
     const {id,definition:d,version}=pack
     const status=serviceStatus(pack,methods,new Date().toLocaleDateString('sv-SE'))
     return <article className="bench-method-card setup-service" key={id}>
-   <div><h3>{d.name} · v{version}</h3><p>{[d.origin,d.purpose,d.source,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
+   <div><h3>{d.name} · v{version}</h3><small>{benchMatrixLabels[d.matrix]}</small><p>{[d.origin,d.purpose,d.source,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
    <div className="setup-tools"><strong className={status.status==='Configurado'?'setup-ready':'setup-warning'}>{status.status}</strong>
    <span>{status.total} parâmetros</span><span>{d.items.length-status.missing.length} de {d.items.length} ensaios vinculados</span>
    <span>{status.pending} critérios pendentes</span></div>
    {!!status.missing.length&&<p>Confira as versões de {status.missing.join(', ')} na etapa Métodos.</p>}
    <details><summary>Ver composição</summary>
    {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
-   {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
-   </div>)}</details></div>
+   {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}{p.noCriterionReason&&' · '+p.noCriterionReason}</p>)}
+   </div>)}</details>
+   <details onToggle={async e=>{
+    if(!e.currentTarget.open||!lab)return
+    try{setHistory((await benchService(lab).versions()).packages);fail(false)}catch{fail(true)}
+   }}><summary>Histórico de publicação</summary>
+    {history.filter(p=>p.familyId&&p.familyId===pack.familyId).map(p=><p key={p.id}>v{p.version} · {p.definition.name} · {p.approvedAt&&new Date(p.approvedAt).toLocaleString('pt-BR')} · {p.definition.source}</p>)}
+   </details></div>
+   {canManage&&<button className="button" disabled={busy} onClick={()=>{
+     const copy={...d,name:(d.name.slice(0,110)+' (cópia)')}
+     if(d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary)))revise({...pack,id:'',definition:copy})
+     else edit({draft:copy})
+   }}>Duplicar</button>}
    {canManage&&<button className="button" disabled={busy} onClick={()=>d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary))?revise(pack):edit({draft:d,previousId:id})}>Nova versão</button>}
   </article>})}
   <details className="setup-import"><summary>Configuração avançada · conjuntos de partida</summary>
@@ -101,16 +125,18 @@ export function PackageCatalog({revise,methods,packages,busy,matrix,send,canMana
  </>
 }
 
-export function PackagePlanning({packages,methods,samples,busy,catalog,assign,initial}:Props&{
- samples:BenchSample[];catalog:string;initial?:string;assign:(body:object)=>Promise<void>
+export function PackagePlanning({contracted,packages,methods,samples,busy,catalog,assign,initial}:Props&{
+ contracted?:BenchPackage;samples:BenchSample[];catalog:string;initial?:string;assign:(body:object)=>Promise<void>
 }){
- const [id,select]=useState('')
+ const [id,select]=useState(contracted?.id??'')
+ if(contracted&&!packages.some(p=>p.id===contracted.id))packages=[contracted,...packages]
  const [sampleId,sample]=useState(initial??'')
  const pack=packages.find(p=>p.id===id)
  const target=samples.find(s=>s.id===sampleId)
  if(!packages.length)return <p>Nenhum pacote nesta matriz. <Link to={catalog}>Configurar no catálogo</Link></p>
  return <section className="bench-method-group">
-  <h3>Planejar por pacote</h3>
+  <h3>Planejar por ficha</h3>
+  {contracted&&<p>Contratada na OS · {contracted.definition.name} · v{contracted.version} · {contracted.definition.source}</p>}
   <div className="form-grid">
    <label className="field">Pacote de ensaios<select disabled={busy} value={id} onChange={e=>select(e.target.value)}>
     <option value="">Selecione o serviço</option>{packages.map(p=><option key={p.id} value={p.id}>{p.definition.name} · v{p.version}</option>)}

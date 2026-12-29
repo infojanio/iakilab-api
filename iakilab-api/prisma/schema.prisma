@@ -47,6 +47,8 @@ enum SampleOrigin {
 }
 
 model ServiceOrder {
+  contractedPackageId String? @db.Uuid
+  contractedPackage BenchPackage? @relation(fields:[laboratoryId,contractedPackageId],references:[laboratoryId,id],onDelete:Restrict)
   officialPdfs OfficialOrderPdf[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
@@ -72,6 +74,7 @@ model ServiceOrder {
 }
 
 model Laboratory {
+  sheetDrafts SheetDraft[]
   reportPdfTemplates ReportPdfTemplate[]
   documentArchives DocumentArchive[]
   benchMethods BenchMethod[]
@@ -654,6 +657,10 @@ model StockLot {
 }
 
 model StockMovement {
+  assayId String? @db.Uuid
+  assayRevision Int?
+  assay BenchAssay? @relation(fields:[laboratoryId,assayId],references:[laboratoryId,id],onDelete:Restrict)
+  @@unique([laboratoryId,assayId,lotId])
   deviceEventId String? @db.Uuid
   deviceEvent FieldDeviceEvent? @relation(fields: [laboratoryId, deviceEventId], references: [laboratoryId, id], onDelete: Restrict)
   @@index([laboratoryId, deviceEventId])
@@ -740,6 +747,7 @@ model BenchMethod {
 
 // Published compositions are immutable. Editing creates a new version.
 model BenchPackage {
+  orders ServiceOrder[]
   id String @id @default(uuid()) @db.Uuid
   laboratoryId String @db.Uuid
   familyId String @db.Uuid
@@ -755,6 +763,7 @@ model BenchPackage {
 }
 
 model BenchAssay {
+  stockMovements StockMovement[]
   packageId String? @db.Uuid
   package BenchPackage? @relation(fields: [laboratoryId, packageId], references: [laboratoryId, id], onDelete: Restrict)
   id String @id @default(uuid()) @db.Uuid
@@ -845,4 +854,22 @@ model ReportPdfTemplate {
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([laboratoryId, userId, kind])
+}
+
+model SheetDraft {
+  laboratoryId String @db.Uuid
+  id String @db.Uuid
+  revision Int
+  matrix String
+  author String @db.Uuid
+  editor String @db.Uuid
+  createdAt DateTime @default(now())
+  savedAt DateTime @default(now())
+  current Boolean @default(true)
+  publishedId String? @db.Uuid
+  content Json
+  laboratory Laboratory @relation(fields:[laboratoryId], references:[id], onDelete:Restrict)
+
+  @@id([laboratoryId,id,revision])
+  @@index([laboratoryId,matrix,current])
 }

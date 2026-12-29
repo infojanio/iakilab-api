@@ -34,7 +34,10 @@ export function suggestions(key: string, unit?: string) {
       },
     ]
 
+  if (key === 'trueColor' && !unit) return []
   const primary = technique(key)
+  if (primary && key === 'soilOil' && !unit) return [{...primary,code:'EPA 9071B'}]
+  if (primary && key === 'fluoride') return [{...primary,prefill:false}]
   if (primary) return [primary]
   const code = citations[key]
   if (!code) return []

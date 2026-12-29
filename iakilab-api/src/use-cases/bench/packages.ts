@@ -9,7 +9,7 @@ const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
 const item = z.strictObject({
   name: label, methodId:z.uuid().optional(), familyId: z.uuid().optional(), required: z.boolean(),
   parameters: z.array(z.strictObject({
-    key, position:z.number().int().nonnegative().optional(), analyticalMethod:label.optional(), reportGroup:label.optional(), criterion:criterionSchema.optional(), auxiliary:z.boolean().optional(), unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
+    key, noCriterionReason:z.string().trim().min(1).max(500).optional(), position:z.number().int().nonnegative().optional(), analyticalMethod:label.optional(), reportGroup:label.optional(), criterion:criterionSchema.optional(), auxiliary:z.boolean().optional(), unit: z.string().max(40), expression: z.string().max(20), required: z.boolean(), reference: z.string().trim().max(160),
   })).max(maxBenchParameters).refine(rows => new Set(rows.map(row => row.key)).size === rows.length),
 })
 export const packageSchema = z.strictObject({
@@ -17,6 +17,14 @@ export const packageSchema = z.strictObject({
   source: z.string().trim().max(160), validFrom: z.iso.date().optional(), validUntil: z.iso.date().optional(),
   items: z.array(item).min(1).max(24),
 }).refine(value => {
+  if(value.items.some(i=>i.parameters.some(p=>p.criterion?.operator==='Máximo por pH'&&(
+    value.matrix!=='WATER'||value.source!=='CONAMA 357/2005'||!/^Água doce · classe [123](?: · |$)/.test(value.origin)||
+    p.key!=='ammoniacal'||p.unit!=='mg/L N'||p.criterion.basis?.source!==value.source
+  ))))return false
+  if(value.items.some(i=>i.parameters.some(p=>p.criterion?.operator==='Máximo por ambiente'&&(
+    value.matrix!=='WATER'||value.source!=='CONAMA 357/2005'||!/^Água doce · classe [123]$/.test(value.origin)||
+    p.key!=='phosphorus'||p.unit!=='mg/L'||p.criterion.basis?.source!==value.source
+  ))))return false
   const ids = value.items.flatMap(row => row.familyId ? [row.familyId] : [])
   if(value.items.some(i=>i.parameters.some(p=>p.criterion&&((p.criterion.basis&&p.criterion.basis.unit!==p.unit)||!value.source||criterionText(p.criterion)!==p.reference))))return false
   return new Set(ids).size === ids.length && (!value.validFrom || !value.validUntil || value.validFrom <= value.validUntil)

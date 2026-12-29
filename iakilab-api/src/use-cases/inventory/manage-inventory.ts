@@ -12,7 +12,7 @@ export class ManageInventoryUseCase {
   const enabled = await this.auth.stockEnabled(lab, this.pilot)
   if (command.action === 'availability') return { enabled }
   if (!enabled) throw new AppError(404, 'RECORD_NOT_FOUND')
-  if (['settings', 'movement', 'reverse'].includes(command.action) && scope.actor.role !== 'ADMIN')
+  if (['settings', 'assay', 'movement', 'reverse'].includes(command.action) && scope.actor.role !== 'ADMIN')
    throw new AppError(403, 'ROLE_NOT_ALLOWED')
   const { id, name } = scope.actor.user
   return this.repository.execute(lab, { id, name }, command)
