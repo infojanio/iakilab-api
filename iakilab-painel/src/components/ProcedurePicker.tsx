@@ -8,6 +8,7 @@ export function ProcedurePicker({
   selected,
   others,
   pick,
+  applyOthers,
   configure,
 }: {
   field: BenchField
@@ -15,6 +16,7 @@ export function ProcedurePicker({
   others: Method[]
   selected?: Method
   pick: (id: string) => void
+  applyOthers?: () => void
   configure: (code: string, existing?: Method) => void
 }) {
   const [query, search] = useState('')
@@ -36,40 +38,48 @@ export function ProcedurePicker({
           : 'Nenhum método aprovado para ' + label + ' nesta matriz e expressão'
   return (
     <div className="procedure-picker">
-      <details
-        onToggle={(e) => {
-          if (!e.currentTarget.open) search('')
-        }}
-      >
-        <summary>{selected ? analyticalLabel(selected, key) : 'Pesquisar método analítico'}</summary>
+      {approved.length > 4 && (
         <input
           type="search"
           aria-label={'Pesquisar método para ' + label}
           value={query}
-          placeholder="Código, procedimento ou analito"
+          placeholder="Buscar método ou código"
           onChange={(e) => search(e.target.value)}
         />
-        <strong>Métodos aprovados do laboratório</strong>
-        {!candidates.length && (
-          <small>{approved.length ? 'Nenhuma correspondência para a busca.' : status}</small>
-        )}
-        {candidates.map((m) => (
-          <button
-            className="button small"
-            key={m.id}
-            onClick={(e) => {
-              pick(m.id)
-              e.currentTarget.closest('details')?.removeAttribute('open')
-            }}
-          >
-            {analyticalLabel(m, key)}
-          </button>
-        ))}
-        {selected && (
-          <button className="button small" onClick={() => pick('')}>
-            Desvincular
-          </button>
-        )}
+      )}
+      {approved.length > 0 ? (
+        <label>
+          Versão aprovada
+          <select value={selected?.id || ''} onChange={(e) => pick(e.target.value)}>
+            <option value="">Selecionar método</option>
+            {approved
+              .filter((m) => m === selected || candidates.includes(m))
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.definition.name} · v{m.version} · {m.fields.find((f) => f.key === key)?.method}
+                </option>
+              ))}
+          </select>
+        </label>
+      ) : (
+        <small>{status}</small>
+      )}
+      {selected && (
+        <>
+          <strong className="setup-ready">{analyticalLabel(selected, key)}</strong>
+          {applyOthers && (
+            <button className="button" onClick={applyOthers}>
+              Vincular aos demais parâmetros compatíveis
+            </button>
+          )}
+        </>
+      )}
+      {approved.length > 0 && !candidates.length && <small>Nenhuma correspondência para a busca.</small>}
+      {approved.length > 0 && !selected && (
+        <small>Escolha a versão usada pelo laboratório para liberar a publicação.</small>
+      )}
+      <details open={!approved.length}>
+        <summary>Configurar outro método</summary>
         {drafts.map((m) => (
           <button key={m.id} className="button small" onClick={() => configure('', m)}>
             {m.stage === 'DRAFT' ? 'Continuar configuração' : 'Ver teste para aprovação'} ·{' '}
@@ -87,7 +97,7 @@ export function ProcedurePicker({
           </div>
         ))}
         <strong>Sugestão a confirmar</strong>
-        {suggestions(key)
+        {suggestions(key, field.unit)
           .filter((s) => matches(s.code))
           .map((s) => (
             <div key={s.code}>
@@ -105,10 +115,6 @@ export function ProcedurePicker({
           Cadastrar procedimento próprio
         </button>
       </details>
-      <small role="status">
-        {status}
-        {selected && approved.length === 1 ? ' · Única versão elegível' : ''}
-      </small>
     </div>
   )
 }

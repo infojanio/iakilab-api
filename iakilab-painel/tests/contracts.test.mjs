@@ -564,3 +564,70 @@ test('Ficha publicada mantém a versão e os critérios no laudo manual e na OS 
   }
  }
 })
+
+test('Catálogo técnico cobre os modelos e restringe sugestões por contexto e expressão', async()=>{
+ const {comparison,distribution,sources,human,releaseStages,freshwater,permittedMethod}=await moduleOf('src/services/technical-catalog.ts')
+ const {suggestions}=await moduleOf('src/services/analytical.ts')
+ const {pilots,starterPackages}=await moduleOf('src/services/pilots.ts')
+ const keys=new Set([...pilots,...starterPackages].flatMap(m=>m.rows.map(r=>r.key)))
+ for(const key of keys)assert.ok(suggestions(key)[0]?.source,key)
+ for(const key of ['freeChlorine','totalChlorine','conductivity','soil-7'])assert.ok(suggestions(key)[0]?.code,key)
+ assert.match(suggestions('ph')[0].code,/4500-H/)
+ assert.equal(permittedMethod('Efluentes 007 Demo','DEMO-EF-01',true),false)
+ assert.equal(permittedMethod('Efluentes 007','POP',true),false)
+ assert.equal(permittedMethod('Água','POP',true),true)
+ const ctx={source:sources.drinking,stage:distribution,potability:true,context:'Plano local'}
+ const ph={key:'ph',unit:''}
+ const chlor={key:'freeChlorine',unit:'mg/L'}
+ assert.equal(comparison(ctx,ph).operator,'Condicionado')
+ assert.equal(comparison(ctx,chlor).lower,'0,2')
+ assert.equal(comparison(ctx,chlor).upper,'5')
+ assert.equal(comparison(ctx,{...chlor,unit:'µg/L'}),undefined)
+ assert.equal(comparison({...ctx,stage:''},chlor),undefined)
+ const micro={key:'ecoli',volume:'100 mL',unit:'100 mL',expression:'PRESENCE'}
+ assert.equal(comparison(ctx,micro).operator,'Ausência exigida')
+ assert.equal(comparison(ctx,{...micro,key:'totalColiforms'}).operator,'Condicionado')
+ assert.equal(comparison(ctx,{...micro,expression:'NMP'}),undefined)
+ const rule=(source,stage,f)=>comparison({source,stage,context:'Teste'},f)
+ assert.equal(rule(sources.ground,human,{key:'nitrate',unit:'mg/L N-NO₃'}).upper,'10')
+ assert.equal(rule(sources.river,freshwater,ph).lower,'6')
+ assert.equal(rule(sources.release,releaseStages[0],ph).lower,'5')
+ assert.equal(rule(sources.release,releaseStages[0],ph).review,true)
+ assert.equal(rule(sources.release,releaseStages[0],{key:'waterTemperature',unit:'°C'}).operator,'Condicionado')
+ assert.equal(rule('ABNT NBR 10818:2026','',ph),undefined)
+})
+
+test('Água envasada exige 250 mL e investigação de solo considera o uso e a base seca',async()=>{
+ const {comparison,bottled,soilUses}=await moduleOf('src/services/technical-catalog.ts')
+ const model={source:'RDC ANVISA 717/2022',context:'Plano do lote',stage:bottled}
+ const field={key:'ecoli',expression:'PRESENCE',volume:'250 mL',unit:'250 mL'}
+ assert.equal(comparison(model,field).operator,'Ausência exigida')
+ assert.equal(comparison(model,{...field,volume:'100 mL',unit:'100 mL'}),undefined)
+ const soil={source:'CONAMA 420/2009',context:'Área de teste',stage:soilUses[0]}
+ assert.match(comparison(soil,{key:'benzene',unit:'µg/kg'}).condition,/60 µg\/kg/)
+ assert.equal(comparison(soil,{key:'benzene',unit:'mg/kg'}),undefined)
+})
+
+test('Métodos e fichas abre com etapas, um cadastro e uma entrada por família',async()=>{
+ const {createRequire}=await import('node:module')
+ const result=await build({
+   stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+     import {renderToStaticMarkup} from 'react-dom/server'
+     import {MethodCatalog} from './src/components/MethodCatalog'
+     const fields=[{key:'ph',label:'pH',unit:'',method:'POP 1',expression:'LIMIT',required:true}]
+     const definition={name:'Controle interno',kind:'DIRECT',reportPanel:'WATER',reference:'POP 1',parameters:fields}
+     const method={id:'m',familyId:'family',stage:'APPROVED',version:2,fields,definition}
+     export const render=canManage=>renderToStaticMarkup(<MethodCatalog matrix="WATER" lab="teste" packages={[]}
+       methods={[method,{...method,id:'previous',version:1}]} templates={[{fields,definition}]}
+       samples={[]} canManage={canManage} busy={false} error="" clearError={()=>{}} send={async()=>true}/>)
+   `},bundle:true,write:false,jsx:'automatic',platform:'node',format:'cjs',packages:'external',loader:{'.css':'empty'},define:{'import.meta.env':'{}'}
+ })
+ const module={exports:{}}
+ new Function('module','require','localStorage',result.outputFiles[0].text)(module,createRequire(import.meta.url),{getItem:()=>null})
+ const html=module.exports.render(true)
+ assert.match(html,/Etapa 1 de 4/)
+ assert.match(html,/Procedimento de referência/)
+ assert.equal(html.match(/class="method-family"/g)?.length,1)
+ assert.equal(html.match(/Editar método/g)?.length,1)
+ assert.doesNotMatch(module.exports.render(false),/Editar método|Cadastrar método|Publicar ficha/)
+})

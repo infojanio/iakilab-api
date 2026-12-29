@@ -69,7 +69,7 @@ function CatalogWorkspace({lab,orderId,laboratoryName,sampleId,matrix,originMatr
  const origin=view?.order?.samples.find(sample=>sample.id===sampleId&&orderSampleKind(sample.type)===originMatrix)
  const returnQuery=new URLSearchParams({matriz:originMatrix,etapa:'planejar',...(origin&&{amostra:origin.id})})
  return <>
-  <Heading title="Configuração de análises, parâmetros e métodos" description={laboratoryName||'Laboratório ativo'} action={view?.order&&
+  <Heading title="Métodos e fichas de análise" description={laboratoryName||'Laboratório ativo'} action={view?.order&&
    <Link className="button" to={base+'/service-orders/'+view.order.id+'/calculations?'+returnQuery}>
     <ArrowLeft size={17} aria-hidden="true"/>Voltar à bancada
    </Link>}/>
@@ -81,7 +81,7 @@ function CatalogWorkspace({lab,orderId,laboratoryName,sampleId,matrix,originMatr
   {!view&&(error?<p className="error" role="alert">{error}{' '}
    <button className="button small" onClick={()=>{setError('');setRetry(value=>value+1)}}>Tentar novamente</button>
   </p>:<p role="status">Carregando métodos…</p>)}
-  {view&&<Panel title={benchMatrixLabels[matrix]}>
+  {view&&<Panel className="analysis-panel">
    {view.order&&<p className="bench-catalog-origin">OS {view.order.number}{origin&&<> · Amostra <strong>{origin.identification}</strong></>}</p>}
    {!view.canManage&&<p>O administrador do laboratório configura e aprova as versões.</p>}
    <MethodCatalog lab={lab} key={matrix} matrix={matrix} packages={view.packages.filter(p=>p.definition.matrix===matrix&&!isTrainingPackage(p))} methods={view.methods.filter(method=>benchMatrix(method.definition)===matrix)}

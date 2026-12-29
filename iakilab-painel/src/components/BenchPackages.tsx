@@ -32,12 +32,8 @@ export function PackageCatalog({revise,methods,packages,busy,matrix,send,canMana
   return outputs(m).filter(f=>(!item.parameters.length||item.parameters.some(p=>p.key===f.key))&&!f.method?.trim()).map(f=>f.label)
  })
  return <>
-  <div className="setup-metrics">
-    <div>Fichas publicadas<strong>{packages.length}</strong></div>
-    {['DRAFT','REVIEW'].map(stage=><div key={stage}>{stage==='DRAFT'?'Métodos em configuração':'Métodos em revisão'}<strong>{methods.filter(m=>m.stage===stage).length}</strong></div>)}
-  </div>
-  {methods.filter(m=>['DRAFT','REVIEW'].includes(m.stage)).map(m=><p key={m.id}>{m.definition.name} · v{m.version} · {m.stage==='REVIEW'?'Em revisão':'Em configuração'} · Consulte Métodos e versões</p>)}
-  {!packages.length&&<p>Nenhum serviço cadastrado para esta matriz.</p>}
+  <h2>Fichas publicadas ({packages.length})</h2>
+  {!packages.length&&<p>Ainda não há fichas publicadas nesta matriz.</p>}
   {packages.map(pack=>{
     const {id,definition:d,version}=pack
     const status=serviceStatus(pack,methods,new Date().toLocaleDateString('sv-SE'))
@@ -46,7 +42,7 @@ export function PackageCatalog({revise,methods,packages,busy,matrix,send,canMana
    <div className="setup-tools"><strong className={status.status==='Configurado'?'setup-ready':'setup-warning'}>{status.status}</strong>
    <span>{status.total} parâmetros</span><span>{d.items.length-status.missing.length} de {d.items.length} ensaios vinculados</span>
    <span>{status.pending} critérios pendentes</span></div>
-   {!!status.missing.length&&<p>Confira as versões de {status.missing.join(', ')} em Métodos e versões.</p>}
+   {!!status.missing.length&&<p>Confira as versões de {status.missing.join(', ')} na etapa Métodos.</p>}
    <details><summary>Ver composição</summary>
    {d.items.map((item,i)=><div key={i}><p>{item.name} · {item.required?'Obrigatório':'Opcional'} · {eligibleVersions(item,methods).map(describe).join(' / ')||pending}</p>
    {item.parameters.map(p=><p key={p.key}>{p.reportGroup&&p.reportGroup+" · "}{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label??p.key} · {p.unit} · {p.analyticalMethod||'Sem método analítico explícito'} · {p.required?'Obrigatório':'Opcional'} · {p.reference||'Referência pendente'}</p>)}
