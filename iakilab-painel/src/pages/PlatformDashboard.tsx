@@ -1,3 +1,4 @@
+import { PlatformSheetCatalog } from '../components/PlatformSheetCatalog'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Building2, CalendarClock, CircleAlert, CreditCard, Layers3, ShieldAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -158,6 +159,7 @@ function DashboardOverview({ data, base, demo }: { data: DashboardData; base: st
         <BarChart bars={weekly} unit="Quantidade de vencimentos por semana"/>
       </Panel>
     </div>
+    {!demo&&<Panel><PlatformSheetCatalog/></Panel>}
     <section aria-labelledby="platform-alerts">
       <h2 id="platform-alerts" className="platform-alerts-heading">Alertas</h2>
       <div className="platform-dashboard-alerts">

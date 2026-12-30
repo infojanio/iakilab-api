@@ -82,7 +82,7 @@ export function ProcedurePicker({
         <summary>Configurar outro método</summary>
         {drafts.map((m) => (
           <button key={m.id} className="button small" onClick={() => configure('', m)}>
-            {m.stage === 'DRAFT' ? 'Continuar configuração' : 'Ver teste para aprovação'} ·{' '}
+            {m.stage === 'DRAFT' ? 'Continuar configuração' : 'Conferir para aprovação'} ·{' '}
             {analyticalLabel(m, key)}
           </button>
         ))}

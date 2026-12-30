@@ -33,6 +33,7 @@ it('restringe a gestão de métodos e a consulta ao laboratório autorizado',asy
   const commands=[
     {action:'create',definition,reason:'Teste'},
     {action:'configure',id,revision,definition,reason:'Teste'},
+    {action:'submit-document',id,revision},
     {action:'simulate',definition,readings:input},
     {action:'submit',id,revision,readings:input,expected:{}},
     {action:'approve',id,revision},
@@ -53,7 +54,7 @@ it('restringe a gestão de métodos e a consulta ao laboratório autorizado',asy
   await expect(useCase.execute({actor:admin},{action:'list'})).resolves.toMatchObject({canManage:true})
   expect(methods).toHaveBeenLastCalledWith(otherLab)
   await useCase.execute({actor:admin},commands[0])
-  expect(changeMethod).toHaveBeenCalledWith(otherLab,actor.user.id,commands[0],expect.any(Function))
+  expect(changeMethod).toHaveBeenCalledWith(otherLab,actor.user.id,commands[0],expect.any(Function),expect.any(Function))
 })
 
 it('aceita Ausente na simulação e na ficha bacteriológica sem exigir unidade',()=>{

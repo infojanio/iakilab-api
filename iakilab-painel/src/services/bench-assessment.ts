@@ -42,3 +42,22 @@ export function assessBenchResult(assay: Assay, row: Result) {
   return {reference,status:(needsLow && low !== undefined && value < low) ||
     (needsHigh && high !== undefined && value > high) ? 'Fora do limite' : 'Dentro do limite'}
 }
+
+export const reviewGroups = ['Fora do limite', 'Avaliação pendente', 'Sem critério configurado', 'Dentro do limite']
+
+export function reviewResults<T extends { assay: Assay }>(items: T[]) {
+  const counts = reviewGroups.map(() => 0)
+  const rows = items.flatMap(item => {
+    const record = item.assay.records[0]
+    if (!record || !['IN_REVIEW','RETURNED','APPROVED'].includes(record.stage)) return []
+    return record.snapshot.results.filter(row => row.display !== null).map(row => {
+      const assessment = assessBenchResult(item.assay, row)
+      const index = reviewGroups.indexOf(assessment.status)
+      const priority = index < 0 ? 1 : index
+      counts[priority]++
+      return { item, row, assessment, priority }
+    })
+  })
+  rows.sort((a,b) => a.priority - b.priority)
+  return { rows, counts }
+}

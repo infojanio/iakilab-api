@@ -86,3 +86,16 @@
 .bench-method-status { display:flex; flex-wrap:wrap; gap:.35rem; margin-block:.35rem; }
 .bench-state-in-use { background:#e2f2f3; color:#15535b; }
 .bench-method-samples { overflow-wrap:anywhere; }
+
+.review-totals {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:12px 0}
+.review-totals button {text-align:left;background:white;color:#263c45;border:1px solid #cbdcdf;border-radius:10px;padding:12px;font:inherit;cursor:pointer}
+.review-totals strong {display:block;font-size:1.4rem;color:#006c68}
+.review-totals button:first-child strong {color:#a53124}
+.review-totals button:nth-child(2) strong {color:#875300}
+.review-totals button:hover,.review-totals button[aria-pressed=true] {background:#e7f6f3;border-color:#007875;box-shadow:inset 0 0 0 1px #007875}
+.bench-grid .grid-expand {position:sticky;left:0;margin-bottom:.5rem}
+.bench-grid:not(:fullscreen) .grid-expand span:last-child,
+.bench-grid:fullscreen .grid-expand span:first-child {display:none}
+.bench-grid:fullscreen {background:white;max-height:none;padding:1rem;overflow:auto}
+.bench-grid:fullscreen .grid-expand {top:0;z-index:3;height:2.25rem}
+.bench-grid:fullscreen thead th {top:2.75rem}

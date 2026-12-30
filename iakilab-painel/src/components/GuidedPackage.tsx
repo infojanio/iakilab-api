@@ -1,3 +1,4 @@
+import {modelProfile} from '../services/analysis-setup'
 import { useSheetDraft } from './useSheetDraft'
 import {
   comparison,
@@ -14,7 +15,7 @@ import { suggestions } from '../services/analytical'
 import { Fragment } from 'react'
 import { groupOf } from '../services/analysis-setup'
 import { ProcedurePicker } from './ProcedurePicker'
-import { analyticalLabel, compatibleProcedure, form } from '../services/analytical'
+import { compatibleProcedure, form, searchTerm } from '../services/analytical'
 import type { BenchField } from '../services/bench'
 import { useEffect, useState } from 'react'
 import { pilots, starterPackages } from '../services/pilots'
@@ -232,7 +233,7 @@ export function GuidedPackage({
       ...blank,
       step: 2,
       name: p?.name || '',
-      purpose: p?.name || '',
+      purpose: p ? modelProfile(p.name,matrix).purpose : '',
       ...profile,
       rows: rows.map((r) => {
         const list = available(r, profile.potability)
@@ -249,7 +250,7 @@ export function GuidedPackage({
     set({
       ...blank,
       step: 2,
-      purpose: template.definition.name,
+      purpose: '',
       potability: false,
       stage: '',
       model: template.definition.name,
@@ -409,9 +410,11 @@ export function GuidedPackage({
     close()
     return true
   }
+  const [segment,setSegment]=useState('')
   const [query, search] = useState('')
   const [lists, filter] = useState(false)
   const [only, show] = useState(false)
+  const [dragKey,drag]=useState('')
   const [open, toggle] = useState('')
   const step = d.step === 1 ? 1 : d.step >= 5 ? 3 : 2
   function start() {
@@ -440,9 +443,18 @@ export function GuidedPackage({
         summary: p.rows.map((r) => fields.find((f) => f.key === r.key)?.label || 'Cloro residual'),
         use: () => choose(p),
       }))
-  const matches = (v: string) => v.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  const filtered = choices.filter((o) => matches(o.name + ' ' + o.summary.join(' ')))
+  const matches = (v: string) => searchTerm(v).includes(searchTerm(query.trim()))
+  const filtered = choices.filter(o => {
+    const profile=modelProfile(o.name,matrix)
+    return (lists||!segment||profile.segment===segment)&&matches([o.name,o.source,lists?'':profile.family,...o.summary].join(' '))
+  })
 
+  const families = new Map<string, typeof filtered>()
+  for(const option of filtered){
+    const profile=modelProfile(option.name,matrix)
+    const id=lists?option.name:JSON.stringify([profile.family,option.summary,option.source])
+    families.set(id,[...(families.get(id)??[]),option])
+  }
   const pendingCount = selected.filter(issues).length
   function context(changes: Partial<Draft>) {
     const next = { ...d, ...changes }
@@ -550,16 +562,10 @@ export function GuidedPackage({
           )}
         </div>
       )}
-      {tab === 0 && !draft && sync.list.length > 0 && (
-        <div className="resume-sheet">
-          {sync.list.length} em elaboração · {sync.list[0].content.name}
-          <button className="button" onClick={() => go(4)}>
-            Continuar configuração
-          </button>
-        </div>
-      )}
-      {tab === 4 && (
+      {tab === 5 && (
         <section>
+          {!sync.loadError&&!sync.list.length&&!sync.copies.length&&!draft&&!saved&&
+            <p>Nenhum rascunho nesta matriz. Comece pelo catálogo de modelos.</p>}
           {sync.loadError && (
             <button className="button" onClick={sync.refresh}>
               Falha ao listar rascunhos · tentar novamente
@@ -625,7 +631,7 @@ export function GuidedPackage({
       {saved === false && (
         <p role="alert">Não foi possível abrir o rascunho local. Os dados originais foram preservados.</p>
       )}
-      {(saved || draft) && !(tab === 2 && draft) && (
+      {(saved || draft) && tab !== 2 && tab !== 5 && (
         <div className="resume-sheet">
           <FileText size={18} />
           <span>
@@ -660,7 +666,7 @@ export function GuidedPackage({
             <>
               <div className="flow-heading">
                 <div>
-                  <h2>Escolher modelo</h2>
+                  <h2>1 de 3 · Escolher modelo</h2>
                   <p>
                     Selecione o serviço ou uma lista de parâmetros. Você poderá ajustar a composição na
                     próxima etapa.
@@ -670,10 +676,13 @@ export function GuidedPackage({
               <div className="setup-tools">
                 <input
                   type="search"
-                  placeholder="Pesquisar modelos"
+                  aria-label="Buscar serviço, parâmetro ou fonte" placeholder="Serviço, parâmetro ou fonte"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
+                {!lists&&<select aria-label="Segmento do catálogo" value={segment} onChange={e=>setSegment(e.target.value)}>
+                  <option value="">Todos os segmentos</option><option>Ambiental</option><option>Agrícola</option>
+                </select>}
                 {['Por serviço', 'Listas de parâmetros'].map((v, i) => (
                   <button
                     className={lists === !!i ? 'button primary' : 'button'}
@@ -689,11 +698,12 @@ export function GuidedPackage({
               </div>
               <div className="model-grid">
                 {!filtered.length && <p>Nenhum modelo encontrado. Busque pelo serviço ou parâmetro.</p>}
-                {filtered.map((o) => (
+                {Array.from(families.values()).map(([o,...variants]) => (
                   <article key={o.name}>
                     <div>
                       <FileText size={18} /> {o.summary.length} parâmetros
                     </div>
+                    {!lists&&<small>{modelProfile(o.name,matrix).segment} · {modelProfile(o.name,matrix).family}</small>}
                     <h3>{o.name}</h3>
                     <small>{o.source || 'Referência a definir'}</small>
                     <details>
@@ -707,6 +717,10 @@ export function GuidedPackage({
                     <button className="button" onClick={o.use}>
                       Usar modelo <ArrowRight size={15} />
                     </button>
+                    {variants.length>0&&<details>
+                      <summary>Outros modelos com a mesma composição ({variants.length})</summary>
+                      {variants.map(v=><button key={v.name} className="button" onClick={v.use}>Usar {v.name}</button>)}
+                    </details>}
                   </article>
                 ))}
               </div>
@@ -715,7 +729,7 @@ export function GuidedPackage({
             <>
               <div className="flow-heading">
                 <div>
-                  <h2>{step === 2 ? 'Montar ficha' : 'Conferir e publicar'}</h2>
+                  <h2>{step === 2 ? '2 de 3 · Personalizar ficha' : '3 de 3 · Conferir e publicar'}</h2>
                   <p>
                     {step === 2
                       ? 'Defina o contexto para carregar os critérios e confira o método em cada linha.'
@@ -747,11 +761,11 @@ export function GuidedPackage({
                       Finalidade
                       <input
                         maxLength={120}
-                        value={d.purpose}
+                        placeholder="Para que será usada esta ficha?" value={d.purpose}
                         onChange={(e) => patch({ purpose: e.target.value })}
                       />
                     </label>
-                    <label>
+                    {matrix==='WATER'&&<label>
                       <input
                         type="checkbox"
                         checked={!!d.potability}
@@ -764,7 +778,7 @@ export function GuidedPackage({
                         }
                       />{' '}
                       Avaliação de potabilidade
-                    </label>
+                    </label>}
                   </div>
                   <details className="sheet-validity">
                     <summary>
@@ -993,6 +1007,19 @@ export function GuidedPackage({
                     {d.name !== d.purpose && ' · ' + d.purpose}
                   </h3>
                   <p>{[d.stage, d.context, d.source].filter(Boolean).join(' · ')}</p>
+                  <details className="setup-history">
+                    <summary>Prévia das linhas do laudo</summary>
+                    <p>Conferência da composição. Os resultados serão informados na bancada.</p>
+                    <div className="table-wrap"><table>
+                      <thead><tr><th>Parâmetro</th><th>Resultado</th><th>Unidade</th><th>Procedimento</th><th>Referência</th></tr></thead>
+                      <tbody>{selected.map(r=>{
+                        const f=field(r), m=method(r)
+                        return <tr key={r.key}><th scope="row">{f?.label||r.key}</th>
+                          <td>—</td><td>{f?.unit||'—'}</td><td>{m?(f?.method||m.definition.reference):'Pendente'}</td>
+                          <td>{criterion(r)}</td></tr>
+                      })}</tbody>
+                    </table></div>
+                  </details>
                 </>
               )}
               <div className="sheet-summary">
@@ -1040,8 +1067,27 @@ export function GuidedPackage({
                       const proposal = suggestions(r.key, f?.unit)[0]
                       return (
                         <Fragment key={r.key}>
-                          <tr>
+                          <tr onDragOver={event=>{
+                            if(step===2&&!only&&dragKey)event.preventDefault()
+                          }} onDrop={event=>{
+                            event.preventDefault()
+                            const from=d.rows.findIndex(item=>item.key===dragKey)
+                            if(step===2&&!only&&from>=0&&from!==i)move(from,i-from)
+                            drag('')
+                          }}>
                             <td>
+                              {step===2&&!only&&<button type="button" className="sheet-grip" draggable
+                                aria-label={'Reordenar '+(f?.label||r.key)+' com as setas para cima ou para baixo'}
+                                title="Arraste ou use as setas para mudar a ordem"
+                                onDragStart={event=>{event.dataTransfer.setData('text/plain',r.key);drag(r.key)}}
+                                onDragEnd={()=>drag('')}
+                                onKeyDown={event=>{
+                                  if(!['ArrowUp','ArrowDown'].includes(event.key))return
+                                  event.preventDefault()
+                                  const delta=event.key==='ArrowUp'?-1:1
+                                  if(i+delta>=0&&i+delta<d.rows.length)move(i,delta)
+                                }}
+                                onClick={()=>toggle(r.key)}>⠿</button>}
                               {step === 2 && (
                                 <input
                                   type="checkbox"
@@ -1057,7 +1103,7 @@ export function GuidedPackage({
                             <td>{f && form(f)}</td>
                             <td>
                               {m ? (
-                                analyticalLabel(m, r.key) + ' · ' + describe(m)
+                                <>{f?.method||m.definition.reference}<small>{describe(m)}</small></>
                               ) : proposal ? (
                                 <small>Sugestão a confirmar · {proposal.code}</small>
                               ) : (
@@ -1192,6 +1238,10 @@ export function GuidedPackage({
                                 <div className="line-edit">
                                   <div>
                                     <h3>1. Método analítico</h3>
+                                    {!m && f && methods.some(candidate=>candidate.stage==='APPROVED' &&
+                                      outputs(candidate).some(entry=>compatibleProcedure(f,entry) &&
+                                        !permittedMethod(candidate.definition.name,entry.method||candidate.definition.reference,!!d.potability))) &&
+                                      <p className="flow-callout">Há procedimentos aprovados fora do escopo desta ficha. Métodos de demonstração e técnicas incompatíveis com o uso escolhido ficam fora da seleção. Confira a finalidade ou selecione um procedimento operacional compatível.</p>}
                                     {f && (
                                       <ProcedurePicker
                                         field={f}

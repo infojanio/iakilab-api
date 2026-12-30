@@ -55,7 +55,7 @@ export class PrismaBenchRepository implements BenchRepository {
     return this.db.benchMethod.findMany({where:{laboratoryId}, include:{_count:{select:{assays:true}}}, orderBy:[{familyId:'asc'},{version:'desc'}]})
   }
 
-  changeMethod: BenchRepository['changeMethod'] = (laboratoryId,authorId,change,evidence) => this.db.$transaction(async db => {
+  changeMethod: BenchRepository['changeMethod'] = (laboratoryId,authorId,change,evidence,checkDocument) => this.db.$transaction(async db => {
     if (change.action === 'create') {
       const previous = change.previousId && await db.benchMethod.findUnique({where:{laboratoryId_id:{laboratoryId,id:change.previousId}}})
       if (change.previousId && !previous) throw missing()
@@ -75,6 +75,11 @@ export class PrismaBenchRepository implements BenchRepository {
     if (change.action === 'configure' && current.stage === 'DRAFT') {
       if (!sameForm(definitionSchema.parse(current.definition),change.definition)) throw conflict()
       Object.assign(data,{definition:change.definition,reason:change.reason,authorId})
+    } else if (change.action === 'submit-document' && current.stage === 'DRAFT') {
+      if (!checkDocument) throw conflict()
+      checkDocument(current)
+      Object.assign(data,{stage:'REVIEW',evidence:{kind:'DOCUMENT',actorId:authorId,
+        recordedAt:new Date().toISOString(),sourceRevision:revision,definition:current.definition}})
     } else if (change.action === 'submit' && current.stage === 'DRAFT') {
       Object.assign(data,{stage:'REVIEW',evidence:{calculation:evidence(current,change.readings,change.expected),
         expected:change.expected,actorId:authorId,recordedAt:new Date().toISOString()}})
@@ -238,6 +243,27 @@ export class PrismaBenchRepository implements BenchRepository {
     const previous=await db.benchAssay.findFirst({where:{laboratoryId,id,sample:{serviceOrderId:orderId,active:true}},select:{sampleId:true}})
     if (!previous) throw missing()
     await lockBenchSamples(db,laboratoryId,[previous.sampleId])
+    return this.transition(db,laboratoryId,actorId,orderId,id,revision,action,note)
+  })
+
+  submitBatch: BenchRepository['submitBatch'] = (laboratoryId,actorId,orderId,methodId,rows,note) =>
+    this.db.$transaction(async db=>{
+      await lockBenchSamples(db,laboratoryId,rows.map(row=>row.sampleId))
+      const assays=await db.benchAssay.findMany({
+        where:{laboratoryId,methodId,id:{in:rows.map(row=>row.assayId)},sample:{active:true,serviceOrderId:orderId}},
+        select:{id:true,sampleId:true},
+      })
+      if(assays.length!==rows.length||rows.some(row=>!assays.some(a=>a.id===row.assayId&&a.sampleId===row.sampleId)))
+        throw new AppError(422,'BENCH_BATCH_METHOD')
+      for(const row of rows){
+        await this.transition(db,laboratoryId,actorId,orderId,row.assayId,row.revision,'submit',note)
+      }
+      return {submitted:rows.length}
+    },{timeout:15000})
+
+  // Caller locks all affected samples in deterministic order before checking revisions.
+  private async transition(db:Prisma.TransactionClient,laboratoryId:string,actorId:string,orderId:string,
+    id:string,revision:number,action:'submit'|'approve'|'return',note?:string){
     const assay=await db.benchAssay.findFirst({where:{laboratoryId,id,sample:{serviceOrderId:orderId,active:true}},
       include:{method:true,sample:{select:{type:true,inspectionDecision:true}},records:latest}})
     if (!assay || !accepted(assay.sample.inspectionDecision)) throw new AppError(422,'BENCH_INSPECTION')
@@ -258,5 +284,5 @@ export class PrismaBenchRepository implements BenchRepository {
     await db.benchAssay.update({where:{laboratoryId,id},data:{revision:{increment:1}}})
     return db.benchRecord.create({data:{laboratoryId,assayId:id,revision:revision+1,actorId,note,
       stage:action==='submit'?'IN_REVIEW':action==='return'?'RETURNED':'APPROVED',snapshot:record.snapshot as Prisma.InputJsonValue}})
-  })
+  }
 }

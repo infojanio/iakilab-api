@@ -162,6 +162,7 @@ async function readResponse<T>(
         BENCH_INSPECTION:'O preenchimento depende do aceite na inspeção.',
         BENCH_SOIL_SOURCE_CHANGED:'A ficha primária precisa estar aprovada na revisão vinculada. Atualize a origem dos indicadores e confira o cálculo.',
         BENCH_INCOMPLETE:'Confira entradas pendentes e alertas antes de enviar à revisão.',
+        BENCH_CALCULATION_REQUIRED:'Esta versão exige um teste de cálculo antes da aprovação.',
         BENCH_KNOWN_CASE:'Os valores esperados precisam corresponder aos resultados do caso conhecido.',
         BENCH_SAMPLE_LINKED:'A amostra tem ensaios atribuídos e deve permanecer vinculada à OS.',
         BENCH_INPUT_MISSING:'Confira as entradas necessárias e selecione a revisão aprovada da ficha primária desta amostra.',

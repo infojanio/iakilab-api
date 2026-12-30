@@ -2,7 +2,7 @@ import './analysis-setup.css'
 import { ArrowRight, BookOpen, History, Pencil, Plus, Search, FlaskConical } from 'lucide-react'
 import { serviceSource } from '../services/technical-catalog'
 import { ParameterSelection } from './ParameterSelection'
-import { selectedFields, parseCases } from '../services/analysis-setup'
+import { documentaryReview, selectedFields, parseCases } from '../services/analysis-setup'
 import { suggestions, form } from '../services/analytical'
 import {GuidedPackage} from './GuidedPackage'
 import {pilots, starterPackages} from '../services/pilots'
@@ -37,7 +37,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const [caseText,setCaseText]=useState('')
  const [caseError,setCaseError]=useState('')
  const [imported,setImported]=useState<Record<string,string>>({})
- const [tab,setTab]=useState(canManage&&lab&&!packages.length?0:4)
+ const [tab,setTab]=useState(canManage&&lab&&!packages.length?1:4)
  const [search,find]=useState('')
  const [filter,filterBy]=useState('')
  const [procedure,selectProcedure]=useState('')
@@ -45,14 +45,19 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const [detail,showDetail]=useState('')
  const [extra,expand]=useState('')
  const admin=canManage&&!!lab
- const steps=['Métodos','Escolher modelo','Montar e publicar','Minhas fichas']
- const tabs=[0,1,2,4]
- const reference=templates.find(t=>t.definition.name===procedure)??templates[0]
+ const tabs = [
+  {id:4,label:'Minhas fichas'}, {id:1,label:'Catálogo de modelos'},
+  ...(admin?[{id:5,label:'Rascunhos'}]:[]),
+  {id:0,label:'Métodos analíticos'}, {id:6,label:'Cálculos de bancada'}
+ ]
+ const calculations=tab===6
+ const sources=templates.filter(t=>(t.definition.kind!=='DIRECT')===calculations)
+ const reference=sources.find(t=>t.definition.name===procedure)??sources[0]
  const families=new Map<string,Method[]>()
  for(const m of methods)families.set(m.familyId,[...families.get(m.familyId)??[],m].sort((a,b)=>b.version-a.version))
  const current=[...families.values()].map(group=>group[0])
- const approved=[...families.values()].filter(group=>group.some(m=>m.stage==='APPROVED')).length
- const visible=current.filter(m=>(!filter||m.stage===filter)&&[m.definition.name,m.definition.reference,...m.fields.flatMap(f=>[f.label,f.method])].join(' ').toLowerCase().includes(search.toLowerCase().trim()))
+ const approved=[...families.values()].filter(group=>group.some(m=>(m.definition.kind!=='DIRECT')===calculations&&m.stage==='APPROVED')).length
+ const visible=current.filter(m=>(m.definition.kind!=='DIRECT')===calculations).filter(m=>(!filter||m.stage===filter)&&[m.definition.name,m.definition.reference,...m.fields.flatMap(f=>[f.label,f.method])].join(' ').toLowerCase().includes(search.toLowerCase().trim()))
  .sort((a,b)=>a.definition.name.localeCompare(b.definition.name,'pt-BR'))
 
 
@@ -62,6 +67,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   expand('')
   clearError()
   requestAnimationFrame(()=>document.querySelector('.analysis-panel')?.scrollIntoView({block:'start'}))
+  if(next!==tab){find('');filterBy('')}
   setTab(next)
  }
  const [definition,setDefinition]=useState<MethodDefinition>()
@@ -98,7 +104,6 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   showDetail('');clearError();setTestMethod(undefined);setDefinition(structuredClone(definition));setTarget(method);setReason(method?.stage==='DRAFT'?method.reason:method?'':'Configuração inicial')
  }
  function configure(field:BenchField,code:string,existing?:Method){
-  openTab(0)
   if(existing?.stage==='REVIEW'){clearError();setReview(existing);return}
   if(existing){edit(existing.definition,existing);return}
   const template=templates.find(t=>t.definition.kind==='DIRECT'&&t.definition.reportPanel&&t.fields.some(f=>f.key===field.key))
@@ -139,11 +144,11 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </div>
    <div className="order-row-actions">
     {canManage&&method.stage==='DRAFT'&&<>
-     <button className="button primary" disabled={busy} onClick={()=>startTest(method)}>Testar caso conhecido</button>
+     <button className="button primary" disabled={busy} onClick={()=>startTest(method)}>{documentaryReview(method.definition)?'Conferir documentação':'Testar caso conhecido'}</button>
      <button className="button" disabled={busy} onClick={()=>edit(method.definition,method)}>Editar método</button>
     </>}
     {method.evidence&&<button className={method.stage==='REVIEW'?'button primary':'button'} disabled={busy}
-     onClick={()=>{clearError();setReview(method)}}>{method.stage==='REVIEW'?'Revisar para aprovação':'Ver teste aprovado'}</button>}
+     onClick={()=>{clearError();setReview(method)}}>{method.stage==='REVIEW'?'Revisar para aprovação':'Ver evidência aprovada'}</button>}
     {canManage&&latest&&['APPROVED','ARCHIVED'].includes(method.stage)&&<button className="button" disabled={busy}
      title="A edição cria uma nova versão e preserva a atual" onClick={()=>edit(method.definition,method)}><Pencil size={14}/> Editar método</button>}
     {method.stage==='APPROVED'&&canManage&&<button className="button" disabled={busy}
@@ -156,13 +161,12 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
  const matches=output.length>0&&output.every(row=>!differs(row.key,row.display))
  return <>
   <div className="analysis-flow">
-  <nav className="flow-steps" aria-label="Etapas da ficha">
-   {tabs.map((id,i)=>!admin&&id===2?null:<button key={id} disabled={busy} aria-current={tab===id?'step':undefined} onClick={()=>openTab(id)}>
-     {admin&&<b>{i+1}</b>}<span>{steps[i]}<small>{tab===id?'Etapa atual':i===0?approved+' com aprovação':i===1?'Por serviço ou lista':i===2?'Métodos e critérios':packages.length+' publicadas'}</small></span>
-   </button>)}
+  <nav className="sheet-nav" aria-label="Fichas e configurações técnicas">
+    {tabs.map(({id,label})=><button key={id} disabled={busy} aria-current={tab===id?'page':undefined}
+      onClick={()=>openTab(id)}>{label}{id===4?' ('+packages.length+')':''}</button>)}
+    {tab===2&&<span aria-current="page">Ficha em edição</span>}
   </nav>
   <div className="flow-tools">
-    {admin&&<strong>Etapa {tabs.indexOf(tab)+1} de 4</strong>}
     <button aria-expanded={extra==='sources'} onClick={()=>expand(extra==='sources'?'':'sources')}><BookOpen size={15}/> Referências e critérios</button>
     <button aria-expanded={extra==='history'} onClick={()=>expand(extra==='history'?'':'history')}><History size={15}/> Histórico</button>
   </div>
@@ -183,14 +187,14 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </details>)}
   </section>}
   {extra==='sources'&&<section className="flow-extra">
-   <p>Confira a edição, o contexto e a vigência de cada fonte. Ajuste os critérios na etapa Montar e publicar ou ao criar uma nova versão.</p>
+   <p>Confira a edição, o contexto e a vigência de cada fonte. Ajuste os critérios ao personalizar a ficha ou ao criar uma nova versão.</p>
    {[...starterPackages,...pilots].filter(p=>p.matrix===matrix).map(p=><article className="setup-source" key={p.name}><strong>{p.name}</strong><span>{serviceSource(p.name)||p.source||'Definir conforme o uso'}</span><small>{p.context}</small></article>)}
    {packages.map(({id,definition:d,version})=><details key={id}><summary>{d.name} · v{version} · {d.source||'Referência pendente'}</summary>
     <p>{[d.origin,d.purpose,d.validFrom,d.validUntil].filter(Boolean).join(' · ')}</p>
     {d.items.flatMap(item=>item.parameters.map(p=><p key={item.methodId+p.key}>{methods.find(m=>m.id===item.methodId)?.fields.find(f=>f.key===p.key)?.label||p.key} · {p.unit} · {p.reference||'Critério ainda não confirmado'}</p>))}
    </details>)}
   </section>}
-  {admin&&<GuidedPackage tab={tab} go={openTab} published={name=>{openTab(4);notify('Ficha publicada · '+name+'. Confira a composição e a vigência abaixo.')}} revision={revision} key={lab+matrix} batch={(template,fields)=>{openTab(0);edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
+  {admin&&<GuidedPackage tab={tab} go={openTab} published={name=>{openTab(4);notify('Ficha publicada · '+name+'. Confira a composição e a vigência abaixo.')}} revision={revision} key={lab+matrix} batch={(template,fields)=>{edit({...template,parameters:structuredClone(fields)})}} configure={configure} {...{matrix,lab,templates,methods,busy,error,send,packages}}/>}
   {tab===4&&<PackageCatalog lab={lab} revise={pack=>{openTab(2);revise({...pack})}} {...{methods,packages,matrix,busy,canManage,send,error}}/>}
   {tab===1&&!admin&&<>
    <h3>Modelos de ficha</h3>
@@ -225,12 +229,12 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     </article>
    })}
   </>}
-  {tab===0&&<>
+  {(tab===0||tab===6)&&<>
   {admin&&reference&&<section className="new-procedure">
-   <div className="flow-heading"><div><h2>Cadastrar método</h2><p>Escolha um procedimento de referência, ajuste os parâmetros e valide um caso conhecido.</p></div><FlaskConical size={26}/></div>
+   <div className="flow-heading"><div><h2>Cadastrar método</h2><p> {calculations?'Configure as entradas e verifique o cálculo com um caso conhecido.':'Escolha o procedimento e confira a documentação dos resultados diretos.'}</p></div><FlaskConical size={26}/></div>
    <div className="procedure-start"><label>Procedimento de referência
    <select value={reference.definition.name} onChange={e=>selectProcedure(e.target.value)}>
-    {templates.map(t=><option key={t.definition.name}>{t.definition.name}</option>)}
+    {sources.map(t=><option key={t.definition.name}>{t.definition.name}</option>)}
    </select></label>
    <button className="button primary" disabled={busy} onClick={()=>{
      const d=reference.definition
@@ -239,7 +243,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    }}><Plus size={16}/> Cadastrar método</button></div>
    <small>{reference.fields.length} entradas · {reference.definition.kind==='DIRECT'?'Registro de resultados':'Cálculo a partir de leituras'}</small>
   </section>}
-  <div className="flow-heading"><div><h2>Métodos do laboratório</h2><p>{current.length} métodos · {approved} com versão aprovada</p></div>
+  <div className="flow-heading"><div><h2>{calculations?'Cálculos de bancada':'Métodos analíticos'}</h2><p>{visible.length} na lista · {approved} famílias com aprovação nesta matriz</p></div>
   {admin&&<button className="button primary" disabled={busy} onClick={()=>openTab(1)}>Escolher modelo <ArrowRight size={16}/></button>}</div>
   <div className="flow-filters"><label><Search size={16}/><input type="search" aria-label="Pesquisar métodos" placeholder="Buscar método, código ou parâmetro" value={search} onChange={e=>find(e.target.value)}/></label>
    <select aria-label="Situação da versão mais recente" value={filter} onChange={e=>filterBy(e.target.value)}><option value="">Todas as situações</option>{Object.entries(methodStages).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></div>
@@ -271,12 +275,12 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     const command=target?.stage==='DRAFT'?{action:'configure',id:target.id,revision:target.revision}:{action:'create',previousId:target?.id}
     const saved=await send({...command,definition,reason}) as Method|undefined
     if(saved) {
-     find('');filterBy('');openTab(0)
+     find('');filterBy('');if(tab!==2)openTab(saved.definition.kind==='DIRECT'?0:6)
      setDefinition(undefined)
      if((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='test') startTest(saved)
     }
    }}>
-   <p className="full-width setup-note"> {target&&target.stage!=='DRAFT'&&<strong>A edição cria a versão {target.version+1} e mantém a anterior. </strong>}Informe a técnica e o critério de aceitação do teste. Na etapa 3, escolha a finalidade para conferir os limites de cada parâmetro.</p>
+   <p className="full-width setup-note"> {target&&target.stage!=='DRAFT'&&<strong>A edição cria a versão {target.version+1} e mantém a anterior. </strong>} {documentaryReview(definition)?'Registro direto. Confira a documentação antes da revisão técnica.':'Esta versão exige verificação com um caso conhecido.'}</p>
    {Object.entries(settings).map(([key,label])=><label className="field" key={key}>{label}
     <input required maxLength={120} value={String(definition[key as keyof MethodDefinition])}
      onChange={event=>setDefinition({...definition,[key]:event.target.value})}/></label>)}
@@ -290,10 +294,10 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
      <textarea maxLength={500} value={definition[key]??''} onChange={e=>setDefinition({...definition,[key]:e.target.value.trim()?e.target.value:undefined})}/>
     </label>)}
    </details>
-   <label className="field">Motivo<input required value={reason} onChange={event=>setReason(event.target.value)}/></label>
+   {target&&<label className="field">Motivo<input required value={reason} onChange={event=>setReason(event.target.value)}/></label>}
    {definition.reportPanel&&!!definition.parameters?.length&&<div className="full-width setup-table">
     <h3>Parâmetros do método · {definition.parameters.length}</h3>
-    <p>Confirme o código e a revisão da técnica de cada linha. As sugestões precisam de conferência técnica.</p>
+    <p>Confirme o código e a revisão da técnica de cada linha. Defina os limites de comparação ao personalizar a ficha, conforme a finalidade da ficha.</p>
     <table><thead><tr><th>Parâmetro</th><th>Unidade e expressão</th><th>Método analítico</th><th>Obrigatório</th><th>Opções</th></tr></thead>
     <tbody>{definition.parameters.map((f,i)=><tr key={f.key}>
       <td>{f.label}</td><td>{form(f)}</td>
@@ -344,7 +348,9 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
     </>}
     {definition.reportPanel&&<>
      <label className="field">Método analítico · código e edição ou revisão<input maxLength={120} value={parameter.method??''} onChange={e=>editField(index,{method:e.target.value})}/></label>
-     <label className="field">Referência / VMP<input value={parameter.reference??''} onChange={e=>editField(index,{reference:e.target.value})}/></label>
+     {parameter.reference && <p>Referência herdada do método · {parameter.reference}
+       <small className="cell-sub">Confira o critério na ficha. Esta informação permanece no método para preservar o histórico.</small>
+     </p>}
      {definition.reportPanel==='TREATED_WATER'&&<label className="field">Grupo<select value={parameter.group??'PHYSICOCHEMICAL'} onChange={e=>editField(index,{group:e.target.value as BenchField['group']})}>
       <option value="PHYSICOCHEMICAL">Físico-químico</option><option value="BACTERIOLOGICAL">Bacteriológico</option>
      </select></label>}
@@ -376,10 +382,25 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    <div className="modal-actions full-width">
     <button className="button" type="button" disabled={busy} onClick={closeEditor}>Cancelar</button>
     <button className="button" type="submit" disabled={busy||invalidLimits}>Salvar rascunho</button>
-    <button className="button primary" type="submit" value="test" disabled={busy||invalidLimits}>Salvar e testar</button>
+    <button className="button primary" type="submit" value="test" disabled={busy||invalidLimits}>{documentaryReview(definition)?'Salvar e conferir':'Salvar e testar'}</button>
    </div>
   </form></Modal>}
-  {testMethod&&<Modal title={'Testar '+testMethod.definition.name+' · v'+testMethod.version} onClose={closeEditor}>
+  {testMethod&&documentaryReview(testMethod.definition)&&<Modal title={'Conferência documental · '+testMethod.definition.name+' · v'+testMethod.version} onClose={closeEditor}>
+   <p>{testMethod.definition.reference} · {testMethod.definition.criteria}</p>
+   <DocumentFields definition={testMethod.definition}/>
+   <p>Verifique a técnica e a unidade de cada resultado. A revisão documental não substitui a validação do procedimento.</p>
+   {testMethod.definition.parameters?.some(f=>!f.method?.trim())&&<p role="alert">Informe a técnica de cada parâmetro em Editar método.</p>}
+   {error&&<p className="error" role="alert">{error}</p>}
+   <div className="modal-actions">
+    <button className="button" disabled={busy} onClick={()=>edit(testMethod.definition,testMethod)}>Editar método</button>
+    <button className="button primary" disabled={busy||testMethod.definition.parameters?.some(f=>!f.method?.trim())}
+     onClick={async()=>{
+      const result=await send({action:'submit-document',id:testMethod.id,revision:testMethod.revision}) as Method|undefined
+      if(result){setTestMethod(undefined);setReview(result)}
+     }}>Enviar para revisão técnica</button>
+   </div>
+  </Modal>}
+  {testMethod&&!documentaryReview(testMethod.definition)&&<Modal title={'Testar '+testMethod.definition.name+' · v'+testMethod.version} onClose={closeEditor}>
    <p>Use um caso conhecido. Informe as leituras, calcule e confira os valores com a sua referência.</p>
    {testMethod.definition.kind==='DIRECT'&&<details className="setup-import">
      <summary>Importar caso conhecido de uma planilha</summary>
@@ -445,7 +466,7 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
    </section>}
    {error&&<p className="error" role="alert">{error}</p>}
    <div className="modal-actions">
-    <button className="button" disabled={busy} onClick={closeEditor}>Voltar ao catálogo</button>
+    <button className="button" disabled={busy} onClick={closeEditor}>{tab===2?'Voltar à ficha':'Voltar ao catálogo'}</button>
     <button className="button primary" disabled={busy||!matches||!simulation||simulation.blocked||!!simulation.missing.length||!!Object.keys(simulation.errors).length}
      onClick={async()=>{
       const submitted=await send({action:'submit',id:testMethod.id,revision:testMethod.revision,readings,
@@ -454,17 +475,17 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
      }}>Enviar para aprovação técnica</button>
    </div>
   </Modal>}
-  {review?.evidence&&<Modal title={'Caso conhecido · '+review.definition.name+' · v'+review.version} onClose={closeEditor}>
+  {review?.evidence&&<Modal title={(review.evidence.kind==='DOCUMENT'?'Revisão documental · ':'Caso conhecido · ')+review.definition.name+' · v'+review.version} onClose={closeEditor}>
    <p>{review.definition.reference} · {review.definition.criteria}</p>
    {review.definition.formulaNote&&<p>Fórmula — {review.definition.formulaNote}</p>}
    {review.definition.qualityControl&&<p>Controle de qualidade — {review.definition.qualityControl}</p>}
    {review.definition.parameters?.filter(f=>f.detectionLimit||f.quantificationLimit).map(f=>
     <p key={f.key}>{f.label} · LD {f.detectionLimit||'—'} · LQ {f.quantificationLimit||'—'} {f.unit}</p>)}
-   <BenchMemory data={review.evidence.calculation}/>
+    {review.evidence.kind==='DOCUMENT'?<DocumentFields definition={review.evidence.definition}/>:<BenchMemory data={review.evidence.calculation}/>}
    {review.approvedAt&&<p>Aprovado em {new Date(review.approvedAt).toLocaleDateString('pt-BR')}.</p>}
    {error&&<p className="error" role="alert">{error}</p>}
    <div className="modal-actions">
-    <button className="button" disabled={busy} onClick={closeEditor}>Voltar ao catálogo</button>
+    <button className="button" disabled={busy} onClick={closeEditor}>{tab===2?'Voltar à ficha':'Voltar ao catálogo'}</button>
     {canManage&&review.stage==='REVIEW'&&<button className="button primary" disabled={busy}
      onClick={async()=>{if(await send({action:'approve',id:review.id,revision:review.revision}))setReview(undefined)}}>Aprovar versão do método</button>}
    </div>
@@ -481,4 +502,12 @@ export function MethodCatalog({lab,matrix,packages,methods,templates,samples,can
   </Modal>}
 
  </>
+}
+
+function DocumentFields({definition}:{definition:MethodDefinition}){
+ return <div className="table-wrap"><table>
+  <thead><tr><th>Parâmetro</th><th>Unidade e expressão</th><th>Técnica declarada</th></tr></thead>
+  <tbody>{definition.parameters?.map(f=><tr key={f.key}><th scope="row">{f.label}</th><td>{form(f)}</td>
+    <td>{f.method?.trim()||'Pendente'}</td></tr>)}</tbody>
+ </table></div>
 }

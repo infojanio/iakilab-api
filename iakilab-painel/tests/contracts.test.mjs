@@ -608,7 +608,7 @@ test('Água envasada exige 250 mL e investigação de solo considera o uso e a b
  assert.equal(comparison(soil,{key:'benzene',unit:'mg/kg'}),undefined)
 })
 
-test('Métodos e fichas abre com etapas, um cadastro e uma entrada por família',async()=>{
+test('Laboratório sem fichas abre no catálogo sem exigir o cadastro de métodos',async()=>{
  const {createRequire}=await import('node:module')
  const result=await build({
    stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
@@ -625,10 +625,11 @@ test('Métodos e fichas abre com etapas, um cadastro e uma entrada por família'
  const module={exports:{}}
  new Function('module','require','localStorage',result.outputFiles[0].text)(module,createRequire(import.meta.url),{getItem:()=>null})
  const html=module.exports.render(true)
- assert.match(html,/Etapa 1 de 4/)
- assert.match(html,/Procedimento de referência/)
- assert.equal(html.match(/class="method-family"/g)?.length,1)
- assert.equal(html.match(/Editar método/g)?.length,1)
+ assert.match(html,/1 de 3 · Escolher modelo/)
+ assert.match(html,/Segmento do catálogo/)
+ assert.match(html,/Água de poço/)
+ assert.match(html,/Cálculos de bancada/)
+ assert.doesNotMatch(html,/Procedimento de referência|Testar caso conhecido|Etapa 4 de 4/)
  assert.doesNotMatch(module.exports.render(false),/Editar método|Cadastrar método|Publicar ficha/)
 })
 
@@ -652,4 +653,89 @@ test('colagem concilia amostras e parâmetros em ordem diferente e recusa duplic
  const sheet='Parâmetro\tUnidade\tB\tA\nOD\tmg/L\t3\t<2\npH\t\t7\t8'
  assert.deepEqual(parse(sheet),[['8','7'],['<2','3']])
  for(const [a,b] of [['mg/L','g/L'],['B','A'],['pH','OD'],['Parâmetro','']])assert.throws(()=>parse(sheet.replace(a,b)))
+})
+
+test('envio em lote exige revisão salva e completa, sem confundir divergência com erro de execução',async()=>{
+ const {submissionIssue}=await moduleOf('src/services/bench-submission.ts')
+ const snapshot={blocked:false,errors:{},missing:[],results:[{evaluation:'Divergência · revisão técnica'}]}
+ const saved={stage:'DRAFT',revision:3,snapshot}
+ const issue=(patch={},pending=false)=>submissionIssue({revision:3,records:[{...saved,...patch}]},pending)
+ assert.equal(issue(),'')
+ assert.equal(issue({stage:'RETURNED'}),'')
+ assert.ok(issue({},true))
+ assert.ok(issue({revision:2}))
+ for(const stage of ['IN_REVIEW','APPROVED'])assert.ok(issue({stage}))
+ for(const patch of [{errors:{ph:'erro'}},{missing:['ph']},{blocked:true}])assert.ok(issue({snapshot:{...snapshot,...patch}}))
+})
+
+test('OS sugere apenas fichas disponíveis e preserva as alternativas',async()=>{
+ const {orderSheetOptions}=await moduleOf('src/services/analysis-setup.ts')
+ const method={id:'m',familyId:'f',stage:'APPROVED',definition:{},fields:[]}
+ const pack=(id,name,extra={})=>({id,definition:{name,matrix:'WATER',purpose:'Rotina',items:[{methodId:'m',familyId:'f',required:true,parameters:[]}],...extra}})
+ const options=orderSheetOptions([
+  pack('1','Água de poço'),pack('2','Água para consumo humano'),
+  pack('3','Água para consumo humano 2020',{validUntil:'2020-12-31'}),
+  pack('4','Água para consumo humano',{matrix:'SOIL'}),pack('5','Água 007 Demo')
+ ],[method],'Análise de agua para consumo humano','2026-12-29')
+ assert.equal(options.length,4)
+ assert.equal(options[0].pack.id,'2')
+ assert.equal(options.filter(row=>row.suggested).length,1)
+ assert.equal(options.find(row=>row.pack.id==='3').ready,false)
+})
+
+test('Resumo de revisão prioriza exceções e separa pendências de resultados sem critério', async()=>{
+  const {reviewResults}=await moduleOf('src/services/bench-assessment.ts')
+  const entry=(stage,results)=>({assay:{records:[{stage,snapshot:{results}}]}})
+  const good={key:'a',display:'7',evaluation:'Dentro do intervalo configurado'}
+  const warning={key:'b',display:'12',evaluation:'Divergência · revisão técnica'}
+  const items=[entry('IN_REVIEW',[good,{display:null}, {key:'c',display:'0'}]),
+    entry('RETURNED',[{key:'d',display:'< LQ',evaluation:'Inconclusivo · revisão técnica'}]),
+    entry('APPROVED',[warning]), entry('DRAFT',[warning]),
+    entry('IN_REVIEW',[{key:'e',display:'5',reference:'Confirmar fonte'}])]
+  const {rows,counts}=reviewResults(items)
+  assert.deepEqual(counts,[1,2,1,1])
+  assert.deepEqual(rows.map(r=>r.row.key),['b','d','e','c','a'])
+  assert.equal(rows[0].item.assay.records[0].stage,'APPROVED')
+  assert.equal(items[0].assay.records[0].snapshot.results[0],good)
+})
+
+test('Revisão documental evita simulação somente no registro direto sem transformação',async()=>{
+  const {documentaryReview,modelProfile}=await moduleOf('src/services/analysis-setup.ts')
+  const direct={kind:'DIRECT',reportPanel:'WATER',parameters:[{key:'ph'}]}
+  assert.ok(documentaryReview(direct))
+  for(const patch of [{kind:'SOIL'},{kind:'PIGMENTS'},{formulaNote:'Conversão'},
+    {parameters:[{precision:0}]},{parameters:[{dualUnit:true}]},{parameters:[]},{reportPanel:undefined}])
+    assert.equal(documentaryReview({...direct,...patch}),false)
+  assert.equal(modelProfile('Solo ambiental — hidrocarbonetos','SOIL').segment,'Ambiental')
+  assert.equal(modelProfile('Fertilidade completa de solo','SOIL').segment,'Agrícola')
+  assert.equal(modelProfile('Água para irrigação','WATER').segment,'Agrícola')
+  assert.equal(modelProfile('Água de poço','WATER').family,'Água subterrânea')
+})
+
+test('Comparação mantém os históricos separados e detecta troca de versão do método',async()=>{
+ const {sheetChanges}=await moduleOf('src/services/analysis-setup.ts')
+ const a={familyId:'f',definition:{matrix:'WATER',source:'A',items:[{methodId:'1',parameters:[{key:'ph'}]}]}}
+ const b=structuredClone(a)
+ b.definition.items[0].methodId='2'
+ b.definition.source='B'
+ assert.deepEqual(sheetChanges(a,b),['Fonte · A → B','Configuração alterada · ph'])
+ assert.deepEqual(sheetChanges(a,{...b,familyId:'g'}),[])
+ assert.equal(a.definition.items[0].methodId,'1')
+})
+
+test('Catálogo de prospecção mostra modelos das duas matrizes sem dados de assinantes',async()=>{
+ const {createRequire}=await import('node:module')
+ const result=await build({
+   stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+     import {renderToStaticMarkup} from 'react-dom/server'
+     import {PlatformSheetCatalog} from './src/components/PlatformSheetCatalog'
+     export const html=renderToStaticMarkup(<PlatformSheetCatalog/>)
+   `},bundle:true,write:false,jsx:'automatic',platform:'node',format:'cjs',packages:'external',define:{'import.meta.env':'{}'}
+ })
+ const module={exports:{}}
+ new Function('module','require',result.outputFiles[0].text)(module,createRequire(import.meta.url))
+ assert.match(module.exports.html,/Água de poço/)
+ assert.match(module.exports.html,/Fertilidade completa de solo/)
+ assert.match(module.exports.html,/Ambiental/)
+ assert.match(module.exports.html,/Agrícola/)
 })

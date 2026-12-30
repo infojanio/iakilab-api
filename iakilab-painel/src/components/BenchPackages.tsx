@@ -1,4 +1,4 @@
-import {serviceStatus} from '../services/analysis-setup'
+import {serviceStatus,sheetChanges} from '../services/analysis-setup'
 import {ServiceParameters} from './ServiceParameters'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -64,14 +64,22 @@ export function PackageCatalog({lab,revise,methods,packages,busy,matrix,send,can
     if(!e.currentTarget.open||!lab)return
     try{setHistory((await benchService(lab).versions()).packages);fail(false)}catch{fail(true)}
    }}><summary>Histórico de publicação</summary>
-    {history.filter(p=>p.familyId&&p.familyId===pack.familyId).map(p=><p key={p.id}>v{p.version} · {p.definition.name} · {p.approvedAt&&new Date(p.approvedAt).toLocaleString('pt-BR')} · {p.definition.source}</p>)}
+    {history.filter(p=>p.familyId&&p.familyId===pack.familyId).map(p=>{
+      const changes=sheetChanges(p,pack)
+      return <div key={p.id}>
+       <p>v{p.version} · {p.definition.name} · {p.approvedAt&&new Date(p.approvedAt).toLocaleString('pt-BR')} · {p.definition.source}</p>
+       {p.version<pack.version&&<details><summary>Comparar v{p.version} com v{pack.version}</summary>
+        {changes.length?<ul>{changes.map(line=><li key={line}>{line}</li>)}</ul>:<p>Sem diferenças nos campos comparados.</p>}
+       </details>}
+      </div>
+    })}
    </details></div>
    {canManage&&<button className="button" disabled={busy} onClick={()=>{
      const copy={...d,name:(d.name.slice(0,110)+' (cópia)')}
      if(d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary)))revise({...pack,id:'',definition:copy})
      else edit({draft:copy})
    }}>Duplicar</button>}
-   {canManage&&<button className="button" disabled={busy} onClick={()=>d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary))?revise(pack):edit({draft:d,previousId:id})}>Nova versão</button>}
+   {canManage&&<button className="button" disabled={busy} onClick={()=>d.items.every(i=>i.parameters.length&&i.parameters.every(p=>p.position!==undefined&&!p.auxiliary))?revise(pack):edit({draft:d,previousId:id})} title="Criar nova versão preservando a atual">Editar</button>}
   </article>})}
   <details className="setup-import"><summary>Configuração avançada · conjuntos de partida</summary>
   {starters(matrix,methods).map(d=><article className="bench-method-card" key={d.name}>

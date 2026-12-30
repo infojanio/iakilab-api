@@ -1,6 +1,8 @@
+import { SubmitBenchBatch } from './SubmitBenchBatch'
+import { submissionIssue, type ReviewTarget } from '../services/bench-submission'
 import {AssayConsumption} from './AssayConsumption'
 import {mapWorksheet} from '../services/worksheet'
-import { assessBenchResult } from '../services/bench-assessment'
+import { reviewResults, reviewGroups } from '../services/bench-assessment'
 import {analyticalLabel,compatibleProcedure} from '../services/analytical'
 import { PackagePlanning } from './BenchPackages'
 import {
@@ -331,6 +333,28 @@ export function MethodBench({
   function openNext(target: 1 | 2, rows: BenchItem[]) {
     if (rows[0]) open(target, rows[0].method, [rows[0]])
   }
+  async function submitSelected(rows: ReviewTarget[], note?: string) {
+    if (!selectedMethod || busy || rows.some(row => local[row.assayId])) return
+    const reply = await run(() => api.send({
+      action: 'submit-batch', orderId, methodId: selectedMethod.id, rows, note,
+    }), true, true)
+    if (!reply) return
+    const remaining = editors[1]?.ids.filter(id => !rows.some(row => row.assayId === id)) ?? []
+    setEditors(current => ({
+      ...current, 1: remaining.length ? { methodId: selectedMethod.id, ids: remaining } : undefined,
+      2: undefined,
+    }))
+    setChosenStep(remaining.length ? 1 : 2)
+    setHandoff({
+      step: remaining.length ? 1 : 2,
+      title: rows.length === 1 ? 'Uma ficha enviada para revisão.' : rows.length + ' fichas enviadas para revisão.',
+      help: remaining.length ? 'Continue preenchendo as demais amostras.' : 'Confira a fila de revisão.',
+    })
+  }
+  const summary = reviewResults(step === 2 ? reviewSummary : [])
+  const visibleResults = summary.rows.filter(({assessment,priority}) =>
+    !reviewFilter || assessment.status === reviewFilter || reviewGroups[priority] === reviewFilter)
+
   async function review(item: BenchItem, decision: ReviewDecision) {
     const { assay, sample, method } = item
     const result = await run(
@@ -341,7 +365,7 @@ export function MethodBench({
           assayId: assay.id,
           revision: assay.revision,
           decision,
-          ...(decision === 'return' && { note: notes[assay.id] }),
+          ...(decision !== 'submit' && notes[assay.id]?.trim() && { note: notes[assay.id].trim() }),
         }),
       true,
       true,
@@ -989,26 +1013,33 @@ export function MethodBench({
                   </div>
                 )}
                 {reviewSummary.length>0&&<div className="table-wrap">
-                  <p>{reviewSummary.length} ensaios · {reviewSummary.reduce((n,item)=>n+item.assay.records[0].snapshot.results.filter(r=>r.display!==null).length,0)} resultados registrados</p>
+                  <p role="status">{reviewSummary.length} ensaios · {visibleResults.length} de {summary.rows.length} resultados</p>
+                  <div className="review-totals" role="group" aria-label="Resultados por avaliação">
+                    {reviewGroups.map((group,index)=><button key={group} type="button"
+                      aria-pressed={reviewFilter===group}
+                      onClick={()=>filterReview(reviewFilter===group?'':group)}>
+                      <strong>{summary.counts[index]}</strong> {group}
+                    </button>)}
+                  </div>
                   <label>Filtrar resultados <select value={reviewFilter} onChange={e=>filterReview(e.target.value)}>
-                    <option value="">Todos</option><option>Fora do limite</option><option>Inconclusivo</option>
+                    <option value="">Todos</option><option>Fora do limite</option><option>Avaliação pendente</option><option>Inconclusivo</option>
                     <option>Critério a confirmar</option><option>Sem critério configurado</option><option>Dentro do limite</option>
                   </select></label>
                   <p>A aprovação técnica registra a revisão do ensaio. Um resultado fora do limite pode estar tecnicamente correto.</p>
                   <table>
                   <thead><tr><th>Amostra</th><th>Parâmetro</th><th>Original</th><th>Resultado</th><th>Unidade</th><th>Critério aplicável</th><th>Avaliação</th><th>Revisão</th><th>Ação</th></tr></thead>
-                  <tbody>{reviewSummary.flatMap(item=>item.assay.records[0].snapshot.results
-                    .filter(row=>row.display!==null).map(row=>{
-                      const assessment=assessBenchResult(item.assay,row)
-                      if(reviewFilter&&assessment.status!==reviewFilter)return null
+                  <tbody>
+                    {!visibleResults.length&&<tr><td colSpan={9}>Nenhum resultado para este filtro.</td></tr>}
+                    {visibleResults.map(({item,row,assessment})=>{
                       return <tr key={item.assay.id+':'+row.key}>
                         <th scope="row">{item.sample.identification}</th><td>{row.label}</td><td>{item.assay.records[0].snapshot.original.cells[row.key]||"—"}</td><td>{row.display}</td>
                         <td>{row.unit||'—'}</td><td>{assessment.reference||'—'}</td>
-                        <td><strong>{assessment.status}</strong></td><td><AssayState assay={item.assay}/></td>
+                        <td><strong>{assessment.status}</strong>
+                          {row.evaluation&&<small className="cell-sub">{row.evaluation}</small>}</td><td><AssayState assay={item.assay}/></td>
                         <td><button type="button" className="button small" disabled={busy}
                           onClick={()=>open(2,item.method,[item])}>Conferir ensaio</button></td>
                       </tr>
-                    }))}</tbody>
+                    })}</tbody>
                 </table></div>}
                 {reviewing.filter(item=>!item.assay.records[0].snapshot.results.some(row=>row.display!==null)).map((item) => (
                   <div className="bench-queue-item" key={item.assay.id}>
@@ -1094,6 +1125,7 @@ export function MethodBench({
                   setNotes={setNotes}
                   grades={grades}
                   setGrades={setGrades}
+                  submitSelected={submitSelected}
                   onReview={(assay, sample, decision) =>
                     review({ assay, sample, method: selectedMethod }, decision)
                   }
@@ -1224,8 +1256,8 @@ function PanelPlanning({
     .map((sample) => sample.id)
   if (!samples.length) return null
   return (
-    <section className="bench-method-group" aria-label={title}>
-      <h3>{title}</h3>
+    <details className="bench-method-group">
+      <summary>Opções avançadas · {title}</summary>
       <label className="field">
         Versão aprovada do painel
         <select
@@ -1293,7 +1325,7 @@ function PanelPlanning({
           </button>
         </>
       )}
-    </section>
+    </details>
   )
 }
 
@@ -1366,6 +1398,7 @@ function BenchSheet({devices,lab,reload,
   setGrades,
   send,
   onReview,
+  submitSelected,
   sources,
 }: {
   devices:NonNullable<NonNullable<BenchView['order']>['devices']>
@@ -1385,6 +1418,7 @@ function BenchSheet({devices,lab,reload,
   grades: GradeDrafts
   setGrades: Dispatch<SetStateAction<GradeDrafts>>
   sources: BenchItem[]
+  submitSelected: (rows:ReviewTarget[],note?:string)=>Promise<void>
   onReview: (
     assay: Assay,
     sample: BenchSample,
@@ -1777,6 +1811,18 @@ function BenchSheet({devices,lab,reload,
                 : 'table-wrap bench-grid'
             }
           >
+            {document.fullscreenEnabled && <button type="button" className="button small grid-expand"
+              onClick={async event=>{
+                const grid = event.currentTarget.parentElement
+                try {
+                  if (document.fullscreenElement === grid) await document.exitFullscreen()
+                  else await grid?.requestFullscreen()
+                } catch {
+                  window.alert('O navegador não permitiu alterar a tela cheia. Suas leituras foram mantidas.')
+                }
+              }}>
+              <span>Expandir grade</span><span>Sair da tela cheia</span>
+            </button>}
             <table>
               <thead>
                 <tr>
@@ -1843,9 +1889,17 @@ function BenchSheet({devices,lab,reload,
                           {auxiliary(assay,field.key)&&<small className="cell-sub">Entrada auxiliar · fora do laudo</small>}
                           {method.definition.kind==='SOIL'&&<small className="cell-sub">Entrada do cálculo</small>}
                           <input
-                            aria-label={
-                              field.label + ' · ' + sample.identification
-                            }
+                            data-bench-reading
+                            onKeyDown={event => {
+                              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                              event.preventDefault()
+                              const cell = event.currentTarget
+                              const cells = Array.from(cell.closest('table')!.querySelectorAll<HTMLInputElement>('input[data-bench-reading]:enabled'))
+                              const next = cells[cells.indexOf(cell) + (event.shiftKey ? -1 : 1)]
+                              next?.focus()
+                              next?.select()
+                            }}
+                            aria-label={field.label + ' · ' + sample.identification}
                             placeholder={
                               field.expression === 'PRESENCE' ||
                               (!field.expression &&
@@ -2151,6 +2205,10 @@ function BenchSheet({devices,lab,reload,
           </div>
         </form>
       )}
+      {editable && columns.length > 1 && (
+        <SubmitBenchBatch columns={displayedColumns} busy={busy || !!mapping}
+          unsaved={id => !!local[id]} submit={submitSelected} />
+      )}
       {editable && !rows.some((row) => row.readings.soilSource)&&!displayedColumns.some(({assay})=>needsSource(assay)) && (
         <details>
           <summary>Importar leituras da planilha</summary>
@@ -2321,9 +2379,7 @@ function BenchSheet({devices,lab,reload,
                   className="button primary"
                   disabled={
                     busy ||
-                    Boolean(local[assay.id]) ||
-                    record.snapshot.blocked ||
-                    !!record.snapshot.missing.length
+                    !!submissionIssue(assay, Boolean(local[assay.id]))
                   }
                   onClick={() => void review('submit')}
                 >
@@ -2340,8 +2396,8 @@ function BenchSheet({devices,lab,reload,
                   Aprovar resultados da ficha
                 </button>
                 <label className="field">
-                  Motivo da devolução
-                  <input
+                  Comentário técnico (obrigatório para devolver)
+                  <input maxLength={2000}
                     value={notes[assay.id] ?? ''}
                     onChange={(e) =>
                       setNotes({ ...notes, [assay.id]: e.target.value })

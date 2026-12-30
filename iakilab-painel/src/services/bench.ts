@@ -10,7 +10,7 @@ export type MethodDefinition = {
 export type Method = {
  id:string;familyId:string;version:number;revision:number;stage:'DRAFT'|'REVIEW'|'APPROVED'|'ARCHIVED'
  _count?:{assays:number};definition:MethodDefinition;fields:BenchField[];serviceFields?:BenchField[];reason:string;approvedBy?:string;approvedAt?:string
- evidence?:{calculation:Calculation;expected:Record<string,string>}
+ evidence?:{kind?:'CALCULATION';calculation:Calculation;expected:Record<string,string>}|{kind:'DOCUMENT';sourceRevision:number;recordedAt:string;actorId:string;definition:MethodDefinition}
 }
 export type BenchResultDetail={deviceId?:string;batchCode?:string;method:string;executedMethodId?:string;changeReason?:string;unit:string;date:string;origin:'INSTRUMENT'|'FIELD'|'WORKSHEET'|'BENCH';reason?:string;sourceId?:string}
 export type BenchReadings={environment?:'lentic'|'intermediate'|'lotic';cells:Record<string,string>;date:string;notes:string;details?:Record<string,BenchResultDetail>;soilSource?:{assayId:string;revision:number}}

@@ -118,3 +118,8 @@
 }
 
 .platform-dashboard-empty { padding: 0 20px 20px; }
+
+.platform-sheet-index summary {cursor:pointer;color:#006e6b;font-weight:700}
+.platform-sheet-index .sheet-search {display:flex;flex-wrap:wrap;gap:1rem}
+.platform-sheet-index .field {flex:1 1 14rem}
+.platform-sheet-index :is(th,td) {white-space:normal;min-width:7rem;vertical-align:top}

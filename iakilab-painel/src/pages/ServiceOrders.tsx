@@ -3,7 +3,7 @@ import { OperationalOrder } from '../components/OperationalOrder'
 import { useEffect, useState, type FormEvent } from 'react'
 import './service-orders.css'
 import {benchService,type BenchView} from '../services/bench'
-import {serviceStatus,isTrainingPackage} from '../services/analysis-setup'
+import {orderSheetOptions} from '../services/analysis-setup'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Badge, Heading, Panel, SearchBox, usePaths } from '../components/common'
@@ -94,6 +94,9 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
    benchService(laboratoryId).get().then(value=>{if(active)setCatalog(value)}).catch(()=>{if(active)setCatalogError(true)})
    return ()=>{active=false}
  },[laboratoryId])
+ const sheets=orderSheetOptions(catalog?.packages??[],catalog?.methods??[],requestedService,
+   new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}))
+ const suggested=sheets.filter(row=>row.suggested)
  const contracted=catalog?.packages.find(p=>p.id===contractedPackageId)
  const {services}=usePlanningOptions(laboratoryId)
  const [sampleOrigin,setSampleOrigin]=useState<SampleOrigin|''>('')
@@ -167,6 +170,12 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
       {fieldError('internalUnit')}
      </label>}
      <div>
+      <PlanningOption label="Serviço solicitado *"  options={[...new Set([...services,...sheets.filter(row=>row.ready).map(row=>row.pack.definition.name)])]} value={requestedService}
+       onChange={setRequestedService} invalid={validity('requestedService')['aria-invalid']}
+       describedBy={validity('requestedService')['aria-describedby']}/>
+      {fieldError('requestedService')}
+     </div>
+     <div>
       <label className="field">Ficha contratada (opcional)
        <select value={contractedPackageId} onChange={e=>{
          choosePackage(e.target.value)
@@ -174,24 +183,23 @@ function NewServiceOrderForm({base,laboratoryId}:{base:string; laboratoryId?:str
          if(!requestedService||requestedService===contracted?.definition.name)setRequestedService(pack?.definition.name||'')
        }}>
         <option value="">Planejar na bancada</option>
-        {catalog?.packages.filter(p=>!isTrainingPackage(p)).map(p=>{
-          const status=serviceStatus(p,catalog.methods,new Date().toLocaleDateString('sv-SE'))
-          const ready=status.status==='Configurado'&&p.definition.items.every(i=>i.methodId)
-          return <option key={p.id} value={p.id} disabled={!ready}>{p.definition.name} · v{p.version} · {status.total} parâmetros{!ready?' · conferir configuração':''}</option>
-        })}
+        {sheets.map(({pack,ready,suggested,total})=>
+          <option key={pack.id} value={pack.id} disabled={!ready}>
+            {suggested?'Sugerida · ':''}{pack.definition.name} · v{pack.version} · {total} parâmetros{!ready?' · conferir configuração':''}
+          </option>)}
        </select>
       </label>
+      {suggested.length>0&&!contracted&&<small role="status">
+        {suggested.length===1?'Ficha sugerida pelo serviço · '+suggested[0].pack.definition.name:suggested.length+' fichas sugeridas no início da lista.'}
+        {' '}Confira o escopo antes de escolher.
+      </small>}
+      {contracted&&requestedService.trim()&&!suggested.some(row=>row.pack.id===contracted.id)&&
+        <small role="status">Confira se a ficha escolhida corresponde ao serviço informado.</small>}
       {catalogError&&<small>Catálogo indisponível. Você pode planejar após a abertura da OS.</small>}
       {contracted&&<details open><summary>{contracted.definition.source} · v{contracted.version}</summary>
         {contracted.definition.items.map(item=><p key={item.methodId}>{item.name} · {item.parameters.map(p=>
           (catalog?.methods.find(m=>m.id===item.methodId)?.fields.find(field=>field.key===p.key)?.label||p.key)+(p.required?' (obrigatório)':' (opcional)')).join(', ')}</p>)}
       </details>}
-     </div>
-     <div>
-      <PlanningOption label="Serviço solicitado *"  options={services} value={requestedService}
-       onChange={setRequestedService} invalid={validity('requestedService')['aria-invalid']}
-       describedBy={validity('requestedService')['aria-describedby']}/>
-      {fieldError('requestedService')}
      </div>
      <label className="field">Origem das amostras *
       <select required value={sampleOrigin} {...validity('sampleOrigin')} onChange={event=>setSampleOrigin(event.target.value as SampleOrigin|'')}>

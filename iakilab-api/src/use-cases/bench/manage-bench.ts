@@ -18,6 +18,7 @@ export const benchCommand = z.discriminatedUnion('action', [
   assignPackage,
   z.object({action:z.literal('create'), definition:definitionSchema, reason, previousId:id.optional()}),
   method.extend({action:z.literal('configure'),definition:definitionSchema,reason}),
+  method.extend({action:z.literal('submit-document')}).strict(),
   method.extend({action:z.literal('submit'),readings:readingsSchema,expected:z.record(z.string().max(40),z.string().max(60))}),
   method.extend({action:z.enum(['approve','archive'])}),
   z.object({action:z.literal('simulate'),definition:definitionSchema,readings:readingsSchema}),
@@ -28,6 +29,12 @@ export const benchCommand = z.discriminatedUnion('action', [
   z.object({action:z.enum(['preview','save']),orderId:id,rows:z.array(z.object({
     assayId:id,sampleId:id,revision:z.number().int().min(0),readings:readingsSchema,
   })).min(1).max(40).refine(rows=>new Set(rows.map(row=>row.assayId)).size===rows.length)}),
+  z.strictObject({
+    action:z.literal('submit-batch'), orderId:id, methodId:id,
+    rows:z.array(z.strictObject({assayId:id,sampleId:id,revision})).min(1).max(40)
+      .refine(rows=>new Set(rows.map(r=>r.assayId.toLowerCase())).size===rows.length),
+    note:reason.optional(),
+  }),
   z.object({action:z.literal('review'),orderId:id,assayId:id,revision,decision:z.enum(['submit','approve','return']),note:reason.optional()})
     .refine(row=>row.decision!=='return'||Boolean(row.note)),
 ])
@@ -69,6 +76,8 @@ export class ManageBenchUseCase {
       case 'assign-panel': return this.repository.assign(lab,actor,command.orderId,command.sampleIds,command.methodId,command.parameterKeys)
       case 'preview':
       case 'save': return this.repository.batch(lab,actor,command.orderId,command.rows,command.action==='save',calculate)
+      case 'submit-batch':
+        return this.repository.submitBatch(lab,actor,command.orderId,command.methodId,command.rows,command.note)
       case 'review':
         if (command.decision!=='submit') requireLaboratoryAdmin(scope)
         return this.repository.review(lab,actor,command.orderId,command.assayId,command.revision,command.decision,command.note)
@@ -84,6 +93,14 @@ export class ManageBenchUseCase {
           if (!available.length || Object.keys(expected).length!==available.length ||
             available.some(row=>expected[row.key]!==row.display)) throw new AppError(422,'BENCH_KNOWN_CASE')
           return calculation
+        }, saved => {
+          const d=definitionSchema.parse(saved.definition)
+          if(d.kind!=='DIRECT'||!d.reportPanel||d.formulaNote||
+            d.parameters.some(f=>f.dualUnit||f.precision!==undefined))
+            throw new AppError(422,'BENCH_CALCULATION_REQUIRED')
+          if(d.parameters.some(f=>!f.method?.trim() ||
+            (f.key==='ph' && /^(?:SME?WW\s*)?4500\s*[-–]?\s*B\b/i.test(f.method))))
+            throw new AppError(422,'BENCH_PROCEDURE_REQUIRED')
         })
     }
   }

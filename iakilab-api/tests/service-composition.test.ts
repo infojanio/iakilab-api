@@ -54,7 +54,20 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
    ['2','1','0,1','0','3','0,2'].map((v,i)=>['soil'+i,v]))
   const readings={cells,date,notes:''}
   const expected=Object.fromEntries(calculateBench(definition,readings,[],true).results.map(r=>[r.key,r.display]))
-  await send({action:'submit',id:method.id,revision:1,readings,expected})
+  const doc={action:'submit-document',id:method.id,revision:1}
+  if(id==='well'){
+    expect(benchCommand.safeParse({...doc,readings}).success).toBe(false)
+    await expect(service.execute({actor:{...actor,role:'ANALISTA'}},benchCommand.parse(doc))).rejects.toBeDefined()
+    await expect(service.execute({actor:{...actor,laboratoryId:randomUUID()}},benchCommand.parse(doc))).rejects.toBeDefined()
+    const results=await Promise.allSettled([send(doc),send(doc)])
+    expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+    const saved=await db.benchMethod.findFirstOrThrow({where:{...where,id:method.id}})
+    expect(saved.evidence).toMatchObject({kind:'DOCUMENT',sourceRevision:1,actorId:actor.user.id})
+    expect(saved.evidence).not.toHaveProperty('calculation')
+  }else{
+    if(id==='fertility')await expect(send(doc)).rejects.toMatchObject({code:'BENCH_CALCULATION_REQUIRED'})
+    await send({action:'submit',id:method.id,revision:1,readings,expected})
+  }
   await send({action:'approve',id:method.id,revision:2})
   return {method,definition}
  }
@@ -151,13 +164,30 @@ it.runIf(process.env.RUN_POSTGRES_TESTS==='true')('planeja dois serviços de ág
   await expect(consume('3')).rejects.toMatchObject({code:'BENCH_ALREADY_CONSUMED'})
   expect((await db.stockLot.findFirstOrThrow({where})).balance.toString()).toBe('8')
   expect(await db.stockMovement.count({where})).toBe(1)
+  const submission={
+    action:'submit-batch',methodId:water.method.id,orderId,note:'Conferência das três amostras',
+    rows:batch.map(({assayId,sampleId})=>({assayId,sampleId,revision:1})),
+  }
+  const [firstRow,lastRow]=submission.rows
+  expect(benchCommand.safeParse({...submission,rows:[firstRow,firstRow]}).success).toBe(false)
+  expect(benchCommand.safeParse({...submission,decision:'approve'}).success).toBe(false)
+  const analyst={...actor,role:'ANALISTA' as const}
+  await expect(service.execute({actor:analyst,laboratoryId:randomUUID()},benchCommand.parse(submission))).rejects.toMatchObject({status:403})
+  await expect(send({...submission,rows:[firstRow,{...lastRow,sampleId:firstRow.sampleId}]})).rejects.toMatchObject({code:'BENCH_BATCH_METHOD'})
+  await expect(send({...submission,rows:[firstRow,{...lastRow,revision:9}]})).rejects.toMatchObject({code:'BENCH_REVISION_CONFLICT'})
+  expect(await db.benchRecord.count({where:{...where,stage:'IN_REVIEW'}})).toBe(0)
+  const submit=()=>service.execute({actor:analyst},benchCommand.parse(submission))
+  const parallel=await Promise.allSettled([submit(),submit()])
+  expect(parallel.filter(result=>result.status==='fulfilled')).toHaveLength(1)
+  expect(await db.benchRecord.count({where:{...where,stage:'IN_REVIEW',note:submission.note,revision:2}})).toBe(3)
+  await expect(service.execute({actor:analyst},benchCommand.parse({action:'review',decision:'approve',assayId:firstRow.assayId,revision:2,orderId}))).rejects.toMatchObject({status:403})
   for(const [index,row] of batch.entries()){
-    const saved=await db.benchRecord.findFirstOrThrow({where:{...where,assayId:row.assayId}})
+    const saved=await db.benchRecord.findFirstOrThrow({where:{...where,assayId:row.assayId,revision:1}})
     const snapshot=saved.snapshot as unknown as {results:{key:string;evaluation:string}[]}
     expect(snapshot.results.find(r=>r.key==='phosphorus')?.evaluation).toContain(index===2?'Divergência':'Dentro')
     expect(snapshot.results.find(r=>r.key==='ammoniacal')?.evaluation).toContain(index===1?'Divergência':'Dentro')
     const review=(revision:number,decision:string)=>send({action:'review',orderId,assayId:row.assayId,revision,decision,note:'Conferência do piloto'})
-    await review(1,'submit')
+    expect(saved.snapshot).toEqual((await db.benchRecord.findFirstOrThrow({where:{...where,assayId:row.assayId,revision:2}})).snapshot)
     if(index===1){
       await review(2,'return')
       await send({action:'save',orderId,rows:[{...row,revision:3,readings:{...row.readings,notes:'Resultado confirmado'}}]})
